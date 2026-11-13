@@ -63,7 +63,7 @@ export function seamFor(d, name) {
   const decls = d.loadToolDeclarations(d.TOOL_DECLS_DIR);
   if (!decls.ok) throw new Error(`seam tool declarations: ${decls.error}`);
   const seam = { d, store, run_id: intake.run_id, n: 0, reached: new Map(), hook: null };
-  const handle = d.createBridgeHandler({ store: probed(store, seam), cfg: d.resolveOmpConfig({}), ctx: { ...ROOTS }, decls: decls.decls, env: {}, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn });
+  const handle = d.createBridgeHandler({ store: probed(store, seam), cfg: d.resolveOmpConfig({}), ctx: { ...ROOTS, ompProfile: d.resolveOmpConfig({}).profile, ompRoot: `${ROOTS.home}/.omp` }, decls: decls.decls, env: {}, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn });
   seam.handle = handle;
   seams.set(d, seam);
   return seam;

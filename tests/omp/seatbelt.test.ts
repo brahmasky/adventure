@@ -70,6 +70,28 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     expect(planner).not.toContain('(allow file-read* (subpath "/Users/p/.omp"))');
   });
 
+  it("refuses a planner profile that is empty, a path, or the vault or gateway profile (fail closed: it would grant read of the logins)", () => {
+    for (const bad of ["", "../agent", "houge-vault", "houge-gateway", "a/b", "x y"]) expect(() => plannerOmpRules({ ...ctx, ompProfile: bad }), JSON.stringify(bad)).toThrow(/not allowed/);
+    expect(() => renderSeatbelt({ ...ctx, ompProfile: "houge-vault" })).toThrow(/not allowed/);
+    expect(() => plannerOmpRules({ ...ctx, ompProfile: "work", ompOtherProfiles: ["work"] })).toThrow(/not allowed/);
+    expect(plannerOmpRules({ ...ctx, ompProfile: "houge_2-b" }).join("\n")).toContain('(subpath "/Users/p/.omp/profiles/houge_2-b")');
+  });
+
+  it("every allow the planner profile has beyond the shell profile's (and its sessions root) names only its own profile, the two metadata literals or install-id", () => {
+    const { planner, shell } = renderSeatbelt(ctx);
+    const allows = (p: string) => p.split("\n").filter((l) => l.startsWith("(allow"));
+    const base = new Set([...allows(shell), ...writableExceptions(ctx, "planner").flatMap((r) => [`(allow file-write* (subpath "${r}"))`])]);
+    const added = allows(planner).filter((l) => !base.has(l));
+    expect(added.length).toBeGreaterThan(OMP_PROFILE_STATE_FILES.length + OMP_PROFILE_STATE_DIRS.length);
+    const prof = "/Users/p/.omp/profiles/houge"; const prefix = "/Users/p/\\.omp/profiles/houge/";
+    const ok = (l: string) => l === '(allow file-read-metadata (literal "/Users/p/.omp") (literal "/Users/p/.omp/profiles"))'
+      || l === '(allow file-read* (literal "/Users/p/.omp/install-id"))'
+      || l === `(allow file-read* (subpath "${prof}"))`
+      || (l.startsWith("(allow file-write* (subpath \"") && l.startsWith(`(allow file-write* (subpath "${prof}/`))
+      || (l.startsWith('(allow file-write* (regex #"^') && l.startsWith(`(allow file-write* (regex #"^${prefix}`));
+    expect(added.filter((l) => !ok(l))).toEqual([]);
+  });
+
   it("renders every spelling of a root that is a symlink, so the canonical path a process opens is covered too", () => {
     const real = mkdtempSync(join(tmpdir(), "houge-sbroot-"));
     try {

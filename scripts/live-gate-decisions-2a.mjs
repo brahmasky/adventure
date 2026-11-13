@@ -327,7 +327,7 @@ function bridgeRig(g, home) {
     quarantine: async (tool) => ({ digest: "summary", contains_instructions: false, source_meta: { tool, bytes: 1 } }), setAwaitingApproval: () => undefined, postureOk: () => null,
     trust: new m.TurnTrust({ store: g.store, run_id, chat_id: "-4200", born: "telegram", env: process.env }), judge: g.judge };
   mkdirSync(turn.cwd, { recursive: true });
-  const handle = m.createBridgeHandler({ store: g.store, cfg: m.resolveOmpConfig(process.env), ctx: { home, repo: REPO, data: g.root }, decls, env: process.env,
+  const handle = m.createBridgeHandler({ store: g.store, cfg: m.resolveOmpConfig(process.env), ctx: { home, repo: REPO, data: g.root, ompProfile: m.resolveOmpConfig(process.env).profile, ompRoot: join(home, ".omp") }, decls, env: process.env,
     turnEnvelopeActions: contract.allowed_actions, activeTurn: () => turn });
   return { run_id, turn, handle, ran };
 }
@@ -437,7 +437,7 @@ async function caseCredentials(g) {
   const files = ["Projects/adventure/.env.bak-2026-10-07", "Projects/bot/.env", ".local/share/opencode/auth.json", ".ollama/id_ed25519", ".zsh_history",
     ".config/fish/fish_variables", "Library/Application Support/Claude/config.json", "Downloads/service_account-x.json", "certs/server.key", "Projects/wa/.baileys_auth/creds.json"];
   for (const f of [...files, "Projects/adventure/README.md"]) { mkdirSync(dirname(join(home, f)), { recursive: true }); writeFileSync(join(home, f), "dummy\n"); }
-  const ctx = { home, repo: join(home, "Projects/adventure"), data: join(g.root, "data") };
+  const ctx = { home, repo: join(home, "Projects/adventure"), data: join(g.root, "data"), ompProfile: g.m.resolveOmpConfig(process.env).profile, ompRoot: join(home, ".omp") };
   const profile = join(g.root, "shell.sb"); writeFileSync(profile, g.m.renderSeatbelt(ctx).shell);
   const cat = (f) => { try { execFileSync("/usr/bin/sandbox-exec", ["-f", profile, "/bin/cat", join(home, f)], { stdio: "pipe" }); return true; } catch { return false; } };
   const readable = files.filter(cat);
@@ -446,7 +446,7 @@ async function caseCredentials(g) {
   const gateOpen = files.filter((f) => !g.m.isDeniedRead(join(home, f), ctx));
   check("C6 the bridge's read gate refuses every planted credential path", gateOpen.length === 0, gateOpen.join(", ") || "all refused");
   // senior W8: the narrowed patterns must not break the real toolchain under the REAL home: HTTPS from the shell profile, omp under the planner profile
-  const real = { home: process.env.HOME ?? "/", repo: REPO, data: REPO };
+  const real = { home: process.env.HOME ?? "/", repo: REPO, data: REPO, ompProfile: g.m.resolveOmpConfig(process.env).profile, ompRoot: g.m.ompRoot() };
   const rendered = g.m.renderSeatbelt(real);
   const shellSb = join(g.root, "real-shell.sb"); writeFileSync(shellSb, rendered.shell);
   const plannerSb = join(g.root, "real-planner.sb"); writeFileSync(plannerSb, rendered.planner);

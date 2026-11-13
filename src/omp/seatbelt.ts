@@ -52,11 +52,12 @@ const DEV_WRITES = ['(allow file-write* (literal "/dev/null"))', '(allow file-wr
 
 const allowWrite = (p: string) => variants(p).map((v) => `(allow file-write* (subpath "${esc(v)}"))`);
 
-/**
- * SBPL takes the LAST matching rule, so order is the policy: default-deny writes; allow the write roots ($HOME, the
- * temp roots, the omp workspace/sessions); deny the repo, the install trees and the code-running dotfiles inside
- * them; re-allow the workspace (and sessions for the planner); pin the roots; secrets last.
- */
+/** Fail closed: a profile name that is empty, a path, or the vault/gateway profile would grant read of the logins. */
+function assertPlannerProfile(ctx: PathContext): void {
+  const other = ctx.ompOtherProfiles ?? ["houge-vault", "houge-gateway"];
+  if (!/^[A-Za-z0-9_-]+$/.test(ctx.ompProfile) || other.includes(ctx.ompProfile)) throw new Error(`planner omp profile ${JSON.stringify(ctx.ompProfile)} is not allowed`);
+}
+
 /**
  * ADR 0032 5.1 (m): ~/.omp is a secret path (denied above to both profiles); the planner gets back read of its own
  * profile dir and write of omp's state files and dirs there (OMP_PROFILE_STATE_*), metadata on the two ancestors,
@@ -65,10 +66,11 @@ const allowWrite = (p: string) => variants(p).map((v) => `(allow file-write* (su
  * dotenv denies again scoped to the profile (the read allow would otherwise reopen `.env`, which omp loads), then the id.
  */
 export function plannerOmpRules(ctx: PathContext): string[] {
+  assertPlannerProfile(ctx);
   const roots = variants(ctx.ompRoot);
   const profiles = variants(ompProfileDir(ctx.ompRoot, ctx.ompProfile));
   const pinned = profiles.flatMap((p) => [p, join(p, "agent"), ...OMP_PROFILE_STATE_DIRS.map((d) => join(p, d))]);
-  return [
+  return [...new Set([
     ...profiles.map((p) => `(allow file-read* (subpath "${esc(p)}"))`),
     `(allow file-read-metadata ${roots.flatMap((r) => [r, join(r, "profiles")]).map((v) => `(literal "${esc(v)}")`).join(" ")})`,
     ...profiles.flatMap((p) => OMP_PROFILE_STATE_FILES.map((f) => `(allow file-write* (regex #"^${sbplRegexLiteral(p)}/${f}$"))`)),
@@ -76,9 +78,15 @@ export function plannerOmpRules(ctx: PathContext): string[] {
     ...pinned.map((v) => `(deny file-write* (literal "${esc(v)}"))`),
     ...profiles.flatMap((p) => [...credentialRules(p, false), ...dotenvRules(p)]),
     ...roots.map((r) => `(allow file-read* (literal "${esc(join(r, "install-id"))}"))`)
-  ];
+  ])]; // a Set: credentialRules/dotenvRules expand the variants of a path that is already a variant
 }
 
+/**
+ * SBPL takes the LAST matching rule, so order is the policy: default-deny writes; allow the write roots ($HOME, the
+ * temp roots, the omp workspace/sessions); deny the repo, the install trees and the code-running dotfiles inside
+ * them; re-allow the workspace (and sessions for the planner); pin the roots; secrets last; then, for the planner only,
+ * plannerOmpRules (its own omp profile, 5.1 m) as the one deliberate allow set after the secrets.
+ */
 function body(ctx: PathContext, kind: "planner" | "shell"): string[] {
   const secrets = secretPaths(ctx);
   const writeDeny = [...protectedRepoPaths(ctx), ...operationalWriteDeny(ctx)];

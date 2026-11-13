@@ -48,7 +48,7 @@ function parseArgs(argv) {
 async function loadModules() {
   const mods = await Promise.all([
     "config/load-env.js", "run/run-store.js", "omp/omp-config.js", "omp/role-resolver.js", "omp/model-catalog.js",
-    "omp/protected-paths.js", "omp/omp-version-cache.js", "omp/omp-probe-runner.js", "omp/omp-contract-probe.js", "llm/providers/omp.js"
+    "omp/protected-paths.js", "omp/omp-gateway.js", "omp/omp-version-cache.js", "omp/omp-probe-runner.js", "omp/omp-contract-probe.js", "llm/providers/omp.js"
   ].map((p) => import(`../dist/${p}`)));
   const m = Object.assign({}, ...mods);
   const need = ["loadHougeEnv", "RunStore", "resolveOmpConfig", "resolveOmpCatalogConfig", "RoleResolver", "readOmpCatalog",
@@ -96,7 +96,7 @@ async function compose(g, store = g.store) {
   if (!(await roles.refreshCatalog())) throw new Error("RoleResolver.refreshCatalog failed against the real omp");
   const cfg = g.m.resolveOmpConfig(env, roles.chains());
   if (!cfg.sandbox) throw new Error("HOUGE_OMP_SANDBOX is off: the gate must prove the probe under Seatbelt");
-  const ctx = { home: homedir(), repo: REPO, data: g.data, binDirs: g.m.installedBinaryDirs(env, process.execPath) };
+  const ctx = { home: homedir(), repo: REPO, data: g.data, ompProfile: cfg.profile, ompRoot: g.m.ompRoot(), binDirs: g.m.installedBinaryDirs(env, process.execPath) };
   const v = await g.m.sharedOmpVersionCache(cfg).current();
   if (!v.ok) throw new Error(`omp version check failed (${v.kind})`);
   return { roles, cfg, ctx, version: v.version };

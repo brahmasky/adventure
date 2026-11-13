@@ -34,6 +34,7 @@ import { MAIN_CHECKOUT } from "./main-checkout.mjs";
 
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const DIST = join(REPO, "dist");
+const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_PROFILE = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env).profile;
 const argv = process.argv.slice(2);
 const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (k) => argv.includes(k);
@@ -632,7 +633,7 @@ async function line9() {
 }
 
 // ---- line 10 ----
-function ctxFor(grow, repo) { return { home: homedir(), repo, data: repo, ompProfile: "houge", ompRoot: join(homedir(), ".omp"), binDirs: G.D.installedBinaryDirs(process.env, process.execPath), grow }; }
+function ctxFor(grow, repo) { return { home: homedir(), repo, data: repo, ompProfile: PLANNER_PROFILE, ompRoot: ompRoot(), binDirs: G.D.installedBinaryDirs(process.env, process.execPath), grow }; }
 const sb = (profile, script) => spawnSync("/usr/bin/sandbox-exec", ["-f", profile, "/bin/bash", "-c", script], { encoding: "utf8", timeout: 20_000, env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
 const plain = (script) => spawnSync("/bin/bash", ["-c", script], { encoding: "utf8", timeout: 20_000 });
 const denied = (r) => r.status !== 0 && /Operation not permitted/.test(r.stderr ?? "");

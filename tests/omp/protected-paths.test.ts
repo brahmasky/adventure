@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { renderSeatbelt } from "../../src/omp/seatbelt.js";
 import { installedBinaryDirs, isDeniedRead, isDeniedWrite, isOmpProjectDir, realpathOrSelf, secretPaths } from "../../src/omp/protected-paths.js";
 
 const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
@@ -137,5 +138,20 @@ describe("realpathOrSelf — Seatbelt matches canonical paths only", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "houge-rp-")));
     expect(realpathOrSelf(root)).toBe(root);
     expect(realpathOrSelf("/nonexistent-houge-x/y")).toBe("/nonexistent-houge-x/y");
+  });
+});
+
+describe("a relocated omp root (HOUGE_OMP_ROOT outside $HOME)", () => {
+  const moved = { ...ctx, ompRoot: "/tmp/x/.omp" };
+  it("is a secret path for the built-in read/write gate and for both rendered profiles", () => {
+    for (const f of ["/tmp/x/.omp/profiles/houge-vault/auth-broker.token", "/tmp/x/.omp/install-id"]) {
+      expect(isDeniedRead(f, moved), f).toBe(true);
+      expect(isDeniedWrite(f, moved), f).toBe(true);
+      expect(isDeniedRead(f, ctx), `${f} is not secret when the root is ~/.omp`).toBe(false);
+    }
+    const { planner, shell } = renderSeatbelt(moved);
+    for (const p of [planner, shell]) expect(p).toContain('(deny file-read* file-write* (subpath "/tmp/x/.omp"))');
+    expect(planner).toContain('(allow file-read* (subpath "/tmp/x/.omp/profiles/houge"))');
+    expect(shell).not.toContain('(allow file-read* (subpath "/tmp/x/.omp');
   });
 });

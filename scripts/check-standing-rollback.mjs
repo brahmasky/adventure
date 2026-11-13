@@ -195,7 +195,7 @@ async function oldAsks(old, path, seed, root) {
     const run = intake(old, s, root, scheduledTurn(seed.schedule_id, `ask:${Date.now()}`));
     const ran = { n: 0 }; const turn = oldTurn(old, s, run, seed.schedule_id, root, ran);
     const decls = old.loadToolDeclarations(old.TOOL_DECLS_DIR); if (!decls.ok) throw new Error(decls.error);
-    const handle = old.createBridgeHandler({ store: s, cfg: { ...old.resolveOmpConfig(process.env), sandbox: true }, ctx: { home: join(root, "home"), repo: join(root, "repo"), data: root },
+    const handle = old.createBridgeHandler({ store: s, cfg: { ...old.resolveOmpConfig(process.env), sandbox: true }, ctx: { home: join(root, "home"), repo: join(root, "repo"), data: root, ompProfile: old.resolveOmpConfig({}).profile, ompRoot: join(root, "home", ".omp") },
       decls: decls.decls, env: process.env, turnEnvelopeActions: [...old.TURN_ACTIONS], activeTurn: () => turn });
     const pending = handle({ id: "rb4a-1", kind: "call", tool: "bash", input: { command: CMD }, toolCallId: "rb4a-call" });
     let asked; for (let i = 0; i < 200 && !asked; i++) { asked = s.getLedgerEvents(run).find((e) => e.event_type === "approval_requested"); if (!asked) await sleep(50); }

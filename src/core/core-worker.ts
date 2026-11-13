@@ -1916,7 +1916,7 @@ export class CoreWorker {
   /** Floor A's path context; the binary dirs are resolved each time a supervisor or shell tool is built. */
   private ompPathContext(): PathContext {
     const data = this.ompDataDir();
-    return { home: homedir(), repo: this.projectRoot, data, ompProfile: this.ompConfig().profile, ompRoot: ompRoot(), binDirs: installedBinaryDirs(process.env, process.execPath), grow: this.growDir() };
+    return { home: homedir(), repo: this.projectRoot, data, ompProfile: this.ompConfig().profile, ompRoot: ompRoot(), ompOtherProfiles: [this.ompConfig().vaultProfile, this.ompConfig().gatewayProfile], binDirs: installedBinaryDirs(process.env, process.execPath), grow: this.growDir() };
   }
 
   /** The one grow directory, resolved once per worker: the sandbox denies it and the cached service writes it, so they can never differ
