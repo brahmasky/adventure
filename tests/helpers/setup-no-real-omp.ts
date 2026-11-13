@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll } from "vitest";
@@ -28,6 +29,29 @@ process.env.HOUGE_GROW_DIR = join(dataDir, "grow");
 // Guard: an override the resolver refuses (inside the data dir, say) silently falls back to the real path. A test must never create it.
 const realGrowZone = join(homedir(), "Library", "Application Support", "houge", "grow");
 const realGrowZoneExisted = existsSync(realGrowZone);
+// omp's config root (ompRoot(env) = HOUGE_OMP_ROOT || ~/.omp): tests get a temp root, never the developer's real one.
+process.env.HOUGE_OMP_ROOT = join(dataDir, "omp-root");
+// Guard: any omp path that bypasses ompRoot() lands in the real ~/.omp. Only files Houge itself writes are compared
+// (profile dir names, per profile agent/models.yml, houge-client.token, clients.json): omp's own DBs, logs and sessions are
+// rewritten by the live daemon during a run and must not be.
+function hougeWrittenSnapshot(root: string): string[] {
+  const out: string[] = [];
+  const profilesDir = join(root, "profiles");
+  let profiles: string[] = [];
+  try { profiles = readdirSync(profilesDir).sort(); } catch { /* no profiles dir: empty snapshot */ }
+  for (const profile of profiles) {
+    out.push(`profile:${profile}`);
+    for (const rel of [join("agent", "models.yml"), "houge-client.token", "clients.json"]) {
+      const file = join(profilesDir, profile, rel);
+      let digest = "absent";
+      try { digest = createHash("sha256").update(readFileSync(file)).digest("hex"); } catch { /* absent or unreadable */ }
+      out.push(`${profile}/${rel}:${digest === "absent" ? "false" : "true"}:${digest}`);
+    }
+  }
+  return out;
+}
+const realOmp = join(homedir(), ".omp");
+const realSnap = hougeWrittenSnapshot(realOmp);
 const stubDir = mkdtempSync(join(tmpdir(), "houge-stub-bin-"));
 for (const name of ["omp", "agy"]) {
   const file = join(stubDir, name);
@@ -38,6 +62,7 @@ const pathBefore = process.env.PATH;
 process.env.PATH = `${stubDir}${delimiter}${pathBefore ?? ""}`;
 afterAll(() => {
   if (!realGrowZoneExisted && existsSync(realGrowZone)) throw new Error(`a test wrote the real grow zone (${realGrowZone}): its HOUGE_GROW_DIR override was refused and fell back to the home default`);
+  if (hougeWrittenSnapshot(realOmp).join("\n") !== realSnap.join("\n")) throw new Error("a test changed Houge-written files under the real ~/.omp: every omp path must go through ompRoot()");
   // Threads reuse process.env across files: restore PATH so stub dirs never pile up.
   if (pathBefore === undefined) delete process.env.PATH; else process.env.PATH = pathBefore;
   rmSync(stubDir, { recursive: true, force: true });
