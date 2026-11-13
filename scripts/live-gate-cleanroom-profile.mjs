@@ -82,7 +82,7 @@ try {
   else check("network: HTTPS from the room (DNS + TLS) while the unsandboxed control works", net.status === 0 && net.stdout.trim() === "200", `sandboxed exit ${net.status} http ${net.stdout.trim()}`);
 
   // Effective policy, live: the shell profile can write $HOME but not the room, and cannot list the home.
-  const { shell } = renderSeatbelt({ home: homedir(), repo: REPO, data: process.cwd() });
+  const { shell } = renderSeatbelt({ home: homedir(), repo: REPO, data: process.cwd(), ompProfile: "houge", ompRoot: join(homedir(), ".omp") });
   const shellProfile = join(base, "shell.sb"); writeFileSync(shellProfile, shell);
   const sh = (script) => spawnSync("/usr/bin/sandbox-exec", ["-f", shellProfile, "/bin/sh", "-c", script], { encoding: "utf8" });
   const shellOk = sh(`echo x > "${join(homedir(), `.hg-planted-${process.pid}`)}"`); // $HOME is a shell write root: positive control

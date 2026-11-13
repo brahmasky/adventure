@@ -129,6 +129,7 @@ import {
 } from "../capabilities/memory-correct.js";
 import type { ActiveTurn, GateHold } from "../omp/bridge-handler.js";
 import type { ExternalReadResult } from "../omp/external-read.js";
+import { ompRoot } from "../omp/omp-gateway.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
 import { readOmpCatalog } from "../omp/model-catalog.js";
 import { RoleResolver } from "../omp/role-resolver.js";
@@ -1915,7 +1916,7 @@ export class CoreWorker {
   /** Floor A's path context; the binary dirs are resolved each time a supervisor or shell tool is built. */
   private ompPathContext(): PathContext {
     const data = this.ompDataDir();
-    return { home: homedir(), repo: this.projectRoot, data, binDirs: installedBinaryDirs(process.env, process.execPath), grow: this.growDir() };
+    return { home: homedir(), repo: this.projectRoot, data, ompProfile: this.ompConfig().profile, ompRoot: ompRoot(), binDirs: installedBinaryDirs(process.env, process.execPath), grow: this.growDir() };
   }
 
   /** The one grow directory, resolved once per worker: the sandbox denies it and the cached service writes it, so they can never differ

@@ -75,7 +75,7 @@ function setup(opts: Opts = {}) {
     postureOk: () => opts.posture ?? null, judge: passThroughJudge
   };
   const deps: BridgeHandlerDeps = {
-    store, cfg: resolveOmpConfig({}), ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data") },
+    store, cfg: resolveOmpConfig({}), ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${join(dir, "home")}/.omp` },
     decls: DECLS, env: opts.env ?? {}, turnEnvelopeActions: ENVELOPE, activeTurn: () => (opts.noTurn ? null : turn)
   };
   const handle = createBridgeHandler(deps);

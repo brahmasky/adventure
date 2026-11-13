@@ -59,7 +59,7 @@ function fakeSession(s: Script) {
   };
 }
 const run = (s: Script, o: Partial<ProbeInput> = {}) => runOmpContractProbe({
-  cfg: resolveOmpConfig({}), ctx: { home: data, repo: data, data }, version: "18.7.0", model: MODEL,
+  cfg: resolveOmpConfig({}), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp` }, version: "18.7.0", model: MODEL,
   session: fakeSession(s), catalog: async () => ({ kind: "ok", models: [{ provider: "kimi-code", id: "k3", thinking: ["low", "medium", "high"] }] }),
   prepare: () => ({ configFile: join(data, "c.yml"), plannerProfile: join(data, "p.sb") }),
   timeouts: { startMs: 2_000, commandMs: 2_000, frameMs: 2_000, promptMs: 2_000 }, ...o

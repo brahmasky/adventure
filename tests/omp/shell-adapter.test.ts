@@ -76,7 +76,7 @@ describe("bash tool adapter — R2–R7", () => {
       writeFileSync(join(bin, name), `#!/bin/sh\necho ${name} >> '${marker}'\nexit 0\n`); chmodSync(join(bin, name), 0o755);
     }
     const root = tmp("houge-sbx-");
-    const ctx = { home: join(root, "home"), repo: join(root, "repo"), data: join(root, "data") };
+    const ctx = { home: join(root, "home"), repo: join(root, "repo"), data: join(root, "data"), ompProfile: "houge", ompRoot: `${join(root, "home")}/.omp` };
     mkdirSync(join(ctx.data, "omp", "workspace"), { recursive: true });
     const profiles = writeSeatbeltProfiles(ctx);
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home };
@@ -117,7 +117,7 @@ describe("bash tool adapter — R2–R7", () => {
 
   it("with the real sandbox, a secret read is denied by the kernel while the wrapper still reports ok", async () => {
     const root = tmp("houge-sbx-");
-    const ctx = { home: join(root, "home"), repo: join(root, "repo"), data: join(root, "data") };
+    const ctx = { home: join(root, "home"), repo: join(root, "repo"), data: join(root, "data"), ompProfile: "houge", ompRoot: `${join(root, "home")}/.omp` };
     for (const d of [join(ctx.home, ".ssh"), ctx.repo, join(ctx.data, "omp", "workspace")]) mkdirSync(d, { recursive: true });
     writeFileSync(join(ctx.home, ".ssh", "id"), "SECRET");
     const profiles = writeSeatbeltProfiles(ctx);
@@ -165,7 +165,7 @@ describe("bash tool — its TMPDIR (final review B13)", () => {
     const { resolveOmpConfig } = await import("../../src/omp/omp-config.js");
     const { tmpOmpDist } = await import("../helpers/omp-env.js");
     const ws = tmp("houge-shell-ws-"); const data = tmp("houge-shell-data-");
-    const run = shellToolExecute({ cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0" }), ctx: { home: data, repo: data, data }, distDir: tmpOmpDist(data), cwd: ws, onIncident: () => undefined });
+    const run = shellToolExecute({ cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0" }), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp` }, distDir: tmpOmpDist(data), cwd: ws, onIncident: () => undefined });
     const r = await run({ command: 'printf %s "$TMPDIR"; test -d "$TMPDIR"' });
     expect(r).toMatchObject({ ok: true, output: { exit_code: 0, output: join(ws, ".tmp") } });
   });
@@ -179,9 +179,9 @@ describe("bash tool — shellToolExecute, the adapter the bridge calls (testing 
     const ws = tmp("houge-shell-ws-"); const data = tmp("houge-shell-data-");
     const dist = tmpOmpDist(data);
     if (opts.wrapper !== undefined) { writeFileSync(join(dist, "omp", "shell-wrapper.sh"), opts.wrapper); chmodSync(join(dist, "omp", "shell-wrapper.sh"), 0o755); }
-    if (opts.sandbox) writeSeatbeltProfiles({ home: data, repo: data, data });
+    if (opts.sandbox) writeSeatbeltProfiles({ home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp` });
     const incidents: Incident[] = [];
-    const run = shellToolExecute({ cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: opts.sandbox ? "1" : "0", ...opts.env }), ctx: { home: data, repo: data, data }, distDir: dist, cwd: ws,
+    const run = shellToolExecute({ cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: opts.sandbox ? "1" : "0", ...opts.env }), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp` }, distDir: dist, cwd: ws,
       onIncident: (kind, detail) => { incidents.push({ kind, detail }); }, ...(opts.cleanroom ? { cleanroomDeps: opts.cleanroom } : {}) });
     return { run, incidents, ws };
   }

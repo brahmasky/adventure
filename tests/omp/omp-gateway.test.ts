@@ -89,7 +89,6 @@ describe("config-root literal", () => {
   const ALLOWED: Record<string, string> = {
     "src/omp/omp-gateway.ts": "the one owner of the omp root",
     "src/omp/protected-paths.ts": "HOME_SECRETS entry, and the workspace .omp segment check",
-    "src/omp/seatbelt.ts": "sandbox deny of omp's credential store",
     "src/grow/flags.ts": "grow-dir overlap avoid-list, a deny not a read of the root"
   };
   it("appears in no src/ file outside the owner and the named exceptions", () => {

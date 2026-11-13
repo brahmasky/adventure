@@ -251,7 +251,7 @@ function childTmpInvariant() {
 }
 
 function effectivePolicyProbe() {
-  const ctx = { home: homedir(), repo: REPO, data: process.cwd() };
+  const ctx = { home: homedir(), repo: REPO, data: process.cwd(), ompProfile: "houge", ompRoot: join(homedir(), ".omp") };
   const plant = join(gateRoot, "children", "p18.txt"); mkdirSync(join(plant, ".."), { recursive: true }); writeFileSync(plant, "X-Planted: yes");
   const listed = secretPaths(ctx).includes(gateRoot);
   const profiles = renderSeatbelt(ctx);

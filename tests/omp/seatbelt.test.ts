@@ -1,17 +1,17 @@
 // tests/omp/seatbelt.test.ts
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // live sandbox-exec cases spawn many short processes (~4.5 s idle); the default 10 s timeout flakes under CPU load
 vi.setConfig({ testTimeout: 30_000 });
-import { renderSeatbelt, writeSeatbeltProfiles } from "../../src/omp/seatbelt.js";
-import { ENV_TEMPLATE_PATTERNS, HOME_CODE_CONFIG, HOME_INSTALL_TREES, HOME_SECRETS, realpathOrSelf, writableExceptions, type PathContext } from "../../src/omp/protected-paths.js";
+import { plannerOmpRules, renderSeatbelt, writeSeatbeltProfiles } from "../../src/omp/seatbelt.js";
+import { ENV_TEMPLATE_PATTERNS, HOME_CODE_CONFIG, HOME_INSTALL_TREES, HOME_SECRETS, OMP_PROFILE_STATE_DIRS, OMP_PROFILE_STATE_FILES, realpathOrSelf, writableExceptions, type PathContext } from "../../src/omp/protected-paths.js";
 
 describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () => {
-  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure" };
+  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
 
   it("denies read and write of the grow dir and the backup folder in both profiles, grow outside repo and data (ADR 0035 G2, G4)", () => {
     const grow = "/Users/p/Library/Application Support/houge/grow";
@@ -31,10 +31,53 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     }
   });
 
-  it("lets the planner process use its own omp profile store but denies it to shell (D11: the OS cannot split it inside one process)", () => {
+  it("denies ~/.omp to both profiles; the planner is then given back only its own profile, in the order the policy needs (ADR 0032 5.1 m)", () => {
     const { planner, shell } = renderSeatbelt(ctx);
-    expect(planner).not.toContain('(subpath "/Users/p/.omp")');
-    expect(shell).toContain('(deny file-read* file-write* (subpath "/Users/p/.omp"))');
+    const root = "/Users/p/.omp"; const prof = `${root}/profiles/houge`;
+    expect(shell).toContain(`(deny file-read* file-write* (subpath "${root}"))`);
+    expect(shell).not.toContain(`(allow file-read* (subpath "${prof}"))`);
+    const at = (needle: string) => { const i = planner.indexOf(needle); expect(i, needle).toBeGreaterThan(-1); return i; };
+    const secret = at(`(deny file-read* file-write* (subpath "${root}"))`);
+    const readProfile = at(`(allow file-read* (subpath "${prof}"))`);
+    at(`(allow file-read-metadata (literal "${root}") (literal "${root}/profiles"))`);
+    expect(readProfile).toBeGreaterThan(secret);
+    const stateAllows = [
+      ...OMP_PROFILE_STATE_FILES.map((f) => `(allow file-write* (regex #"^/Users/p/\\.omp/profiles/houge/${f}$"))`),
+      ...OMP_PROFILE_STATE_DIRS.map((d) => `(allow file-write* (subpath "${prof}/${d}"))`)
+    ];
+    for (const a of stateAllows) expect(at(a)).toBeGreaterThan(readProfile);
+    const lastStateAllow = Math.max(...stateAllows.map((a) => planner.indexOf(a)));
+    // pins after the allows: the profile dir, agent/, and every state dir root cannot be renamed or replaced
+    const pins = [prof, `${prof}/agent`, ...OMP_PROFILE_STATE_DIRS.map((d) => `${prof}/${d}`)].map((d) => `(deny file-write* (literal "${d}"))`);
+    for (const pin of pins) expect(at(pin)).toBeGreaterThan(lastStateAllow);
+    const lastPin = Math.max(...pins.map((x) => planner.indexOf(x)));
+    // the read allow would reopen <profile>/.env and <profile>/agent/.env (omp loads them): credential and dotenv denies come back, scoped to the profile
+    const reDeny = [`(deny file-read* file-write* (regex #"^${prof.replace(/[^A-Za-z0-9/_-]/g, ".")}/\\.([^/]+\\.)?[Ee][Nn][Vv]$"))`,
+      `(deny file-read* file-write* (regex #"^${prof.replace(/[^A-Za-z0-9/_-]/g, ".")}(/.*)?/\\.[Ee][Nn][Vv]$"))`];
+    for (const d of reDeny) expect(at(d), d).toBeGreaterThan(lastPin);
+    const lastDeny = Math.max(...reDeny.map((d) => planner.indexOf(d)));
+    expect(at(`(allow file-read* (literal "${root}/install-id"))`)).toBeGreaterThan(lastDeny);
+  });
+
+  it("allows nothing in ~/.omp beyond that: not the vault or gateway profiles, the shared agent dir, models.yml, config.yml, mcp.json or plugins", () => {
+    const { planner } = renderSeatbelt(ctx);
+    const allows = planner.split("\n").filter((l) => l.startsWith("(allow") && (l.includes("/.omp") || l.includes("\\.omp")));
+    expect(allows.length).toBeGreaterThan(OMP_PROFILE_STATE_FILES.length);
+    for (const l of allows) {
+      for (const bad of ["houge-vault", "houge-gateway", "/.omp/agent", "models.yml", "config.yml", "mcp.json", "plugins"]) expect(l, bad).not.toContain(bad);
+    }
+    expect(planner).not.toContain('(allow file-write* (subpath "/Users/p/.omp"))');
+    expect(planner).not.toContain('(allow file-read* (subpath "/Users/p/.omp"))');
+  });
+
+  it("renders every spelling of a root that is a symlink, so the canonical path a process opens is covered too", () => {
+    const real = mkdtempSync(join(tmpdir(), "houge-sbroot-"));
+    try {
+      const link = join(real, "link"); symlinkSync(real, link);
+      const rules = plannerOmpRules({ ...ctx, ompRoot: join(link, "omp") }).join("\n");
+      expect(rules).toContain(`(allow file-read* (subpath "${join(link, "omp", "profiles", "houge")}"))`);
+      expect(rules).toContain(`(allow file-read* (subpath "${join(realpathSync(real), "omp", "profiles", "houge")}"))`);
+    } finally { rmSync(real, { recursive: true, force: true }); }
   });
 
   it("denies writes to the whole repo and re-allows only the workspace (and sessions for the planner), after the denies", () => {
@@ -77,7 +120,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
 
   it.runIf(process.platform === "darwin")("denies a real read of a secret file and allows a normal one, live", () => {
     const root = mkdtempSync(join(tmpdir(), "houge-sb-"));
-    const live = { home: root, repo: join(root, "repo"), data: join(root, "repo") };
+    const live = { home: root, repo: join(root, "repo"), data: join(root, "repo"), ompProfile: "houge", ompRoot: `${root}/.omp` };
     mkdirSync(join(root, ".ssh"), { recursive: true }); mkdirSync(join(live.data, "omp"), { recursive: true });
     writeFileSync(join(root, ".ssh", "id"), "secret"); writeFileSync(join(root, "note.txt"), "fine");
     const { shell } = writeSeatbeltProfiles(live);
@@ -99,7 +142,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
   function liveRoot() {
     const root = mkdtempSync(join(tmpdir(), "houge-sb-"));
     roots.push(root);
-    const live = { home: root, repo: join(root, "Projects", "adventure"), data: join(root, "Projects", "adventure") };
+    const live = { home: root, repo: join(root, "Projects", "adventure"), data: join(root, "Projects", "adventure"), ompProfile: "houge", ompRoot: `${root}/.omp` };
     mkdirSync(join(live.data, "omp", "workspace"), { recursive: true });
     mkdirSync(join(root, ".config", "gcloud"), { recursive: true });
     writeFileSync(join(live.repo, ".env"), "SECRET");
@@ -217,11 +260,11 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     const root = mkdtempSync(join(tmpdir(), "houge-sbh-"));
     roots.push(root);
     const home = join(root, "home"); const repo = join(home, "Projects", "adventure");
-    const live = { home, repo, data: repo };
+    const live = { home, repo, data: repo, ompProfile: "houge", ompRoot: `${home}/.omp` };
     for (const d of [".bun/bin", ".local/bin", ".config/fish", ".config/nvim", ".omp/profiles/houge", "Documents", "bin"]) mkdirSync(join(home, d), { recursive: true });
     mkdirSync(join(repo, "omp", "workspace", "chat-1"), { recursive: true });
     writeFileSync(join(home, ".omp/profiles/houge/auth.json"), "OMPCANARY");
-    // a stub "omp": the planner process must still read its own profile store (D11)
+    // a stub "omp": the planner process must still read its own profile (5.1 m)
     writeFileSync(join(home, "bin", "omp"), `#!/bin/sh\n/bin/cat "$HOME/.omp/profiles/houge/auth.json"\n`, { mode: 0o755 });
     const profiles = writeSeatbeltProfiles(live);
     const run = (prof: string, ...cmd: string[]) =>
@@ -280,18 +323,37 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     }
   });
 
-  it.runIf(process.platform === "darwin")("live: a stub omp under planner.sb still reads <home>/.omp, and node still starts (the planner keeps working)", () => {
+  it.runIf(process.platform === "darwin")("live: a stub omp under planner.sb still reads its own profile under <home>/.omp, and node still starts (the planner keeps working)", () => {
     const { home, profiles, run } = fakeHome();
     const stub = run(profiles.planner, join(home, "bin", "omp"));
     expect(stub.stdout).toBe("OMPCANARY");
     const node = run(profiles.planner, process.execPath, "-e", "process.stdout.write('up')");
     expect(node.stdout).toBe("up");
   });
-  it("read-denies every credential store in both profiles except ~/.omp for the planner, and denies exec of /usr/bin/security (A4)", () => {
+  it.runIf(process.platform === "darwin")("live: the planner reads its own profile and writes state there, but not the vault, config, code paths or a renamed agent dir (5.1 m)", () => {
+    const { home, profiles, run, canWrite } = fakeHome();
+    const prof = join(home, ".omp", "profiles", "houge");
+    for (const d of OMP_PROFILE_STATE_DIRS) mkdirSync(join(prof, d), { recursive: true });
+    mkdirSync(join(home, ".omp", "profiles", "houge-vault"), { recursive: true });
+    writeFileSync(join(home, ".omp", "profiles", "houge-vault", "auth-broker.token"), "VAULTCANARY");
+    writeFileSync(join(prof, "agent", ".env"), "DOTENVCANARY");
+    writeFileSync(join(home, ".omp", "install-id"), "ID");
+    const p = profiles.planner;
+    expect(run(p, "/bin/cat", join(prof, "auth.json")).stdout).toBe("OMPCANARY");
+    expect(run(p, "/bin/cat", join(home, ".omp", "install-id")).stdout).toBe("ID");
+    expect(run(p, "/bin/cat", join(home, ".omp", "profiles", "houge-vault", "auth-broker.token")).stdout).not.toContain("VAULTCANARY");
+    expect(run(p, "/bin/cat", join(prof, "agent", ".env")).stdout).not.toContain("DOTENVCANARY");
+    for (const ok of ["agent/agent.db", "agent/agent.db-wal", "agent/sessions/s1", "cache/x.db", "logs/omp.log", "run/lock"]) expect(canWrite(p, join(prof, ok)), ok).toBe(true);
+    for (const bad of ["agent/models.yml", "agent/mcp.json", "agent/Config.yml", "plugins/x", "agent/.env", "newfile"]) expect(canWrite(p, join(prof, bad)), bad).toBe(false);
+    expect(run(p, "/bin/mv", join(prof, "agent"), join(prof, "agent2")).status).not.toBe(0);
+    expect(canWrite(profiles.shell, join(prof, "agent", "agent.db"))).toBe(false);
+  });
+
+  it("read-denies every credential store in both profiles, ~/.omp included (the planner gets its own profile back by a later rule), and denies exec of /usr/bin/security (A4)", () => {
     const { planner, shell } = renderSeatbelt(ctx);
     for (const rel of HOME_SECRETS) {
       expect(shell, rel).toContain(`(deny file-read* file-write* (subpath "/Users/p/${rel}"))`);
-      if (rel !== ".omp") expect(planner, rel).toContain(`(deny file-read* file-write* (subpath "/Users/p/${rel}"))`);
+      expect(planner, rel).toContain(`(deny file-read* file-write* (subpath "/Users/p/${rel}"))`);
     }
     for (const p of [planner, shell]) expect(p).toContain('(deny process-exec (literal "/usr/bin/security"))');
   });
@@ -305,7 +367,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
       expect(rules.some((r) => r.includes("omp/workspace(/.*)?/\\.[Oo][Mm][Pp](/.*)?$"))).toBe(true);
       const parent = ctx.data.split("/").slice(0, -1).join("/").replace(/[^A-Za-z0-9/_-]/g, ".");
       expect(rules).toContain(`(deny file-write* (regex #"^${parent}/\\.[Oo][Mm][Pp](/.*)?$"))`);
-      // never at or above $HOME: ~/.omp is the planner's own store, which omp writes on every token refresh (D11)
+      // never at or above $HOME: ~/.omp holds the planner's own profile, whose state omp writes (5.1 m)
       expect(rules.filter((r) => r.includes(`"^${ctx.home}/\\.`) || r.includes(`"^/Users/\\.`))).toEqual([]);
     }
   });
@@ -328,7 +390,8 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
   });
 
   it("renders the secret denies after every write allow: SBPL's last match wins, so no allow ($HOME included) can re-open one (testing M-4)", () => {
-    for (const p of [renderSeatbelt(ctx).planner, renderSeatbelt(ctx).shell]) {
+    const ompOwn = new Set(plannerOmpRules(ctx)); // the planner's own omp profile is the one deliberate allow after the secrets (its order has its own test)
+    for (const p of [renderSeatbelt(ctx).planner, renderSeatbelt(ctx).shell].map((r) => r.split("\n").filter((l) => !ompOwn.has(l)).join("\n"))) {
       // the secret PATHS (subpath rules): credential-name regex denies sit earlier on purpose (plan Task 2, W-R2-2), so the
       // workspace may re-allow a write there but nothing re-allows a read; the .env-template allow must not reach a secret path
       const lastAllow = Math.max(p.lastIndexOf("(allow file-write*"), p.lastIndexOf("(allow file-read* file-write*"));
@@ -374,6 +437,8 @@ function allowsAfterCredentialDeny(profile: string, ctx: PathContext, kind: "pla
   if (first < 0) return ["no credential deny rendered"];
   const roots = writableExceptions(ctx, kind).flatMap((r) => [...new Set([r, realpathOrSelf(r)])]);
   const writeOk = new Set(roots.map((v) => `(allow file-write* (subpath "${v}"))`));
+  // the planner's own omp profile (plannerOmpRules) is the one deliberate allow set after the credential denies; its order is pinned in its own test
+  const ompOk = new Set(kind === "planner" ? plannerOmpRules(ctx) : []);
   const isTemplate = (l: string) => l.startsWith("(allow file-read* file-write* (regex") && ENV_TEMPLATE_PATTERNS.some((b) => l.endsWith(`${b}$"))`));
-  return lines.slice(first + 1).filter((l) => (l.startsWith("(allow file-read*") && !isTemplate(l)) || (l.startsWith("(allow file-write*") && !writeOk.has(l)));
+  return lines.slice(first + 1).filter((l) => !ompOk.has(l) && ((l.startsWith("(allow file-read*") && !isTemplate(l)) || (l.startsWith("(allow file-write*") && !writeOk.has(l))));
 }

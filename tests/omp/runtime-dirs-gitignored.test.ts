@@ -14,7 +14,7 @@ import { DEFAULT_PARK_MARKER_PATH, DEFAULT_TOMBSTONE_PATH } from "../../src/run/
  * derived from the code that names the paths, so a new runtime dir fails here until it is ignored.
  */
 const repo = fileURLToPath(new URL("../..", import.meta.url));
-const ctx = { home: "/nonexistent-home", repo, data: repo };
+const ctx = { home: "/nonexistent-home", repo, data: repo, ompProfile: "houge", ompRoot: "/nonexistent-home/.omp" };
 
 function runtimePaths(): string[] {
   const fromCode = [

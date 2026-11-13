@@ -203,7 +203,7 @@ export function harness(session = fakeSession(), env: Record<string, string> = {
   const data = mkdtempSync(join(tmpdir(), "hsv-")); // short: the bridge socket path must fit sun_path (104 bytes)
   const outcome = sink(store);
   const sup = new PlannerSupervisor({
-    chatId: "42", store, cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0", ...env }), ctx: { home: data, repo: data, data }, distDir: data,
+    chatId: "42", store, cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0", ...env }), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp` }, distDir: data,
     decls: [], env: {}, turnEnvelopeActions: ["shell"],
     turnContext: {
       store, memoryRoot: new URL("../../memory", import.meta.url).pathname, dataDir: data, growIndex: () => undefined, coreBlock: () => undefined,

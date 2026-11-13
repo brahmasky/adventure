@@ -54,7 +54,7 @@ describe("buildOmpTools wires tool.injection", () => {
       budget: new BudgetLedger(claim.contract.budget), registry, signal: new AbortController().signal, cwd: tmpdir(), step: { n: 0 },
       cache: new Map(), unreported: new Map(), quarantine: tools.quarantine, setAwaitingApproval: () => undefined, postureOk: () => null, judge: tools.judge };
     const decls = (() => { const r = loadToolDeclarations(TOOL_DECLS_DIR); if (!r.ok) throw new Error(r.error); return r.decls; })();
-    const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: tmpdir(), repo: tmpdir(), data: tmpdir() }, decls,
+    const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: tmpdir(), repo: tmpdir(), data: tmpdir(), ompProfile: "houge", ompRoot: `${tmpdir()}/.omp` }, decls,
       env: { HOUGE_HTTPFETCH_ENABLED: "1" }, turnEnvelopeActions: claim.contract.allowed_actions, activeTurn: () => turn });
     const r = await handle({ id: "r1", kind: "call", tool: "http_fetch", input: { url: "https://shop.example.invalid/n" }, toolCallId: "tc1" }) as { content: string };
     expect(r.content).not.toContain("evil.example.invalid");
@@ -86,7 +86,7 @@ describe("buildOmpTools wires tool.injection", () => {
       budget: new BudgetLedger(claim.contract.budget), registry, signal: new AbortController().signal, cwd: tmpdir(), step: { n: 0 },
       cache: new Map(), unreported: new Map(), quarantine: tools.quarantine, setAwaitingApproval: () => undefined, postureOk: () => null, judge: tools.judge };
     const decls = (() => { const r = loadToolDeclarations(TOOL_DECLS_DIR); if (!r.ok) throw new Error(r.error); return r.decls; })();
-    const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: tmpdir(), repo: tmpdir(), data: tmpdir() }, decls,
+    const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: tmpdir(), repo: tmpdir(), data: tmpdir(), ompProfile: "houge", ompRoot: `${tmpdir()}/.omp` }, decls,
       env: { HOUGE_HTTPFETCH_ENABLED: "1" }, turnEnvelopeActions: claim.contract.allowed_actions, activeTurn: () => turn });
     const r = await handle({ id: "r1", kind: "call", tool: "http_fetch", input: { url: "https://shop.example.invalid/n" }, toolCallId: "tc1" }) as { content: string };
     expect(r.content).toContain(link);

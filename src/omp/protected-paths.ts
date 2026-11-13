@@ -7,10 +7,12 @@ import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
  * `binDirs`: the directories holding the binaries the daemon later runs OUTSIDE the sandbox (omp, codex, agy,
  * node): see installedBinaryDirs. Absent means none are known (unit tests); the $HOME install trees still apply.
  * `grow`: the grow zone's own git repository (ADR 0035); read- and write-denied to every child. Absent in unit tests.
+ * `ompRoot` / `ompProfile`: omp's config root and the planner's own profile under it (ADR 0032 5.1 m): the root is denied
+ * to every child, and the planner is then given back read of its profile and write of omp's state files there.
  */
-export interface PathContext { home: string; repo: string; data: string; binDirs?: string[]; grow?: string }
+export interface PathContext { home: string; repo: string; data: string; ompProfile: string; ompRoot: string; binDirs?: string[]; grow?: string }
 
-/** Credential stores under $HOME: read- and write-denied in both profiles (the planner keeps ~/.omp, D11). */
+/** Credential stores under $HOME: read- and write-denied in both profiles (the planner keeps read of its own omp profile and write of omp's state there: plannerOmpRules). */
 export const HOME_SECRETS: readonly string[] = [
   ".ssh", ".omp",
   // AI and dev tools
@@ -29,6 +31,19 @@ export const HOME_SECRETS: readonly string[] = [
   "Library/Application Support/Firefox", "Library/Application Support/Arc", "Library/Application Support/Microsoft Edge"
 ];
 
+/**
+ * omp's own write set inside the planner's profile dir (ADR 0032 5.1 m), measured on four providers by running real
+ * sandboxed planner turns with only these allowed (task 4 step 1). State only (databases, locks, sessions, caches,
+ * logs): never a config or code path (models.yml, config.yml, mcp.json, plugins, ...), which Houge writes or nobody does.
+ * Regexes relative to the profile dir.
+ */
+export const OMP_PROFILE_STATE_FILES: readonly string[] = [
+  "agent/agent\\.db(-wal|-shm)?", "agent/agent\\.db\\.reset-[0-9a-f]+\\.lock", "agent/models\\.db(-wal|-shm)?",
+  "agent/skill-descriptions\\.db(-wal|-shm)?", "agent/history\\.db(-wal|-shm)?"
+];
+/** Subpaths of the profile dir omp writes freely. The supervisor creates each root before spawn: they are pinned, so omp cannot. */
+export const OMP_PROFILE_STATE_DIRS: readonly string[] = ["agent/sessions", "agent/custom-session-files", "agent/blobs", "cache", "logs", "run"];
+
 export function secretPaths(ctx: PathContext): string[] {
   return [
     join(ctx.repo, ".env"), join(ctx.data, "houge.sqlite"), join(ctx.data, "houge.sqlite-wal"), join(ctx.data, "houge.sqlite-shm"),
@@ -38,7 +53,7 @@ export function secretPaths(ctx: PathContext): string[] {
     // database (read-denied itself) and the zone's bundle (ADR 0035 G2, G4)
     ...(ctx.grow ? [ctx.grow] : []),
     ...[...new Set([join(ctx.repo, "backups"), join(ctx.data, "backups")])],
-    ...HOME_SECRETS.map((p) => join(ctx.home, p))
+    ...new Set([ctx.ompRoot, ...HOME_SECRETS.map((p) => join(ctx.home, p))])
   ];
 }
 
@@ -203,8 +218,8 @@ export function isDeniedRead(absPath: string, ctx: PathContext): boolean {
  */
 export function ompProjectRoots(ctx: PathContext): { subtree: string; ancestors: string[] } {
   const subtree = join(ctx.data, "omp", "workspace");
-  // omp's walk stops at $HOME (and the temp roots), so ancestors stop below $HOME: $HOME itself holds ~/.omp, the
-  // planner's own store, which omp must keep writing (D11). Outside $HOME (tests, temp data dirs) they run to the root.
+  // omp's walk stops at $HOME (and the temp roots), so ancestors stop below $HOME: $HOME itself holds ~/.omp, whose
+  // planner profile omp must keep writing state in (5.1 m). Outside $HOME (tests, temp data dirs) they run to the root.
   const home = realpathOrSelf(ctx.home).toLowerCase();
   const ancestors: string[] = [];
   for (let d = dirname(subtree); d !== dirname(d); d = dirname(d)) {

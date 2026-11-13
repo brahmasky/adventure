@@ -70,7 +70,7 @@ function setup(o: { env?: NodeJS.ProcessEnv; page?: string; shellOut?: string; s
     registry, signal: new AbortController().signal, cwd: dir, step: { n: 0 }, cache: new Map(), unreported: new Map(), quarantine,
     setAwaitingApproval: (on, pause) => { pauses.push([on, pause]); }, postureOk: () => null,
     trust: new TurnTrust({ store, run_id, chat_id: "555", born: "telegram", env }), ...(judge ? { judge } : {}), ...(o.preflight ? { preflight: o.preflight } : {}) };
-  const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data") },
+  const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${join(dir, "home")}/.omp` },
     decls: DECLS, env, turnEnvelopeActions: envelope, activeTurn: () => turn });
   const events = (t: string) => store.getLedgerEvents(run_id).filter((e) => e.event_type === t).map((e) => e.payload);
   return { store, run_id, turn, handle, ran, seen, pauses, events };

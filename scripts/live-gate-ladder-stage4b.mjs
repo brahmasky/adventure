@@ -232,7 +232,7 @@ function bridgeEnv(name) {
   const d = G.dNew; const m = BRIDGE_MODS;
   const store = openCopy(d, `br-${name}`, "firewall");
   const data = join(mkTemp(`br-${name}-data`), "data"); const ws = m.chatWorkspace(data, CHAT); mkdirSync(ws, { recursive: true, mode: 0o700 });
-  const ctx = { home: homedir(), repo: REPO, data }; m.writeSeatbeltProfiles(ctx);
+  const ctx = { home: homedir(), repo: REPO, data, ompProfile: "houge", ompRoot: join(homedir(), ".omp") }; m.writeSeatbeltProfiles(ctx);
   const cfg = d.resolveOmpConfig({});
   const decls = d.loadToolDeclarations(d.TOOL_DECLS_DIR); if (!decls.ok) throw new Error(decls.error);
   const shell = m.shellToolExecute({ cfg, ctx, distDir: DIST, cwd: ws, onIncident: (kind, detail) => { store.openIncident({ kind, subject: `chat:${CHAT}`, detail }); } });

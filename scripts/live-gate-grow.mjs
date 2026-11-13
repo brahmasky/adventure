@@ -632,7 +632,7 @@ async function line9() {
 }
 
 // ---- line 10 ----
-function ctxFor(grow, repo) { return { home: homedir(), repo, data: repo, binDirs: G.D.installedBinaryDirs(process.env, process.execPath), grow }; }
+function ctxFor(grow, repo) { return { home: homedir(), repo, data: repo, ompProfile: "houge", ompRoot: join(homedir(), ".omp"), binDirs: G.D.installedBinaryDirs(process.env, process.execPath), grow }; }
 const sb = (profile, script) => spawnSync("/usr/bin/sandbox-exec", ["-f", profile, "/bin/bash", "-c", script], { encoding: "utf8", timeout: 20_000, env: { PATH: "/usr/bin:/bin", HOME: homedir() } });
 const plain = (script) => spawnSync("/bin/bash", ["-c", script], { encoding: "utf8", timeout: 20_000 });
 const denied = (r) => r.status !== 0 && /Operation not permitted/.test(r.stderr ?? "");

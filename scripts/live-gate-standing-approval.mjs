@@ -105,7 +105,7 @@ function openEnv(name, o = {}) {
   const dir = join(dataRoot, name); mkdirSync(dir, { recursive: true });
   const path = join(dir, "houge.sqlite"); copyDb(join(dataRoot, "base.sqlite"), path);
   const data = join(dir, "data"); const ws = m.chatWorkspace(data, CHAT); mkdirSync(ws, { recursive: true, mode: 0o700 });
-  const ctx = { home: homedir(), repo: REPO, data }; m.writeSeatbeltProfiles(ctx); // the unsealed runs' profile, as the worker writes it
+  const ctx = { home: homedir(), repo: REPO, data, ompProfile: "houge", ompRoot: join(homedir(), ".omp") }; m.writeSeatbeltProfiles(ctx); // the unsealed runs' profile, as the worker writes it
   const store = m.RunStore.open(path);
   const schedule_id = store.addScheduledTask({ chat_id: CHAT, goal: "Alishan check-in (gate)", spec_json: '{"kind":"daily","at":"11:00"}', tz: "Australia/Sydney", next_run_at: "2099-01-01T00:00:00.000Z" }).schedule_id;
   const e = { name, path, store, data, ws, schedule_id, runs: [], approvals: [], cards: [], sidecars: [], turn: null, fp: fpOf(o.command ?? CMD), decide: o.decide ?? (() => "approved") };

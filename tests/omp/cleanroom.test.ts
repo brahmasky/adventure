@@ -308,7 +308,7 @@ function withDefaultCacheRoot<T>(fn: () => T): T {
 }
 
 describe("effective policy — the planner and shell profiles deny the cache root the room lives in, even though $HOME is writable", () => {
-  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure" };
+  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
   const cache = resolveDaemonTmpDir({}, ctx.home); // /Users/p/Library/Caches/houge-daemon
   const room = `${cache}/cleanroom/room-1`; const home = `${cache}/cleanroom/home-1`;
 
@@ -336,7 +336,7 @@ describe("effective policy — the planner and shell profiles deny the cache roo
     }
   });
   it("spec rule 5, over real rendered policies: every planner/shell write root (and a child of each) is unreadable in the clean room, and every clean-room system tree is unwritable by planner and shell — fixture ctx and the real $HOME", () => {
-    const real = { home: process.env.HOME!, repo: process.cwd(), data: process.cwd() };
+    const real = { home: process.env.HOME!, repo: process.cwd(), data: process.cwd(), ompProfile: "houge", ompRoot: `${process.env.HOME!}/.omp` };
     for (const c of [ctx, real]) {
       const cache2 = resolveDaemonTmpDir({}, c.home);
       const cr = renderCleanroom({ room: `${cache2}/cleanroom/room-1`, home: `${cache2}/cleanroom/home-1` });

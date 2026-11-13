@@ -5,6 +5,7 @@ import { errorCode } from "../domain/error-code.js";
 import type { RunStore } from "../run/run-store.js";
 import { readOmpCatalog } from "./model-catalog.js";
 import { resolveOmpCatalogConfig, resolveOmpConfig } from "./omp-config.js";
+import { ompRoot } from "./omp-gateway.js";
 import { createOmpProbeRunner, type OmpProbeRunner } from "./omp-probe-runner.js";
 import { resolveGrowDir } from "../grow/flags.js";
 import { sharedOmpVersionCache } from "./omp-version-cache.js";
@@ -61,7 +62,7 @@ async function probeAndPrint(d: ProbeCliDeps, store: RunStore, signal: AbortSign
   await roles.refreshCatalog();
   const cfg = resolveOmpConfig(d.env, roles.chains());
   // The daemon's data dir is its cwd (cli.ts telegram-poll): there is no data-dir variable.
-  const ctx = { home: homedir(), repo: d.cwd, data: d.cwd, binDirs: installedBinaryDirs(d.env, process.execPath), grow: resolveGrowDir(d.env, homedir(), [d.cwd, d.cwd]) };
+  const ctx = { home: homedir(), repo: d.cwd, data: d.cwd, ompProfile: cfg.profile, ompRoot: ompRoot(d.env), binDirs: installedBinaryDirs(d.env, process.execPath), grow: resolveGrowDir(d.env, homedir(), [d.cwd, d.cwd]) };
   const check = await (d.versionCheck ?? (() => sharedOmpVersionCache(cfg).current()))();
   if (!check.ok) {
     d.out(`omp unavailable: ${check.reason}`);

@@ -1,7 +1,8 @@
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { RoomPair } from "./cleanroom.js";
-import { CREDENTIAL_PATTERNS, ENV_TEMPLATE_PATTERNS, ompProjectRoots, operationalWriteDeny, protectedRepoPaths, realpathOrSelf, secretPaths, writableExceptions, writeRoots, type PathContext } from "./protected-paths.js";
+import { ompProfileDir } from "./omp-gateway.js";
+import { CREDENTIAL_PATTERNS, ENV_TEMPLATE_PATTERNS, OMP_PROFILE_STATE_DIRS, OMP_PROFILE_STATE_FILES, ompProjectRoots, operationalWriteDeny, protectedRepoPaths, realpathOrSelf, secretPaths, writableExceptions, writeRoots, type PathContext } from "./protected-paths.js";
 
 const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
@@ -39,10 +40,10 @@ function dotenvRules(home: string): string[] {
   return variants(home).map((h) => `(deny file-read* file-write* (regex #"^${regexPath(h)}/\\.([^/]+\\.)?[Ee][Nn][Vv]$"))`);
 }
 
-/** Credential files by name (protected-paths CREDENTIAL_PATTERNS), read and write denied, then .env templates re-allowed. */
-function credentialRules(home: string): string[] {
+/** Credential files by name (protected-paths CREDENTIAL_PATTERNS) under `home`, read and write denied, then .env templates re-allowed (unless `templates` is false). */
+function credentialRules(home: string, templates = true): string[] {
   const deny = variants(home).flatMap((h) => CREDENTIAL_PATTERNS.map((b) => `(deny file-read* file-write* (regex #"^${regexPath(h)}${b}$"))`));
-  const allow = variants(home).flatMap((h) => ENV_TEMPLATE_PATTERNS.map((b) => `(allow file-read* file-write* (regex #"^${regexPath(h)}${b}$"))`));
+  const allow = !templates ? [] : variants(home).flatMap((h) => ENV_TEMPLATE_PATTERNS.map((b) => `(allow file-read* file-write* (regex #"^${regexPath(h)}${b}$"))`));
   return [...deny, ...allow];
 }
 
@@ -56,9 +57,30 @@ const allowWrite = (p: string) => variants(p).map((v) => `(allow file-write* (su
  * temp roots, the omp workspace/sessions); deny the repo, the install trees and the code-running dotfiles inside
  * them; re-allow the workspace (and sessions for the planner); pin the roots; secrets last.
  */
+/**
+ * ADR 0032 5.1 (m): ~/.omp is a secret path (denied above to both profiles); the planner gets back read of its own
+ * profile dir and write of omp's state files and dirs there (OMP_PROFILE_STATE_*), metadata on the two ancestors,
+ * and omp's install id. The logins live in a separate vault profile, which no rule here names. Order is the policy:
+ * allows, then pins (so no state dir, `agent/` or the profile dir can be renamed or replaced), then the credential and
+ * dotenv denies again scoped to the profile (the read allow would otherwise reopen `.env`, which omp loads), then the id.
+ */
+export function plannerOmpRules(ctx: PathContext): string[] {
+  const roots = variants(ctx.ompRoot);
+  const profiles = variants(ompProfileDir(ctx.ompRoot, ctx.ompProfile));
+  const pinned = profiles.flatMap((p) => [p, join(p, "agent"), ...OMP_PROFILE_STATE_DIRS.map((d) => join(p, d))]);
+  return [
+    ...profiles.map((p) => `(allow file-read* (subpath "${esc(p)}"))`),
+    `(allow file-read-metadata ${roots.flatMap((r) => [r, join(r, "profiles")]).map((v) => `(literal "${esc(v)}")`).join(" ")})`,
+    ...profiles.flatMap((p) => OMP_PROFILE_STATE_FILES.map((f) => `(allow file-write* (regex #"^${sbplRegexLiteral(p)}/${f}$"))`)),
+    ...profiles.flatMap((p) => OMP_PROFILE_STATE_DIRS.map((d) => `(allow file-write* (subpath "${esc(join(p, d))}"))`)),
+    ...pinned.map((v) => `(deny file-write* (literal "${esc(v)}"))`),
+    ...profiles.flatMap((p) => [...credentialRules(p, false), ...dotenvRules(p)]),
+    ...roots.map((r) => `(allow file-read* (literal "${esc(join(r, "install-id"))}"))`)
+  ];
+}
+
 function body(ctx: PathContext, kind: "planner" | "shell"): string[] {
-  const ompStore = join(ctx.home, ".omp");
-  const secrets = kind === "planner" ? secretPaths(ctx).filter((p) => p !== ompStore) : secretPaths(ctx);
+  const secrets = secretPaths(ctx);
   const writeDeny = [...protectedRepoPaths(ctx), ...operationalWriteDeny(ctx)];
   const exceptions = writableExceptions(ctx, kind);
   return [
@@ -85,6 +107,8 @@ function body(ctx: PathContext, kind: "planner" | "shell"): string[] {
     // secrets last: SBPL takes the last matching rule, so no allow above can re-open a secret
     ...secrets.flatMap((p) => rule("file-read* file-write*", p)),
     ...dotenvRules(ctx.home),
+    // the planner keeps read of its own omp profile and write of omp's state there (ADR 0032 5.1 m); after the secrets, so it wins
+    ...(kind === "planner" ? plannerOmpRules(ctx) : []),
     "(deny signal (target others))",
     '(deny process-exec (literal "/bin/launchctl"))',
     // the Keychain is reached over Mach IPC, not files: the CLI that asks securityd for a secret must not run
