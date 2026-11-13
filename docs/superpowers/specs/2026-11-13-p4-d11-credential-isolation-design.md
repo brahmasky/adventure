@@ -1,6 +1,6 @@
 # P4 (D11) — model logins leave the planner; the Workspace token never enters omp
 
-**Rev 1.1 · 2026-11-13 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted.** Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
+**Rev 1.2 · 2026-11-13 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted.** Rev 1.2 records the plan's implementation choices (§9, last table); the floor is unchanged. Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
 2 BLOCKER, 9 WARNING, 2 SUGGESTION) and a codex design pass (3 BLOCKER, 3 WARNING, 1 SUGGESTION), both against the live
 code and omp 18.19.0's sources; every finding was checked first-hand and all are taken (change log §9). Direction approved
 by Paco in chat 2026-11-13. Changes the meaning of ADR 0032 D11 and ADR 0015's D11 text (Tier C: Paco signs).
@@ -203,3 +203,14 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
 | `--version` spawn; imprecise inventory | codex W2 | §4.2 table |
 | ADR 0015 contradicts | codex S1 | §6 |
 | clients file location, `WorkingDirectory`; task 0 consequences | Fable S1, S2 | §4.1; §5 preamble |
+
+### rev 1.1 → 1.2 (plan `docs/superpowers/plans/2026-11-13-p4-d11-credential-isolation.md`: implementation choices, same floor)
+
+| Section | Choice |
+|---|---|
+| §4.2 token source | Read per spawn from `<omp root>/profiles/houge-gateway/houge-client.token` (0600), a dir both profiles and the gate deny, not a secret-broker getter: no `.env` value, never in `process.env`; the broker still redacts it (`addRedactable`). |
+| §4.3 planner.sb | Read-allow the planner profile, write-allow only omp's measured state files there, pin the profile and `agent/` dirs; everything else in the profile, config and code included, is write-denied by default (a deny list missed `agent/mcp.json`, `secrets.yml`, the root `plugins/`, renames and case variants). |
+| §4.4 error kind | Gateway failures are named by `isGatewayFailure()` for the turn-failure message and the health trigger; `LlmErrorKind` and its retry semantics are unchanged (a new kind would change closed lists in `run-ledger.ts`, `model-probe.ts` and the `turn.retry` ladder entry, under the freeze; "Unknown model" must stay retryable, since the gateway catalog lacks ids the local one has). |
+| §4.4 refusal | A spawn is refused only when the gateway is unreachable or refuses the token; a missing provider alerts without refusing; a not-ok result is never reused. |
+| §4.5 staging | `HOUGE_OMP_LOGINS` = `gateway` (default, enforced) / `staged` (routing + token, the store check reports without refusing: cutover only) / `local` (no routing: the D11 rollback, Tier C). `staged` and `local` each hold a standing alerted incident `omp_logins_not_gateway` and show in `/status`. |
+| §7 gateway evidence | The gateway logs no requests; the live gate reads per-credential usage counters from the gateway's admin `/v1/usage` before and after each provider turn. |
