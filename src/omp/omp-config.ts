@@ -8,13 +8,22 @@ export interface OmpConfig {
   envPassthrough: string[];
   turnTimeoutMs: number; frameIdleMs: number; approvalTimeoutMs: number; oneshotTimeoutMs: number;
   idleExitMs: number; shellTimeoutMs: number; leaseTtlS: number;
+  logins: OmpLoginsMode; gatewayUrl: string; gatewayProfile: string; vaultUrl: string; vaultProfile: string;
 }
+
+/** Where the model logins live (ADR 0032 D11): the auth gateway, a staged copy, or the planner's own profile (the Tier C rollback). */
+export type OmpLoginsMode = "gateway" | "staged" | "local";
 
 const DEFAULTS = {
   HOUGE_OMP_BIN: "omp",
   HOUGE_OMP_PROFILE: "houge",
   HOUGE_OMP_SANDBOX: "1",
-  HOUGE_OMP_ENV_PASSTHROUGH: "KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL",
+  HOUGE_OMP_ENV_PASSTHROUGH: "",
+  HOUGE_OMP_LOGINS: "gateway",
+  HOUGE_OMP_GATEWAY_URL: "http://127.0.0.1:18766",
+  HOUGE_OMP_GATEWAY_PROFILE: "houge-gateway",
+  HOUGE_OMP_VAULT_URL: "http://127.0.0.1:18765",
+  HOUGE_OMP_VAULT_PROFILE: "houge-vault",
   HOUGE_OMP_TURN_TIMEOUT_MS: "600000",
   HOUGE_OMP_FRAME_IDLE_MS: "180000",
   HOUGE_OMP_APPROVAL_TIMEOUT_MS: "1800000",
@@ -35,6 +44,14 @@ const num = (env: NodeJS.ProcessEnv, k: Key): number => {
   const n = Number(read(env, k));
   return Number.isFinite(n) && n > 0 ? n : Number(DEFAULTS[k]);
 };
+const loginsMode = (env: NodeJS.ProcessEnv): OmpLoginsMode => {
+  const v = read(env, "HOUGE_OMP_LOGINS");
+  return v === "staged" || v === "local" ? v : "gateway";
+};
+const gatewayFields = (env: NodeJS.ProcessEnv) => ({
+  logins: loginsMode(env), gatewayUrl: read(env, "HOUGE_OMP_GATEWAY_URL"), gatewayProfile: read(env, "HOUGE_OMP_GATEWAY_PROFILE"),
+  vaultUrl: read(env, "HOUGE_OMP_VAULT_URL"), vaultProfile: read(env, "HOUGE_OMP_VAULT_PROFILE")
+});
 const list = (s: string): string[] => s.split(",").map((x) => x.trim()).filter(Boolean);
 
 /** The seven seat-chain variables the model roles replaced (spec 2026-10-06 §4.2): a set one is ignored and named once at boot. */
@@ -58,8 +75,8 @@ export function resolveApprovalTimeoutMs(env: NodeJS.ProcessEnv): number { retur
  * The three fields the catalog read needs, alone (F5): none of them throws, so a malformed lease TTL never makes the
  * RoleResolver's read fail and fake a model_catalog_unavailable page.
  */
-export function resolveOmpCatalogConfig(env: NodeJS.ProcessEnv): Pick<OmpConfig, "bin" | "profile" | "envPassthrough"> {
-  return { bin: read(env, "HOUGE_OMP_BIN"), profile: read(env, "HOUGE_OMP_PROFILE"), envPassthrough: list(read(env, "HOUGE_OMP_ENV_PASSTHROUGH")) };
+export function resolveOmpCatalogConfig(env: NodeJS.ProcessEnv): Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayUrl" | "gatewayProfile" | "vaultUrl" | "vaultProfile"> {
+  return { bin: read(env, "HOUGE_OMP_BIN"), profile: read(env, "HOUGE_OMP_PROFILE"), envPassthrough: list(read(env, "HOUGE_OMP_ENV_PASSTHROUGH")), ...gatewayFields(env) };
 }
 
 /** The supervisor renews a planner lease this often (spec §7.1). */
@@ -99,6 +116,7 @@ export function resolveOmpConfig(env: NodeJS.ProcessEnv, chains: RoleChains = st
     oneshotTimeoutMs: num(env, "HOUGE_OMP_ONESHOT_TIMEOUT_MS"),
     idleExitMs: num(env, "HOUGE_OMP_IDLE_EXIT_MS"),
     shellTimeoutMs: num(env, "HOUGE_OMP_SHELL_TIMEOUT_MS"),
-    leaseTtlS: leaseTtl(env)
+    leaseTtlS: leaseTtl(env),
+    ...gatewayFields(env)
   };
 }

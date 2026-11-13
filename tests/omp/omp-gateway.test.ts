@@ -1,0 +1,101 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { OMP_GATEWAY_TOKEN_ENV, OmpGatewayTokenMissing, gatewayTokenPath, isGatewayFailure, ompChildEnv, ompRoot, readGatewayToken, renderRoutingYml, writeOneShotConfigFile, writePlannerRouting } from "../../src/omp/omp-gateway.js";
+import { HOUGE_CONFIG_YML } from "../../src/omp/planner-supervisor.js";
+
+const cfg = { envPassthrough: [], logins: "gateway" as const, gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766", profile: "houge" };
+function root(token?: string, mode = 0o600): string {
+  const r = mkdtempSync(join(tmpdir(), "omp-root-"));
+  if (token !== undefined) { const p = gatewayTokenPath(r, cfg); mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, token); chmodSync(p, mode); }
+  return r;
+}
+
+describe("omp root", () => {
+  it("is the test temp root under the suite, never the developer's ~/.omp", () => {
+    expect(ompRoot()).toBe(process.env.HOUGE_OMP_ROOT);
+    expect(ompRoot({})).toMatch(/\/\.omp$/);
+  });
+});
+
+describe("gateway client token (ADR 0032 5.1 m)", () => {
+  it("is injected into every omp child env in gateway mode, so the planner reaches models without a login", () => {
+    expect(ompChildEnv(cfg, root("test-gateway-token-0123456789\n"))[OMP_GATEWAY_TOKEN_ENV]).toBe("test-gateway-token-0123456789");
+  });
+  it("missing, empty or group/world-readable fails closed instead of sending the variable's name as the key", () => {
+    expect(() => readGatewayToken(root(), cfg)).toThrow(OmpGatewayTokenMissing);
+    expect(() => readGatewayToken(root(""), cfg)).toThrow(OmpGatewayTokenMissing);
+    expect(() => readGatewayToken(root("t-0123456789", 0o640), cfg)).toThrow(OmpGatewayTokenMissing);
+  });
+  it("local mode (the Tier C rollback) injects nothing", () => {
+    expect(ompChildEnv({ ...cfg, logins: "local" }, root())[OMP_GATEWAY_TOKEN_ENV]).toBeUndefined();
+  });
+});
+
+describe("routing file", () => {
+  it("routes exactly the four providers through the gateway by env name, never a !command", () => {
+    const y = renderRoutingYml(cfg);
+    for (const p of ["anthropic", "openai-codex", "google-antigravity", "kimi-code"]) expect(y).toContain(`  ${p}:\n    transport: pi-native\n    baseUrl: http://127.0.0.1:18766\n    apiKey: HOUGE_OMP_GATEWAY_TOKEN\n`);
+    expect(y).not.toContain("!");
+  });
+  it("is renamed into the planner profile from a daemon-only temp dir, and removed in local mode", () => {
+    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const p = writePlannerRouting(r, tmp, cfg)!;
+    expect(readFileSync(p, "utf8")).toBe(renderRoutingYml(cfg));
+    expect(p.startsWith(join(r, "profiles", "houge", "agent"))).toBe(true);
+    expect(readdirSync(tmp)).toEqual([]);
+    expect(writePlannerRouting(r, tmp, { ...cfg, logins: "local" })).toBeNull();
+    expect(existsSync(p)).toBe(false);
+  });
+  it("an unchanged config rewrites nothing, so a preflight does not churn the planner profile", () => {
+    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const p = writePlannerRouting(r, tmp, cfg)!;
+    const before = statSync(p);
+    writePlannerRouting(r, tmp, cfg);
+    const after = statSync(p);
+    expect(after.ino).toBe(before.ino);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+  });
+});
+
+describe("one-shot overlay file", () => {
+  it("is the planner config, 0600, written under the daemon temp dir", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const p = writeOneShotConfigFile(tmp);
+    expect(p).toBe(join(tmp, "omp-oneshot-config.yml"));
+    expect(readFileSync(p, "utf8")).toBe(HOUGE_CONFIG_YML);
+    expect(statSync(p).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("isGatewayFailure", () => {
+  it("names the gateway's own failures, not a provider quota", () => {
+    expect(isGatewayFailure("Unknown model: kimi-code/k3", cfg)).toBe(true);
+    expect(isGatewayFailure("connect ECONNREFUSED 127.0.0.1:18766", cfg)).toBe(true);
+    expect(isGatewayFailure("Codex error event: The usage limit has been reached", cfg)).toBe(false);
+    expect(isGatewayFailure("Unknown model: x", { ...cfg, logins: "local" })).toBe(false);
+  });
+});
+
+describe("config-root literal", () => {
+  // Files that name ".omp" for a reason other than building a config-root path:
+  const ALLOWED: Record<string, string> = {
+    "src/omp/omp-gateway.ts": "the one owner of the omp root",
+    "src/omp/protected-paths.ts": "HOME_SECRETS entry, and the workspace .omp segment check",
+    "src/omp/seatbelt.ts": "sandbox deny of omp's credential store",
+    "src/grow/flags.ts": "grow-dir overlap avoid-list, a deny not a read of the root"
+  };
+  it("appears in no src/ file outside the owner and the named exceptions", () => {
+    const hits: string[] = [];
+    const walk = (d: string): void => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.name.endsWith(".ts") && readFileSync(p, "utf8").includes('".omp"')) hits.push(p.slice(process.cwd().length + 1));
+      }
+    };
+    walk(join(process.cwd(), "src"));
+    expect(hits.filter((h) => !(h in ALLOWED)).sort()).toEqual([]);
+  });
+});

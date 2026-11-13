@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultSpawnImpl, buildChildEnv } from "../../src/omp/child-env.js";
+import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 
 /**
  * These spawn REAL processes, because the thing under test is the interaction between the kill,
@@ -87,4 +88,15 @@ describe("defaultSpawnImpl", () => {
     },
     20_000
   );
+});
+
+describe("buildChildEnv gateway token", () => {
+  it("never passes the gateway token from the daemon env, even when listed; Kimi host overrides are not default", () => {
+    const prev = process.env.HOUGE_OMP_GATEWAY_TOKEN;
+    process.env.HOUGE_OMP_GATEWAY_TOKEN = "t-not-real";
+    try {
+      expect("HOUGE_OMP_GATEWAY_TOKEN" in buildChildEnv(["HOUGE_OMP_GATEWAY_TOKEN"])).toBe(false);
+    } finally { if (prev === undefined) delete process.env.HOUGE_OMP_GATEWAY_TOKEN; else process.env.HOUGE_OMP_GATEWAY_TOKEN = prev; }
+    expect(resolveOmpConfig({}).envPassthrough).not.toContain("KIMI_CODE_OAUTH_HOST");
+  });
 });

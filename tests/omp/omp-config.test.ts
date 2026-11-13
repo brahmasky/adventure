@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  MIN_LEASE_TTL_S, OMP_ENV_VARS, ompConfigProblems, PLANNER_HEARTBEAT_MS, RETIRED_OMP_CHAIN_VARS, resolveOmpConfig, warnRetiredOmpChainVars
+  MIN_LEASE_TTL_S, OMP_ENV_VARS, ompConfigProblems, PLANNER_HEARTBEAT_MS, RETIRED_OMP_CHAIN_VARS, resolveOmpCatalogConfig, resolveOmpConfig, warnRetiredOmpChainVars
 } from "../../src/omp/omp-config.js";
 import { staticRoleChains } from "../../src/omp/model-roles.js";
 import { parseModelChain } from "../../src/omp/model-string.js";
@@ -62,3 +62,19 @@ describe("omp config — defaults are the decided seat chains (spec §8, D7, D10
   });
 });
 
+
+describe("omp config — gateway login mode (P4 D11)", () => {
+  it("defaults to the gateway, vault and their profiles on both resolvers", () => {
+    for (const c of [resolveOmpConfig({}), resolveOmpCatalogConfig({})]) {
+      expect(c).toMatchObject({ logins: "gateway", gatewayUrl: "http://127.0.0.1:18766", vaultUrl: "http://127.0.0.1:18765", gatewayProfile: "houge-gateway", vaultProfile: "houge-vault" });
+    }
+  });
+  it("accepts staged and local; any unknown value falls back to gateway, never to local", () => {
+    expect(resolveOmpConfig({ HOUGE_OMP_LOGINS: "staged" }).logins).toBe("staged");
+    expect(resolveOmpCatalogConfig({ HOUGE_OMP_LOGINS: "local" }).logins).toBe("local");
+    expect(resolveOmpConfig({ HOUGE_OMP_LOGINS: "bogus" }).logins).toBe("gateway");
+  });
+  it("passes no env through by default", () => {
+    expect(resolveOmpConfig({}).envPassthrough).toEqual([]);
+  });
+});

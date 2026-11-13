@@ -16,8 +16,8 @@ export function childTmpDir(workspace: string): string {
   return dir;
 }
 
-/** Never passed, even when listed in HOUGE_OMP_ENV_PASSTHROUGH: it renames omp's `.omp` dir, which ADR 0032 5.1 (l) denies by that fixed name. */
-export const CHILD_ENV_NEVER: ReadonlySet<string> = new Set(["PI_CONFIG_DIR"]);
+/** Never passed, even when listed in HOUGE_OMP_ENV_PASSTHROUGH: PI_CONFIG_DIR renames omp's `.omp` dir, which ADR 0032 5.1 (l) denies by that fixed name; the gateway token is read per spawn from its file (5.1 m), never inherited from the daemon env. */
+export const CHILD_ENV_NEVER: ReadonlySet<string> = new Set(["PI_CONFIG_DIR", "HOUGE_OMP_GATEWAY_TOKEN"]);
 
 export function buildChildEnv(passthrough: string[] | string | undefined): Record<string, string> {
   const extra = Array.isArray(passthrough) ? passthrough : (passthrough ?? "").split(",");

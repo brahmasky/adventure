@@ -1,0 +1,85 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { buildChildEnv } from "./child-env.js";
+import type { OmpConfig } from "./omp-config.js";
+import { HOUGE_CONFIG_YML } from "./planner-supervisor.js";
+
+/** The env name omp reads the gateway client token from; the routing file names it, never holds the value (ADR 0032 5.1 m). */
+export const OMP_GATEWAY_TOKEN_ENV = "HOUGE_OMP_GATEWAY_TOKEN";
+export const GATEWAY_PROVIDERS = ["anthropic", "openai-codex", "google-antigravity", "kimi-code"] as const;
+
+/** omp's config root. Production never sets HOUGE_OMP_ROOT (PI_CONFIG_DIR never reaches omp, 5.1 l), so it is `~/.omp`; tests point it at a temp dir. */
+export const ompRoot = (env: NodeJS.ProcessEnv = process.env): string => env.HOUGE_OMP_ROOT || join(homedir(), ".omp");
+export const ompProfileDir = (root: string, profile: string): string => join(root, "profiles", profile);
+export const gatewayTokenPath = (root: string, cfg: Pick<OmpConfig, "gatewayProfile">): string =>
+  join(ompProfileDir(root, cfg.gatewayProfile), "houge-client.token");
+
+export class OmpGatewayTokenMissing extends Error {
+  readonly code = "omp_gateway_token_missing";
+  constructor(message: string) { super(message); this.name = "OmpGatewayTokenMissing"; }
+}
+
+/** The client token, read per spawn. Absent, empty or not owner-only fails closed: omp would otherwise send the variable's name as the key. */
+export function readGatewayToken(root: string, cfg: Pick<OmpConfig, "gatewayProfile">): string {
+  const p = gatewayTokenPath(root, cfg);
+  let text: string;
+  try {
+    if ((statSync(p).mode & 0o077) !== 0) throw new OmpGatewayTokenMissing(`gateway token file is not 0600: ${p}`);
+    text = readFileSync(p, "utf8").trim();
+  } catch (e) {
+    if (e instanceof OmpGatewayTokenMissing) throw e;
+    throw new OmpGatewayTokenMissing(`gateway token file unreadable: ${p}`);
+  }
+  if (text.length === 0) throw new OmpGatewayTokenMissing(`gateway token file empty: ${p}`);
+  return text;
+}
+
+/** The env for every omp child: the allowlist plus, outside `local`, the gateway client token. No default root: a caller must say which. */
+export function ompChildEnv(cfg: Pick<OmpConfig, "envPassthrough" | "logins" | "gatewayProfile">, root: string): Record<string, string> {
+  const env = buildChildEnv(cfg.envPassthrough);
+  if (cfg.logins !== "local") env[OMP_GATEWAY_TOKEN_ENV] = readGatewayToken(root, cfg);
+  return env;
+}
+
+/** models.yml routing the four providers to the gateway, key by env name (never a `!command`). */
+export function renderRoutingYml(cfg: Pick<OmpConfig, "gatewayUrl">): string {
+  const entries = GATEWAY_PROVIDERS.map((p) => `  ${p}:\n    transport: pi-native\n    baseUrl: ${cfg.gatewayUrl}\n    apiKey: ${OMP_GATEWAY_TOKEN_ENV}\n`);
+  return `providers:\n${entries.join("")}`;
+}
+
+function sameBytes(path: string, text: string): boolean {
+  try { return readFileSync(path, "utf8") === text; } catch { return false; }
+}
+
+/** Writes `text` to a fresh 0600 file in `tmpDir` (flag wx), then renames it onto `target`. EXDEV is left to throw. */
+function atomicWrite(tmpDir: string, target: string, text: string): void {
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+  const tmp = join(tmpDir, `${target.split("/").pop()}.${process.pid}.${randomBytes(6).toString("hex")}`);
+  writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+  renameSync(tmp, target);
+}
+
+/** Renders the planner profile's routing file from the daemon temp root (both profiles deny it), or removes it in `local`. Unchanged bytes write nothing. */
+export function writePlannerRouting(root: string, tmpDir: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "profile">): string | null {
+  const target = join(ompProfileDir(root, cfg.profile), "agent", "models.yml");
+  if (cfg.logins === "local") { rmSync(target, { force: true }); return null; }
+  const text = renderRoutingYml(cfg);
+  if (!sameBytes(target, text)) atomicWrite(tmpDir, target, text);
+  return target;
+}
+
+/** The one-shot omp config overlay (`HOUGE_CONFIG_YML`) at `<tmpDir>/omp-oneshot-config.yml`, 0600, atomic. */
+export function writeOneShotConfigFile(tmpDir: string): string {
+  const target = join(tmpDir, "omp-oneshot-config.yml");
+  atomicWrite(tmpDir, target, HOUGE_CONFIG_YML);
+  chmodSync(target, 0o600);
+  return target;
+}
+
+/** True for the gateway's own failures (refused connection or 401/403 naming its host, or its `Unknown model:` reply), never a provider quota. False in `local`. */
+export function isGatewayFailure(text: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl">): boolean {
+  return cfg.logins !== "local" && (text.includes(new URL(cfg.gatewayUrl).host) || /Unknown model:/.test(text));
+}
