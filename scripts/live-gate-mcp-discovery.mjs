@@ -22,6 +22,7 @@ const REPO = join(DIST, "..");
 const { resolveOmpConfig } = await import(join(DIST, "omp/omp-config.js"));
 const { writeSeatbeltProfiles } = await import(join(DIST, "omp/seatbelt.js"));
 const { writeHougeConfigFile } = await import(join(DIST, "omp/planner-supervisor.js"));
+const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js"));
 const { PlannerSession } = await import(join(DIST, "omp/planner-session.js"));
 const { BridgeServer } = await import(join(DIST, "omp/bridge-server.js"));
 
@@ -62,7 +63,8 @@ async function runOnce(label, stripMcp) {
   const bridge = await BridgeServer.listen(sock, token, async (req) => (req.kind === "manifest" ? [] : req.kind === "gate" ? { decision: "deny", reason: "gate" } : {}));
   const s = new PlannerSession({ cfg, sessionDir: sess, cwd: ws, systemPromptFile: sys, extensions: [join(DIST, "omp", "extension", "houge.js")],
     bridgeSock: sock, bridgeToken: token, model: cfg.planner[0], configFile, plannerProfile: sb.planner });
-  process.env.HOME = fakeHome; // buildChildEnv passes HOME through to omp
+  process.env.HOUGE_OMP_ROOT = ompRoot(); // the gateway token is read from the REAL root: os.homedir() follows HOME, which is swapped next
+  process.env.HOME = fakeHome; // the child env passes HOME through to omp
   try {
     await s.start();
     await new Promise((r) => setTimeout(r, 6000)); // omp connects MCP servers at startup; give a slow spawn time to log

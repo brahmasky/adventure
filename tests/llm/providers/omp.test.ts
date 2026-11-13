@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OMP_ENV_VARS, resolveOmpConfig } from "../../../src/omp/omp-config.js";
 import { parseModelChain } from "../../../src/omp/model-string.js";
-import { LEG_EXIT_GRACE_MS, spawnOneShot } from "../../../src/llm/providers/omp.js";
+import { LEG_EXIT_GRACE_MS, ompOneShotArgs, spawnOneShot } from "../../../src/llm/providers/omp.js";
 import { childTmpRoot } from "../../../src/run/daemon-tmp.js";
 import { recordingSink } from "../../helpers/llm-audit.js";
 import { maxLoopGap, slowVersionBin } from "../../helpers/event-loop.js";
@@ -95,6 +95,35 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.model, a.outcome, a.error_kind])).toEqual([["gemini-3.8-flash", "error", "model_missing"], ["k3", "ok", undefined]]);
+  });
+
+  it("loads the one-shot config overlay: --config <file> follows the profile", () => {
+    const cfg = resolveOmpConfig({});
+    const args = ompOneShotArgs(cfg, cfg.reader[0]!, [], "/x/c.yml");
+    expect(args.slice(args.indexOf("--config"), args.indexOf("--config") + 2)).toEqual(["--config", "/x/c.yml"]);
+  });
+
+  it("carries the gateway client token to the leg and reports it present", async () => {
+    const cfg = setup({ "*": { text: "ok" } });
+    const seen: boolean[] = [];
+    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
+    expect(argvLog()[0].envKeys).toContain("HOUGE_OMP_GATEWAY_TOKEN");
+    expect(argvLog()[0].argv).toContain("--config");
+    expect(seen).toEqual([false]);
+  });
+
+  it("with no client token file spawns nothing, audits a spawn error omp_gateway_token_missing, and reports it missing once", async () => {
+    vi.stubEnv("HOUGE_OMP_ROOT", mkdtempSync(join(tmpdir(), "houge-omp-empty-root-")));
+    try {
+      const cfg = setup({ "*": { text: "ok" } });
+      const audit = recordingSink(); const seen: boolean[] = [];
+      const r = await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
+      expect(r.ok).toBe(false);
+      expect(r.ok === false && r.error).toContain("spawn");
+      expect(existsSync(join(dir, "argv.log"))).toBe(false); // nothing spawned
+      expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "spawn"]]);
+      expect(seen).toEqual([true]);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("runs the one-shot with TMPDIR=<cache>/children — a sibling of the clean rooms, never their parent", async () => {

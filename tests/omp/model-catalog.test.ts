@@ -1,13 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CATALOG_TIMEOUT_MS, parseOmpCatalog, readOmpCatalog, readOmpCatalogResult, type ExecFileAsync } from "../../src/omp/model-catalog.js";
 import { childTmpRoot } from "../../src/run/daemon-tmp.js";
 import { CATALOG_FIXTURE } from "../helpers/model-roles.js";
 import { NO_OMP_BIN } from "../helpers/omp-env.js";
 
-const cfg = { bin: "/fake/omp", profile: "houge", envPassthrough: [] as string[] };
+const cfg = { bin: "/fake/omp", profile: "houge", envPassthrough: [] as string[], logins: "gateway" as const, gatewayProfile: "houge-gateway" };
 
 // The catalog is the authority for resolution (Decision 1), and it is third-party output. A shape omp changes, or a
 // read that hangs or throws, must leave the roles on their last good catalog and never stall or crash the daemon.
@@ -56,7 +56,12 @@ describe("readOmpCatalog — one bounded, session-less read that never throws", 
       expect((await readOmpCatalog(cfg, exec))?.length).toBeGreaterThan(0);
       expect(calls).toHaveLength(1);
       expect(calls[0]?.file).toBe("/fake/omp");
-      expect(calls[0]?.args).toEqual(["--profile", "houge", "models", "--json"]);
+      expect(calls[0]?.args.slice(0, 2)).toEqual(["--profile", "houge"]);
+      expect(calls[0]?.args.slice(-2)).toEqual(["models", "--json"]);
+      const ci = calls[0]?.args.indexOf("--config") ?? -1;
+      expect(ci).toBeGreaterThan(1); // the overlay: no telemetry or update checks for the catalog read either
+      expect(calls[0]?.args[ci + 1]).toMatch(/omp-oneshot-config\.yml$/);
+      expect(calls[0]?.opts?.env?.HOUGE_OMP_GATEWAY_TOKEN).toBe("test-gateway-token-0123456789");
       expect(calls[0]?.opts?.timeout).toBe(CATALOG_TIMEOUT_MS);
       expect(calls[0]?.opts?.env?.TMPDIR).toBe(childTmpRoot());
       expect(Object.values(calls[0]?.opts?.env ?? {})).not.toContain("canary-cat-1");
@@ -78,6 +83,17 @@ describe("readOmpCatalog — one bounded, session-less read that never throws", 
 });
 
 // Spec §4.1 check 1: an omp that answers but in a new shape is drift; an omp that cannot answer is not.
+describe("readOmpCatalogResult — gateway token", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("without a client token file is unavailable omp_gateway_token_missing and runs nothing", async () => {
+    vi.stubEnv("HOUGE_OMP_ROOT", mkdtempSync(join(tmpdir(), "houge-cat-root-")));
+    let ran = 0;
+    const exec: ExecFileAsync = async () => { ran++; return { stdout: "", stderr: "" }; };
+    expect(await readOmpCatalogResult(cfg, exec)).toEqual({ kind: "unavailable", code: "omp_gateway_token_missing" });
+    expect(ran).toBe(0);
+  });
+});
+
 describe("readOmpCatalogResult", () => {
   it("splits ok, unparsed and unavailable", async () => {
     const exec = (stdout: string) => (async () => ({ stdout, stderr: "" })) as unknown as ExecFileAsync;

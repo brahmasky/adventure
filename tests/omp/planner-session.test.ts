@@ -34,6 +34,18 @@ describe("PlannerSession — one long-lived RPC child per chat (spec §4, §7)",
     expect(await s.start()).toMatchObject({ resumed: false, sessionId: "s1" });
   });
 
+  it("carries the gateway client token to the child, and with no token file refuses to start omp_gateway_token_missing without spawning", async () => {
+    const ok = make();
+    await ok.s.start();
+    expect(JSON.parse(readFileSync(join(ok.d, "argv.log"), "utf8").split("\n")[0]!).envKeys).toContain("HOUGE_OMP_GATEWAY_TOKEN");
+    vi.stubEnv("HOUGE_OMP_ROOT", mkdtempSync(join(tmpdir(), "hps-empty-root-")));
+    try {
+      const bad = make();
+      await expect(bad.s.start()).rejects.toMatchObject({ code: "omp_gateway_token_missing" });
+      expect(existsSync(join(bad.d, "argv.log"))).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("new_session asks omp for a fresh transcript and reports whether omp cancelled it (memory A1 §6)", async () => {
     const { s, d } = make();
     await s.start();

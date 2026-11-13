@@ -10,6 +10,10 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeHougeConfigFile } from "../dist/omp/planner-supervisor.js";
+import { resolveOmpConfig } from "../dist/omp/omp-config.js";
+import { ompChildEnv, ompRoot } from "../dist/omp/omp-gateway.js";
+
+const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env plus the gateway client token
 
 const OUT = new URL("../tests/fixtures/omp-frames/agent-end-late-steer.jsonl", import.meta.url);
 const MODEL = process.env.PROBE_MODEL ?? "google-antigravity/gemini-3.8-flash:low";
@@ -32,7 +36,7 @@ function slim(f) {
 function attempt(delayMs) {
   return new Promise((resolve) => {
     // the production omp config (no telemetry or update checks, S2b's retry block), from this build's dist (senior suggestion)
-    const p = spawn("omp", ["--profile", "houge", "--config", CONFIG, "--no-skills", "--no-rules", "--no-extensions", "--mode", "rpc", "--no-session", "--no-tools", "--model", MODEL]);
+    const p = spawn("omp", ["--profile", "houge", "--config", CONFIG, "--no-skills", "--no-rules", "--no-extensions", "--mode", "rpc", "--no-session", "--no-tools", "--model", MODEL], { env: ENV });
     const frames = []; let buf = ""; let steered = false; let ends = 0;
     const done = (r) => { clearTimeout(timer); p.kill("SIGTERM"); resolve(r); };
     const timer = setTimeout(() => done({ frames, timedOut: true }), TIMEOUT_MS);

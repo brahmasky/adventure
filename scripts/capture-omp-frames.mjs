@@ -2,6 +2,10 @@
 // Run manually on the mini (needs the `houge` profile logged in). Never run in CI.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { resolveOmpConfig } from "../dist/omp/omp-config.js";
+import { ompChildEnv, ompRoot } from "../dist/omp/omp-gateway.js";
+
+const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env plus the gateway client token
 
 const OUT = new URL("../tests/fixtures/omp-frames/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
@@ -10,7 +14,7 @@ const model = "google-antigravity/gemini-3.8-flash:low";
 
 function json(name, extra, prompt) {
   const r = spawnSync("omp", [...base, "-p", "--mode", "json", "--no-session", ...extra], {
-    input: prompt, encoding: "utf8", timeout: 120_000
+    input: prompt, encoding: "utf8", timeout: 120_000, env: ENV
   });
   // omp exits non-zero with stderr only on a bad model: keep it as a single stderr frame.
   const body = r.stdout || JSON.stringify({ type: "stderr", text: r.stderr }) + "\n";
@@ -24,7 +28,7 @@ json("json-error-bad-model.jsonl", ["--no-tools", "--model", "google-antigravity
 
 function rpc(name, commands, { persist = false } = {}) {
   return new Promise((resolve) => {
-    const p = spawn("omp", [...base, "--mode", "rpc", ...(persist ? [] : ["--no-session"]), "--no-tools", "--model", model]);
+    const p = spawn("omp", [...base, "--mode", "rpc", ...(persist ? [] : ["--no-session"]), "--no-tools", "--model", model], { env: ENV });
     let out = "";
     p.stdout.on("data", (d) => (out += d));
     let i = 0;

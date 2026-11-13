@@ -1,8 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { LlmAuditSink } from "../audit.js";
 import type { LlmResult } from "../types.js";
-import { buildChildEnv } from "../../omp/child-env.js";
-import { childTmpRoot } from "../../run/daemon-tmp.js";
+import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
+import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
 import type { OmpCheckResult } from "../../omp/omp-version.js";
 import { sharedOmpVersionCache } from "../../omp/omp-version-cache.js";
@@ -22,12 +22,14 @@ export interface OneShotDeps {
   cfg: OmpConfig; audit: LlmAuditSink; versionCheck?: () => OmpCheckResult | Promise<OmpCheckResult>;
   /** Every version check's outcome, pass or refuse — the caller opens or clears its omp incidents. */
   onVersionCheck?: (check: OmpCheckResult) => void;
+  /** Each leg's client-token read: true when the token file was missing (the leg did not spawn), false when it was present. */
+  onGatewayToken?: (missing: boolean) => void;
 }
 
 const STDOUT_CAP_BYTES = 8 * 1024 * 1024;
 
-export function ompOneShotArgs(cfg: OmpConfig, m: ModelString, files: string[]): string[] {
-  const args = ["--profile", cfg.profile, "-p", "--mode", "json", "--no-session", "--no-tools",
+export function ompOneShotArgs(cfg: OmpConfig, m: ModelString, files: string[], configFile: string): string[] {
+  const args = ["--profile", cfg.profile, "--config", configFile, "-p", "--mode", "json", "--no-session", "--no-tools",
     "--no-extensions", "--no-skills", "--no-rules", "--model", `${m.provider}/${m.model}`];
   if (m.effort) args.push("--thinking", m.effort);
   for (const f of files) args.push(`@${f}`);
@@ -40,6 +42,22 @@ interface LegOutcome { summary: AssistantSummary | null; error?: string; timedOu
 export const LEG_EXIT_GRACE_MS = 500;
 
 interface LegState { out: string; err: string; bytes: number; timedOut: boolean; settled: boolean; code: number | null | undefined }
+
+interface LegSpawn { env: Record<string, string>; configFile: string }
+
+/** The leg's child env (allowlist plus the gateway client token) and overlay file; a missing token is the leg's spawn error, not a throw. */
+function legSpawn(cfg: OmpConfig, onGatewayToken?: (missing: boolean) => void): LegSpawn | LegOutcome {
+  const started = Date.now();
+  try {
+    const env = ompChildEnv(cfg, ompRoot());
+    onGatewayToken?.(false);
+    return { env, configFile: writeOneShotConfigFile(resolveDaemonTmpDir()) };
+  } catch (e) {
+    if (!(e instanceof OmpGatewayTokenMissing)) return { summary: null, error: `spawn error: ${e instanceof Error ? e.message : String(e)}`, timedOut: false, latencyMs: Date.now() - started };
+    onGatewayToken?.(true);
+    return { summary: null, error: `spawn error: ${e.code}`, timedOut: false, latencyMs: Date.now() - started };
+  }
+}
 
 function legOutcome(st: LegState, started: number): LegOutcome {
   const summaries = st.out.split("\n").map(parseFrameLine).filter((f) => f !== null).map(summarizeAssistantMessage).filter((s) => s !== null);
@@ -57,12 +75,12 @@ function killGroup(child: ChildProcess): void {
  * One leg. Settles exactly once (explicit flag): on `close`, or on `exit` plus LEG_EXIT_GRACE_MS when a helper still
  * holds stdout, or on the timeout plus the same grace after the group kill — never on a helper's lifetime (B11).
  */
-function runLeg(cfg: OmpConfig, m: ModelString, input: OneShotInput): Promise<LegOutcome> {
+function runLeg(cfg: OmpConfig, m: ModelString, input: OneShotInput, spawnEnv: LegSpawn): Promise<LegOutcome> {
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(cfg.bin, ompOneShotArgs(cfg, m, input.files ?? []), {
+    const child = spawn(cfg.bin, ompOneShotArgs(cfg, m, input.files ?? [], spawnEnv.configFile), {
       // TMPDIR: <cache>/children, a sibling of the clean rooms (never inside one), not planner-writable /tmp or os.tmpdir()
-      env: { ...buildChildEnv(cfg.envPassthrough), TMPDIR: childTmpRoot() }, stdio: ["pipe", "pipe", "pipe"], detached: true
+      env: { ...spawnEnv.env, TMPDIR: childTmpRoot() }, stdio: ["pipe", "pipe", "pipe"], detached: true
     });
     const st: LegState = { out: "", err: "", bytes: 0, timedOut: false, settled: false, code: undefined };
     let drain: ReturnType<typeof setTimeout> | undefined;
@@ -137,7 +155,8 @@ export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Prom
     if (input.signal?.aborted) return ABORTED;
     const leg = legUnderDeadline(input, deps.cfg);
     if (leg === null) { errors.push(`${formatModelString(m)}: deadline`); break; } // never ran, so never audited
-    const o = await runLeg(deps.cfg, m, leg);
+    const prep = legSpawn(deps.cfg, deps.onGatewayToken);
+    const o = "configFile" in prep ? await runLeg(deps.cfg, m, leg, prep) : prep;
     const family = familyOf(m);
     const base = {
       provider: m.provider, role: "", latency_ms: o.latencyMs, family, leg_index: i,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterAll } from "vitest";
@@ -31,6 +31,11 @@ const realGrowZone = join(homedir(), "Library", "Application Support", "houge", 
 const realGrowZoneExisted = existsSync(realGrowZone);
 // omp's config root (ompRoot(env) = HOUGE_OMP_ROOT || ~/.omp): tests get a temp root, never the developer's real one.
 process.env.HOUGE_OMP_ROOT = join(dataDir, "omp-root");
+// The default login mode is `gateway`, so every omp spawn needs the client token file: a fixture token (never a real one)
+// keeps the existing suites spawning. A test of the missing-token path points HOUGE_OMP_ROOT at its own empty dir.
+const fixtureTokenDir = join(process.env.HOUGE_OMP_ROOT, "profiles", "houge-gateway");
+mkdirSync(fixtureTokenDir, { recursive: true, mode: 0o700 });
+writeFileSync(join(fixtureTokenDir, "houge-client.token"), "test-gateway-token-0123456789", { mode: 0o600 });
 // Guard: any omp path that bypasses ompRoot() lands in the real ~/.omp. Only files Houge itself writes are compared
 // (profile dir names, per profile agent/models.yml, houge-client.token, clients.json): omp's own DBs, logs and sessions are
 // rewritten by the live daemon during a run and must not be.

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { buildChildEnv, childTmpDir } from "./child-env.js";
+import { childTmpDir } from "./child-env.js";
+import { ompChildEnv, ompRoot, OmpGatewayTokenMissing } from "./omp-gateway.js";
 import type { OmpConfig } from "./omp-config.js";
 import { classifyOmpError, parseFrameLine, type OmpFrame } from "./omp-frames.js";
 import type { ModelString, OmpEffort } from "./model-string.js";
@@ -63,7 +64,7 @@ export class PlannerSession {
 
   async start(): Promise<{ resumed: boolean; sessionId: string }> {
     const { file, args } = plannerArgs(this.o);
-    const env = { ...buildChildEnv(this.o.cfg.envPassthrough), TMPDIR: childTmpDir(this.o.cwd),
+    const env = { ...this.childEnv(), TMPDIR: childTmpDir(this.o.cwd),
       HOUGE_BRIDGE_SOCK: this.o.bridgeSock, HOUGE_BRIDGE_TOKEN: this.o.bridgeToken };
     // detached: its own process group. Seatbelt's `(deny signal (target others))` spares the sender's own GROUP, so a
     // planner sharing the daemon's group could signal the daemon. omp still exits on stdin EOF if the daemon dies.
@@ -82,6 +83,14 @@ export class PlannerSession {
     child.on("close", (code, signal) => this.onClose(code, signal));
     await ready;
     return (await this.send({ type: "open_session", sessionDir: this.o.sessionDir })) as { resumed: boolean; sessionId: string };
+  }
+
+  /** The allowlisted env plus the gateway client token; a missing token file refuses the start (preflight normally refuses first). */
+  private childEnv(): Record<string, string> {
+    try { return ompChildEnv(this.o.cfg, ompRoot()); } catch (e) {
+      if (e instanceof OmpGatewayTokenMissing) throw new PlannerRpcError(e.code);
+      throw e;
+    }
   }
 
   /** omp rejects a bad --model at process start (live, 18.4.4): the stderr tail is classified to a fixed kind, never forwarded. */
