@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildChildEnv } from "./child-env.js";
 import type { OmpConfig } from "./omp-config.js";
-import { HOUGE_CONFIG_YML } from "./planner-supervisor.js";
+import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 
 /** The env name omp reads the gateway client token from; the routing file names it, never holds the value (ADR 0032 5.1 m). */
 export const OMP_GATEWAY_TOKEN_ENV = "HOUGE_OMP_GATEWAY_TOKEN";
@@ -81,5 +81,8 @@ export function writeOneShotConfigFile(tmpDir: string): string {
 
 /** True for the gateway's own failures (refused connection or 401/403 naming its host, or its `Unknown model:` reply), never a provider quota. False in `local`. */
 export function isGatewayFailure(text: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl">): boolean {
-  return cfg.logins !== "local" && (text.includes(new URL(cfg.gatewayUrl).host) || /Unknown model:/.test(text));
+  if (cfg.logins === "local") return false;
+  let host = "";
+  try { host = new URL(cfg.gatewayUrl).host; } catch { /* unvalidated config: match the model reply only */ }
+  return (host.length > 0 && text.includes(host)) || /Unknown model:/.test(text);
 }

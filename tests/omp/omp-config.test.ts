@@ -78,3 +78,13 @@ describe("omp config — gateway login mode (P4 D11)", () => {
     expect(resolveOmpConfig({}).envPassthrough).toEqual([]);
   });
 });
+
+describe("omp config — gateway and vault URLs are validated", () => {
+  it("falls back to the default for a scheme-less, non-http or injecting value, and stores the origin", () => {
+    for (const bad of ["localhost:18766", "127.0.0.1:18766", "http://x\n  evil: 1", "ftp://h", "http://h/\"x"]) {
+      expect(resolveOmpConfig({ HOUGE_OMP_GATEWAY_URL: bad }).gatewayUrl).toBe("http://127.0.0.1:18766");
+      expect(resolveOmpCatalogConfig({ HOUGE_OMP_VAULT_URL: bad }).vaultUrl).toBe("http://127.0.0.1:18765");
+    }
+    expect(resolveOmpConfig({ HOUGE_OMP_GATEWAY_URL: "https://gw.local:9/path" }).gatewayUrl).toBe("https://gw.local:9");
+  });
+});

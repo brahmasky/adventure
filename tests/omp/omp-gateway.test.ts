@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OMP_GATEWAY_TOKEN_ENV, OmpGatewayTokenMissing, gatewayTokenPath, isGatewayFailure, ompChildEnv, ompRoot, readGatewayToken, renderRoutingYml, writeOneShotConfigFile, writePlannerRouting } from "../../src/omp/omp-gateway.js";
-import { HOUGE_CONFIG_YML } from "../../src/omp/planner-supervisor.js";
+import { HOUGE_CONFIG_YML } from "../../src/omp/omp-config-overlay.js";
 
 const cfg = { envPassthrough: [], logins: "gateway" as const, gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766", profile: "houge" };
 function root(token?: string, mode = 0o600): string {
@@ -75,6 +75,12 @@ describe("isGatewayFailure", () => {
     expect(isGatewayFailure("connect ECONNREFUSED 127.0.0.1:18766", cfg)).toBe(true);
     expect(isGatewayFailure("Codex error event: The usage limit has been reached", cfg)).toBe(false);
     expect(isGatewayFailure("Unknown model: x", { ...cfg, logins: "local" })).toBe(false);
+  });
+});
+
+describe("isGatewayFailure on a bad URL", () => {
+  it("never matches every error through an empty host", () => {
+    for (const gatewayUrl of ["localhost:18766", "127.0.0.1:18766", ""]) expect(isGatewayFailure("Codex usage limit", { ...cfg, gatewayUrl })).toBe(false);
   });
 });
 

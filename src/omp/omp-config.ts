@@ -48,9 +48,18 @@ const loginsMode = (env: NodeJS.ProcessEnv): OmpLoginsMode => {
   const v = read(env, "HOUGE_OMP_LOGINS");
   return v === "staged" || v === "local" ? v : "gateway";
 };
+/** An http(s) URL with a host, no whitespace or quote, as its normalized origin; anything else falls back to the default (fail secure). */
+const urlOrigin = (env: NodeJS.ProcessEnv, k: Key): string => {
+  const v = read(env, k);
+  try {
+    const u = new URL(v);
+    if ((u.protocol === "http:" || u.protocol === "https:") && u.host.length > 0 && !/[\s"'`\\]/.test(v)) return u.origin;
+  } catch { /* invalid: default below */ }
+  return DEFAULTS[k];
+};
 const gatewayFields = (env: NodeJS.ProcessEnv) => ({
-  logins: loginsMode(env), gatewayUrl: read(env, "HOUGE_OMP_GATEWAY_URL"), gatewayProfile: read(env, "HOUGE_OMP_GATEWAY_PROFILE"),
-  vaultUrl: read(env, "HOUGE_OMP_VAULT_URL"), vaultProfile: read(env, "HOUGE_OMP_VAULT_PROFILE")
+  logins: loginsMode(env), gatewayUrl: urlOrigin(env, "HOUGE_OMP_GATEWAY_URL"), gatewayProfile: read(env, "HOUGE_OMP_GATEWAY_PROFILE"),
+  vaultUrl: urlOrigin(env, "HOUGE_OMP_VAULT_URL"), vaultProfile: read(env, "HOUGE_OMP_VAULT_PROFILE")
 });
 const list = (s: string): string[] => s.split(",").map((x) => x.trim()).filter(Boolean);
 
@@ -72,7 +81,7 @@ export function warnRetiredOmpChainVars(env: NodeJS.ProcessEnv, warn: (line: str
 export function resolveApprovalTimeoutMs(env: NodeJS.ProcessEnv): number { return num(env, "HOUGE_OMP_APPROVAL_TIMEOUT_MS"); }
 
 /**
- * The three fields the catalog read needs, alone (F5): none of them throws, so a malformed lease TTL never makes the
+ * The fields the catalog read needs, alone (F5): none of them throws, so a malformed lease TTL never makes the
  * RoleResolver's read fail and fake a model_catalog_unavailable page.
  */
 export function resolveOmpCatalogConfig(env: NodeJS.ProcessEnv): Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayUrl" | "gatewayProfile" | "vaultUrl" | "vaultProfile"> {
