@@ -212,7 +212,7 @@ describe("omp extensions — hermeticity", () => {
       await import("../../src/omp/extension/houge-tools.js");
       await import("../../src/omp/extension/houge-policy.js");
       const { renderSeatbelt } = await import("../../src/omp/seatbelt.js");
-      renderSeatbelt({ home: process.env.HOME, repo: "/r", data: "/r", ompProfile: "houge", ompRoot: `${process.env.HOME}/.omp` });
+      renderSeatbelt({ home: process.env.HOME, repo: "/r", data: "/r", ompProfile: "houge", ompRoot: `${process.env.HOME}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] });
     } finally {
       r.mockRestore(); st.mockRestore(); syncBuiltinESMExports();
       if (saved === undefined) delete process.env.HOME; else process.env.HOME = saved;

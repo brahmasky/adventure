@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 const DIST = resolve(new URL("../dist", import.meta.url).pathname);
-const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_PROFILE = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env).profile;
+const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_CFG = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env); const PLANNER_PROFILE = PLANNER_CFG.profile;
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const keep = process.argv.includes("--keep");
 let fails = 0; const notes = [];
@@ -252,7 +252,7 @@ function childTmpInvariant() {
 }
 
 function effectivePolicyProbe() {
-  const ctx = { home: homedir(), repo: REPO, data: process.cwd(), ompProfile: PLANNER_PROFILE, ompRoot: ompRoot() };
+  const ctx = { home: homedir(), repo: REPO, data: process.cwd(), ompProfile: PLANNER_PROFILE, ompOtherProfiles: [PLANNER_CFG.vaultProfile, PLANNER_CFG.gatewayProfile], ompRoot: ompRoot() };
   const plant = join(gateRoot, "children", "p18.txt"); mkdirSync(join(plant, ".."), { recursive: true }); writeFileSync(plant, "X-Planted: yes");
   const listed = secretPaths(ctx).includes(gateRoot);
   const profiles = renderSeatbelt(ctx);

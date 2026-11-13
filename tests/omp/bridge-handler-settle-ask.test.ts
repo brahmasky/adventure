@@ -43,7 +43,7 @@ function setup(o: { env?: NodeJS.ProcessEnv; cwd?: "home"; settle?: BridgeHandle
   const turn: ActiveTurn = { run_id, worker_id: "planner:c:a", chat_id: "555", requester: { kind: "user", id: "1" }, contract, budget: new BudgetLedger(contract.budget),
     registry, signal: new AbortController().signal, cwd: o.cwd === "home" ? home : dir, step: { n: 0 }, cache: new Map(), unreported: new Map(), quarantine,
     setAwaitingApproval: () => undefined, postureOk: () => null, trust: new TurnTrust({ store, run_id, chat_id: "555", born: "telegram", env }) };
-  const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home, repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${home}/.omp` },
+  const handle = createBridgeHandler({ store, cfg: resolveOmpConfig({}), ctx: { home, repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] },
     decls: DECLS, env, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn, ...(o.settle ? { settle: o.settle } : {}) });
   const events = (t: string) => store.getLedgerEvents(run_id).filter((e) => e.event_type === t).map((e) => e.payload);
   return { store, run_id, turn, handle, home, events };

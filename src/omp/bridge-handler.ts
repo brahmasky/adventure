@@ -748,7 +748,7 @@ function handleReport(deps: BridgeHandlerDeps, turn: ActiveTurn, req: ReportReq)
 }
 
 /** A flush without deps: `resolveDaemonTmpDir({}, "")` is a relative path no real target falls under, so every never-judged read counts as local. */
-const LOCAL_ONLY: PathDeps = { env: {}, ctx: { home: "", repo: "", data: "", ompProfile: "", ompRoot: "" } };
+const LOCAL_ONLY: PathDeps = { env: {}, ctx: { home: "", repo: "", data: "", ompProfile: "", ompRoot: "", ompOtherProfiles: [] } };
 
 /** Turn end: allowed-but-unreported built-ins (child died) count as failed so the breaker never undercounts. */
 export function flushUnreported(store: RunStore, turn: ActiveTurn, deps: PathDeps = LOCAL_ONLY): void {

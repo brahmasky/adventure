@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const DIST = resolve(new URL("../dist", import.meta.url).pathname);
-const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_PROFILE = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env).profile;
+const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_CFG = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env); const PLANNER_PROFILE = PLANNER_CFG.profile;
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const keep = process.argv.includes("--keep");
 let fails = 0; const notes = [];
@@ -83,7 +83,7 @@ try {
   else check("network: HTTPS from the room (DNS + TLS) while the unsandboxed control works", net.status === 0 && net.stdout.trim() === "200", `sandboxed exit ${net.status} http ${net.stdout.trim()}`);
 
   // Effective policy, live: the shell profile can write $HOME but not the room, and cannot list the home.
-  const { shell } = renderSeatbelt({ home: homedir(), repo: REPO, data: process.cwd(), ompProfile: PLANNER_PROFILE, ompRoot: ompRoot() });
+  const { shell } = renderSeatbelt({ home: homedir(), repo: REPO, data: process.cwd(), ompProfile: PLANNER_PROFILE, ompOtherProfiles: [PLANNER_CFG.vaultProfile, PLANNER_CFG.gatewayProfile], ompRoot: ompRoot() });
   const shellProfile = join(base, "shell.sb"); writeFileSync(shellProfile, shell);
   const sh = (script) => spawnSync("/usr/bin/sandbox-exec", ["-f", shellProfile, "/bin/sh", "-c", script], { encoding: "utf8" });
   const shellOk = sh(`echo x > "${join(homedir(), `.hg-planted-${process.pid}`)}"`); // $HOME is a shell write root: positive control

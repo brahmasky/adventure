@@ -8,7 +8,7 @@ import { renderSeatbelt } from "../../src/omp/seatbelt.js";
 
 // ADR 0032 5.1 (l): omp loads plugin code from the nearest `.omp` at or above its cwd and no setting turns that off, so
 // neither the gate nor either sandbox profile may let one be written in the workspace or directly in an ancestor below $HOME.
-const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
+const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp", ompOtherProfiles: ["houge-vault", "houge-gateway"] };
 describe("ADR 0032 5.1 (l): no .omp project root can be planted", () => {
   it("the gate denies it in the workspace and in each ancestor below $HOME, never $HOME's own ~/.omp", () => {
     for (const p of ["/Users/p/Projects/adventure/omp/workspace/chat-1/.omp/plugins/package.json", "/Users/p/Projects/.omp"]) {

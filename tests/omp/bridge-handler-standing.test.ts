@@ -59,7 +59,7 @@ function setup(o: Opts = {}) {
   const turn: ActiveTurn = { run_id, worker_id: "planner:555:a", chat_id: "555", requester: scheduled ? { kind: "schedule", id: schedule_id } : PACO, contract, approver: PACO,
     budget: new BudgetLedger(contract.budget), registry, signal: new AbortController().signal, cwd: dir, step: { n: 0 }, cache: new Map(), unreported: new Map(),
     quarantine: async (tool) => ({ digest: "d", contains_instructions: false, source_meta: { tool, bytes: 1 } }), setAwaitingApproval: (on) => { awaiting.push(on); }, postureOk: () => null, judge: passThroughJudge, trust };
-  const deps: BridgeHandlerDeps = { store, cfg: { ...resolveOmpConfig({}), sandbox: o.sandbox !== false }, ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${join(dir, "home")}/.omp` }, decls: DECLS, env: {}, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn };
+  const deps: BridgeHandlerDeps = { store, cfg: { ...resolveOmpConfig({}), sandbox: o.sandbox !== false }, ctx: { home: join(dir, "home"), repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${join(dir, "home")}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] }, decls: DECLS, env: {}, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn };
   const handle = createBridgeHandler(deps);
   const events = (type: string) => store.getLedgerEvents(run_id).filter((e) => e.event_type === type).map((e) => e.payload);
   const decisions = () => store.listDecisionsForRun(run_id).filter((d) => d.entry_id === "tool.policy").map((d) => [d.tool_call_id, d.verdict, d.reason_code]);

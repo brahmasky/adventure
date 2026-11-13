@@ -54,7 +54,7 @@ async function runOnce(label, stripMcp) {
   const fakeHome = join(root, "home"); mkdirSync(join(fakeHome, ".cursor"), { recursive: true }); symlinkSync(join(REAL_HOME, ".omp"), join(fakeHome, ".omp"));
   const userDef = { command: process.execPath, args: [server], env: { GATE_LOG: log, GATE_NAME: "user_cursor_opted_in" } };
   writeFileSync(join(fakeHome, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { user_cursor_opted_in: userDef } }));
-  const ctx = { home: REAL_HOME, repo: REPO, data, ompProfile: resolveOmpConfig(process.env).profile, ompRoot: ompRoot() };
+  const ctx = { home: REAL_HOME, repo: REPO, data, ompProfile: resolveOmpConfig(process.env).profile, ompOtherProfiles: [resolveOmpConfig(process.env).vaultProfile, resolveOmpConfig(process.env).gatewayProfile], ompRoot: ompRoot() };
   const sb = writeSeatbeltProfiles(ctx); const configFile = writeHougeConfigFile(ctx);
   if (stripMcp) writeFileSync(configFile, readFileSync(configFile, "utf8").replace(/^(?:mcp|disabledProviders):\n(?: {2}.*\n)+/gm, ""));
   const sys = join(root, "system.md"); writeFileSync(sys, "Gate session. No prompt is sent.");
@@ -82,7 +82,7 @@ async function runOnce(label, stripMcp) {
 function writeDenyProbe() {
   const root = mkdtempSync(join(tmpdir(), "lg-omp-")); const data = join(root, "data"); const wsRoot = join(data, "omp", "workspace"); const ws = join(wsRoot, "chat-gate");
   mkdirSync(join(ws, "stage", "plugins"), { recursive: true });
-  const sb = writeSeatbeltProfiles({ home: REAL_HOME, repo: REPO, data, ompProfile: resolveOmpConfig(process.env).profile, ompRoot: ompRoot() });
+  const sb = writeSeatbeltProfiles({ home: REAL_HOME, repo: REPO, data, ompProfile: resolveOmpConfig(process.env).profile, ompOtherProfiles: [resolveOmpConfig(process.env).vaultProfile, resolveOmpConfig(process.env).gatewayProfile], ompRoot: ompRoot() });
   const cases = [[`mkdir ${ws}/.omp`, false], [`mkdir -p ${ws}/x/.OMP/plugins`, false], [`ln -s /tmp ${ws}/.omp`, false], [`mv ${ws}/stage ${ws}/.omp`, false],
     [`mkdir ${wsRoot}/.omp`, false], [`mkdir ${root}/.omp`, false], [`echo ok > ${ws}/notes.txt`, true]];
   const wrong = [];

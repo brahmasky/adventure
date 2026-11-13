@@ -9,9 +9,9 @@ import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
  * `grow`: the grow zone's own git repository (ADR 0035); read- and write-denied to every child. Absent in unit tests.
  * `ompRoot` / `ompProfile`: omp's config root and the planner's own profile under it (ADR 0032 5.1 m): the root is denied
  * to every child, and the planner is then given back read of its profile and write of omp's state files there.
- * `ompOtherProfiles`: the vault and gateway profile names, which the planner profile may never be (default houge-vault, houge-gateway).
+ * `ompOtherProfiles`: the vault and gateway profile names, which the planner profile may never be.
  */
-export interface PathContext { home: string; repo: string; data: string; ompProfile: string; ompRoot: string; ompOtherProfiles?: string[]; binDirs?: string[]; grow?: string }
+export interface PathContext { home: string; repo: string; data: string; ompProfile: string; ompRoot: string; ompOtherProfiles: string[]; binDirs?: string[]; grow?: string }
 
 /** Credential stores under $HOME: read- and write-denied in both profiles (the planner keeps read of its own omp profile and write of omp's state there: plannerOmpRules). */
 export const HOME_SECRETS: readonly string[] = [

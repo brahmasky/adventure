@@ -79,7 +79,7 @@ describe("houge_status over the bridge", () => {
     const decls = loadToolDeclarations(TOOL_DECLS_DIR);
     if (!decls.ok) throw new Error(decls.error);
     const handle = createBridgeHandler({
-      store, cfg: resolveOmpConfig({}), ctx: { home: tmp.dir, repo: tmp.dir, data: tmp.dir, ompProfile: "houge", ompRoot: `${tmp.dir}/.omp` }, decls: decls.decls, env: {},
+      store, cfg: resolveOmpConfig({}), ctx: { home: tmp.dir, repo: tmp.dir, data: tmp.dir, ompProfile: "houge", ompRoot: `${tmp.dir}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] }, decls: decls.decls, env: {},
       turnEnvelopeActions: [...TURN_ACTIONS], activeTurn: () => null
     });
     const names = ((await handle({ id: "m", kind: "manifest" })) as ToolDeclaration[]).map((d) => d.name);

@@ -96,7 +96,7 @@ async function compose(g, store = g.store) {
   if (!(await roles.refreshCatalog())) throw new Error("RoleResolver.refreshCatalog failed against the real omp");
   const cfg = g.m.resolveOmpConfig(env, roles.chains());
   if (!cfg.sandbox) throw new Error("HOUGE_OMP_SANDBOX is off: the gate must prove the probe under Seatbelt");
-  const ctx = { home: homedir(), repo: REPO, data: g.data, ompProfile: cfg.profile, ompRoot: g.m.ompRoot(), binDirs: g.m.installedBinaryDirs(env, process.execPath) };
+  const ctx = { home: homedir(), repo: REPO, data: g.data, ompProfile: cfg.profile, ompOtherProfiles: [cfg.vaultProfile, cfg.gatewayProfile], ompRoot: g.m.ompRoot(), binDirs: g.m.installedBinaryDirs(env, process.execPath) };
   const v = await g.m.sharedOmpVersionCache(cfg).current();
   if (!v.ok) throw new Error(`omp version check failed (${v.kind})`);
   return { roles, cfg, ctx, version: v.version };

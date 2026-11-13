@@ -11,7 +11,7 @@ import { plannerOmpRules, renderSeatbelt, writeSeatbeltProfiles } from "../../sr
 import { ENV_TEMPLATE_PATTERNS, HOME_CODE_CONFIG, HOME_INSTALL_TREES, HOME_SECRETS, OMP_PROFILE_STATE_DIRS, OMP_PROFILE_STATE_FILES, realpathOrSelf, writableExceptions, type PathContext } from "../../src/omp/protected-paths.js";
 
 describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () => {
-  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
+  const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp", ompOtherProfiles: ["houge-vault", "houge-gateway"] };
 
   it("denies read and write of the grow dir and the backup folder in both profiles, grow outside repo and data (ADR 0035 G2, G4)", () => {
     const grow = "/Users/p/Library/Application Support/houge/grow";
@@ -74,22 +74,50 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     for (const bad of ["", "../agent", "houge-vault", "houge-gateway", "a/b", "x y"]) expect(() => plannerOmpRules({ ...ctx, ompProfile: bad }), JSON.stringify(bad)).toThrow(/not allowed/);
     expect(() => renderSeatbelt({ ...ctx, ompProfile: "houge-vault" })).toThrow(/not allowed/);
     expect(() => plannerOmpRules({ ...ctx, ompProfile: "work", ompOtherProfiles: ["work"] })).toThrow(/not allowed/);
+    for (const bad of ["Houge-Vault", "HOUGE-GATEWAY"]) expect(() => plannerOmpRules({ ...ctx, ompProfile: bad }), bad).toThrow(/not allowed/); // the volume is case-insensitive
     expect(plannerOmpRules({ ...ctx, ompProfile: "houge_2-b" }).join("\n")).toContain('(subpath "/Users/p/.omp/profiles/houge_2-b")');
   });
 
-  it("every allow the planner profile has beyond the shell profile's (and its sessions root) names only its own profile, the two metadata literals or install-id", () => {
+  /**
+   * Allow lines of a rendered planner profile that this slice's contract does not grant: (1) any allow after the first `.omp`
+   * secret deny that is not exactly one of the profile's own rules, (2) any allow anywhere the shell profile lacks, other
+   * than the planner sessions root (a literal path, not derived from the code under test).
+   */
+  function strayAllows(planner: string, shell: string): string[] {
+    const prof = "/Users/p/.omp/profiles/houge";
+    const exact = new Set([
+      '(allow file-read-metadata (literal "/Users/p/.omp") (literal "/Users/p/.omp/profiles"))', '(allow file-read* (literal "/Users/p/.omp/install-id"))',
+      `(allow file-read* (subpath "${prof}"))`,
+      ...OMP_PROFILE_STATE_FILES.map((f) => `(allow file-write* (regex #"^/Users/p/\\.omp/profiles/houge/${f}$"))`),
+      ...OMP_PROFILE_STATE_DIRS.map((d) => `(allow file-write* (subpath "${prof}/${d}"))`)
+    ]);
+    const lines = planner.split("\n"); const shellLines = new Set(shell.split("\n"));
+    const secret = lines.indexOf('(deny file-read* file-write* (subpath "/Users/p/.omp"))');
+    expect(secret).toBeGreaterThan(-1);
+    const sessions = '(allow file-write* (subpath "/Users/p/Projects/adventure/omp/sessions"))';
+    const isAllow = (l: string) => l.startsWith("(allow");
+    return [...lines.slice(secret + 1).filter((l) => isAllow(l) && !exact.has(l)),
+      ...lines.slice(0, secret + 1).filter((l) => isAllow(l) && !shellLines.has(l) && l !== sessions)];
+  }
+
+  it("the planner profile grants beyond the shell profile only its sessions root and, after the secrets, exactly its own omp profile rules", () => {
     const { planner, shell } = renderSeatbelt(ctx);
-    const allows = (p: string) => p.split("\n").filter((l) => l.startsWith("(allow"));
-    const base = new Set([...allows(shell), ...writableExceptions(ctx, "planner").flatMap((r) => [`(allow file-write* (subpath "${r}"))`])]);
-    const added = allows(planner).filter((l) => !base.has(l));
-    expect(added.length).toBeGreaterThan(OMP_PROFILE_STATE_FILES.length + OMP_PROFILE_STATE_DIRS.length);
-    const prof = "/Users/p/.omp/profiles/houge"; const prefix = "/Users/p/\\.omp/profiles/houge/";
-    const ok = (l: string) => l === '(allow file-read-metadata (literal "/Users/p/.omp") (literal "/Users/p/.omp/profiles"))'
-      || l === '(allow file-read* (literal "/Users/p/.omp/install-id"))'
-      || l === `(allow file-read* (subpath "${prof}"))`
-      || (l.startsWith("(allow file-write* (subpath \"") && l.startsWith(`(allow file-write* (subpath "${prof}/`))
-      || (l.startsWith('(allow file-write* (regex #"^') && l.startsWith(`(allow file-write* (regex #"^${prefix}`));
-    expect(added.filter((l) => !ok(l))).toEqual([]);
+    expect(strayAllows(planner, shell)).toEqual([]);
+    expect(planner.split("\n").filter((l) => l.startsWith("(allow")).length).toBeGreaterThan(OMP_PROFILE_STATE_FILES.length + OMP_PROFILE_STATE_DIRS.length);
+  });
+
+  it("the stray-allow check fails on a re-emitted allow-default or $HOME write allow after the secrets, a profile-wide or agent/ write allow, and an allow before the secrets that the shell lacks", () => {
+    const { planner, shell } = renderSeatbelt(ctx);
+    const lines = planner.split("\n");
+    const secret = lines.indexOf('(deny file-read* file-write* (subpath "/Users/p/.omp"))');
+    const inject = (at: number, bad: string) => [...lines.slice(0, at), bad, ...lines.slice(at)].join("\n");
+    for (const bad of ["(allow default)", '(allow file-write* (subpath "/Users/p"))', '(allow file-write* (subpath "/Users/p/.omp/profiles/houge/agent"))',
+      '(allow file-write* (subpath "/Users/p/.omp/profiles/houge"))', '(allow file-write* (regex #"^/Users/p/\\.omp/profiles/houge/.*$"))',
+      '(allow file-read* (subpath "/Users/p/.omp/profiles/houge-vault"))']) {
+      expect(strayAllows(inject(lines.length - 1, bad), shell), bad).toEqual([bad]);
+    }
+    const early = '(allow file-write* (subpath "/Users/p/Documents/x"))';
+    expect(strayAllows(inject(secret, early), shell)).toEqual([early]);
   });
 
   it("renders every spelling of a root that is a symlink, so the canonical path a process opens is covered too", () => {
@@ -142,7 +170,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
 
   it.runIf(process.platform === "darwin")("denies a real read of a secret file and allows a normal one, live", () => {
     const root = mkdtempSync(join(tmpdir(), "houge-sb-"));
-    const live = { home: root, repo: join(root, "repo"), data: join(root, "repo"), ompProfile: "houge", ompRoot: `${root}/.omp` };
+    const live = { home: root, repo: join(root, "repo"), data: join(root, "repo"), ompProfile: "houge", ompRoot: `${root}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] };
     mkdirSync(join(root, ".ssh"), { recursive: true }); mkdirSync(join(live.data, "omp"), { recursive: true });
     writeFileSync(join(root, ".ssh", "id"), "secret"); writeFileSync(join(root, "note.txt"), "fine");
     const { shell } = writeSeatbeltProfiles(live);
@@ -164,7 +192,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
   function liveRoot() {
     const root = mkdtempSync(join(tmpdir(), "houge-sb-"));
     roots.push(root);
-    const live = { home: root, repo: join(root, "Projects", "adventure"), data: join(root, "Projects", "adventure"), ompProfile: "houge", ompRoot: `${root}/.omp` };
+    const live = { home: root, repo: join(root, "Projects", "adventure"), data: join(root, "Projects", "adventure"), ompProfile: "houge", ompRoot: `${root}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] };
     mkdirSync(join(live.data, "omp", "workspace"), { recursive: true });
     mkdirSync(join(root, ".config", "gcloud"), { recursive: true });
     writeFileSync(join(live.repo, ".env"), "SECRET");
@@ -282,7 +310,7 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     const root = mkdtempSync(join(tmpdir(), "houge-sbh-"));
     roots.push(root);
     const home = join(root, "home"); const repo = join(home, "Projects", "adventure");
-    const live = { home, repo, data: repo, ompProfile: "houge", ompRoot: `${home}/.omp` };
+    const live = { home, repo, data: repo, ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] };
     for (const d of [".bun/bin", ".local/bin", ".config/fish", ".config/nvim", ".omp/profiles/houge", "Documents", "bin"]) mkdirSync(join(home, d), { recursive: true });
     mkdirSync(join(repo, "omp", "workspace", "chat-1"), { recursive: true });
     writeFileSync(join(home, ".omp/profiles/houge/auth.json"), "OMPCANARY");

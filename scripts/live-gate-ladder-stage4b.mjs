@@ -26,7 +26,7 @@ import { FAKE_VALUES, SetupError, cleanupTemp, closers, fakeBroker, initTemp, lo
 import { verifyOldDist } from "./old-dist-provenance.mjs";
 
 const DIST = resolve(new URL("../dist", import.meta.url).pathname);
-const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_PROFILE = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env).profile;
+const { ompRoot } = await import(join(DIST, "omp/omp-gateway.js")); const PLANNER_CFG = (await import(join(DIST, "omp/omp-config.js"))).resolveOmpConfig(process.env); const PLANNER_PROFILE = PLANNER_CFG.profile;
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const argv = process.argv.slice(2);
 const DEBUG = argv.includes("--debug"); // may print private content; local diagnosis only
@@ -233,7 +233,7 @@ function bridgeEnv(name) {
   const d = G.dNew; const m = BRIDGE_MODS;
   const store = openCopy(d, `br-${name}`, "firewall");
   const data = join(mkTemp(`br-${name}-data`), "data"); const ws = m.chatWorkspace(data, CHAT); mkdirSync(ws, { recursive: true, mode: 0o700 });
-  const ctx = { home: homedir(), repo: REPO, data, ompProfile: PLANNER_PROFILE, ompRoot: ompRoot() }; m.writeSeatbeltProfiles(ctx);
+  const ctx = { home: homedir(), repo: REPO, data, ompProfile: PLANNER_PROFILE, ompOtherProfiles: [PLANNER_CFG.vaultProfile, PLANNER_CFG.gatewayProfile], ompRoot: ompRoot() }; m.writeSeatbeltProfiles(ctx);
   const cfg = d.resolveOmpConfig({});
   const decls = d.loadToolDeclarations(d.TOOL_DECLS_DIR); if (!decls.ok) throw new Error(decls.error);
   const shell = m.shellToolExecute({ cfg, ctx, distDir: DIST, cwd: ws, onIncident: (kind, detail) => { store.openIncident({ kind, subject: `chat:${CHAT}`, detail }); } });

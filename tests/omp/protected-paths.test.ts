@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { renderSeatbelt } from "../../src/omp/seatbelt.js";
 import { installedBinaryDirs, isDeniedRead, isDeniedWrite, isOmpProjectDir, realpathOrSelf, secretPaths } from "../../src/omp/protected-paths.js";
 
-const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp" };
+const ctx = { home: "/Users/p", repo: "/Users/p/Projects/adventure", data: "/Users/p/Projects/adventure", ompProfile: "houge", ompRoot: "/Users/p/.omp", ompOtherProfiles: ["houge-vault", "houge-gateway"] };
 
 describe("floor A path sets — the planner may touch anything under home except these (D5, D6)", () => {
   it("denies reads of every secret store, including the planner's own OAuth store (D11 hook mitigation)", () => {

@@ -158,7 +158,7 @@ async function writePreflight(d, store, root) {
     quarantine: tools.quarantine, setAwaitingApproval: () => undefined, postureOk: () => null, judge: PASS_JUDGE, ...(tools.preflight ? { preflight: tools.preflight } : {}) };
   const decls = d.loadToolDeclarations(d.TOOL_DECLS_DIR);
   if (!decls.ok) throw new Error("tool declarations failed");
-  const handle = d.createBridgeHandler({ store, cfg: d.resolveOmpConfig(process.env), ctx: { home: root, repo: join(root, "project"), data: root, ompProfile: d.resolveOmpConfig({}).profile, ompRoot: join(root, ".omp") },
+  const handle = d.createBridgeHandler({ store, cfg: d.resolveOmpConfig(process.env), ctx: { home: root, repo: join(root, "project"), data: root, ompProfile: d.resolveOmpConfig({}).profile, ompOtherProfiles: [d.resolveOmpConfig({}).vaultProfile, d.resolveOmpConfig({}).gatewayProfile], ompRoot: join(root, ".omp") },
     decls: decls.decls, env: process.env, turnEnvelopeActions: [...TURN_ACTIONS], activeTurn: () => turn });
   const res = await handle({ id: "r1", kind: "call", tool: "memory_correct", input: { action: "retire", ids: [2_000_000_001] }, toolCallId: "tc1" });
   return { ok: res.isError === true && String(res.content).startsWith("not_offered"), rows: rowsOf(store, run_id, "memory.correct_preflight") };

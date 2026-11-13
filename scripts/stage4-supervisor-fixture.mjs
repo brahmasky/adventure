@@ -105,7 +105,7 @@ export function mkSupervisor(d, store, opts = {}) {
   const outcome = opts.outcome ?? sink(store);
   const session = opts.session ?? fakeSession();
   sup = new d.PlannerSupervisor({
-    chatId: "42", store, cfg: d.resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0" }), ctx: { home: data, repo: data, data, ompProfile: d.resolveOmpConfig({}).profile, ompRoot: join(data, ".omp") }, distDir: data, decls: [], env: {}, turnEnvelopeActions: ["shell"],
+    chatId: "42", store, cfg: d.resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0" }), ctx: { home: data, repo: data, data, ompProfile: d.resolveOmpConfig({}).profile, ompOtherProfiles: [d.resolveOmpConfig({}).vaultProfile, d.resolveOmpConfig({}).gatewayProfile], ompRoot: join(data, ".omp") }, distDir: data, decls: [], env: {}, turnEnvelopeActions: ["shell"],
     turnContext: { store, memoryRoot: MEMORY_ROOT, dataDir: data, growIndex: () => undefined, coreBlock: () => undefined, retrieve: async () => ({ facts: [], pages: [] }), env: {},
       ...(opts.recorder ? { recorder: opts.recorder } : {}), ...(opts.turnContext ?? {}) }, // R5: the recorder reaches the turn-context entries; a partial turnContext is merged last (as o.turnContext in the TS harness)
     buildTools: () => ({ registry: new d.ToolRegistry(), quarantine: async () => ({ digest: "", contains_instructions: false, source_meta: { tool: "x", bytes: 0 } }) }),

@@ -10,7 +10,7 @@ import { renderSeatbelt } from "../../src/omp/seatbelt.js";
 // profiles. Every byte it reads may go to TypeSafe (R11) and to its own model provider, so credential stores must be
 // unreadable by NAME, in both the bridge's gate (built-in read) and the Seatbelt profiles (a shell `cat`).
 const home = mkdtempSync(join(tmpdir(), "hcred-"));
-const ctx = { home, repo: join(home, "Projects/adventure"), data: join(home, "Projects/adventure"), ompProfile: "houge", ompRoot: `${home}/.omp` };
+const ctx = { home, repo: join(home, "Projects/adventure"), data: join(home, "Projects/adventure"), ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] };
 const DENIED = [
   "Projects/adventure/.env.bak-2026-10-07", "Projects/trading-bot/.env", "Projects/a/b/c/.env.local",
   ".local/share/opencode/auth.json", ".config/some-tool/credentials.toml", ".ollama/id_ed25519", ".ssh2/id_rsa.pub", "Projects/x/keys/ID_RSA",

@@ -97,7 +97,7 @@ export function bridgeTurn(store: RunStore, worker: CoreWorker, run_id: string, 
   const decls = loadToolDeclarations(TOOL_DECLS_DIR);
   if (!decls.ok) throw new Error(decls.error);
   const handle = createBridgeHandler({
-    store, cfg: resolveOmpConfig(process.env), ctx: { home: dataDir, repo: join(dataDir, "project"), data: dataDir, ompProfile: "houge", ompRoot: `${dataDir}/.omp` },
+    store, cfg: resolveOmpConfig(process.env), ctx: { home: dataDir, repo: join(dataDir, "project"), data: dataDir, ompProfile: "houge", ompRoot: `${dataDir}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] },
     decls: decls.decls, env: process.env, turnEnvelopeActions: [...TURN_ACTIONS], activeTurn: () => turn
   });
   let n = 0;

@@ -237,7 +237,7 @@ function bridgeTurn(d, mods, store, worker, run_id, dataDir) {
     quarantine: tools.quarantine, setAwaitingApproval: () => undefined, postureOk: () => null, judge: PASS_JUDGE, ...(tools.preflight ? { preflight: tools.preflight } : {}) };
   const decls = d.loadToolDeclarations(d.TOOL_DECLS_DIR);
   if (!decls.ok) throw new Error(decls.error);
-  const handle = d.createBridgeHandler({ store, cfg: d.resolveOmpConfig(process.env), ctx: { home: dataDir, repo: join(dataDir, "project"), data: dataDir, ompProfile: d.resolveOmpConfig({}).profile, ompRoot: join(dataDir, ".omp") },
+  const handle = d.createBridgeHandler({ store, cfg: d.resolveOmpConfig(process.env), ctx: { home: dataDir, repo: join(dataDir, "project"), data: dataDir, ompProfile: d.resolveOmpConfig({}).profile, ompOtherProfiles: [d.resolveOmpConfig({}).vaultProfile, d.resolveOmpConfig({}).gatewayProfile], ompRoot: join(dataDir, ".omp") },
     decls: decls.decls, env: process.env, turnEnvelopeActions: [...mods.TURN_ACTIONS], activeTurn: () => turn });
   let n = 0;
   return { turn, call: async (tool, input) => handle({ id: `r${++n}`, kind: "call", tool, input, toolCallId: `tc${n}` }) };

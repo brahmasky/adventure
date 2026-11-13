@@ -36,7 +36,7 @@ const roles = (tiny: ModelString[] = [TINY], fast: ModelString[] = [FAST]) =>
 
 function runner(answer: (v: string) => Promise<ProbeResult>, current: string | null = "18.7.0") {
   return createOmpProbeRunner({
-    store, cfg: resolveOmpConfig({}), ctx: { home: "/h", repo: "/r", data: "/d", ompProfile: "houge", ompRoot: "/h/.omp" }, roles: roles(),
+    store, cfg: resolveOmpConfig({}), ctx: { home: "/h", repo: "/r", data: "/d", ompProfile: "houge", ompRoot: "/h/.omp", ompOtherProfiles: ["houge-vault", "houge-gateway"] }, roles: roles(),
     currentVersion: () => current, signal: ctl.signal, now: () => NOW,
     probe: (i) => { calls.push(i); return answer(i.version); }
   });

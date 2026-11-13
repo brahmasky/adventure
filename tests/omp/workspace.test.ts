@@ -53,7 +53,7 @@ describe("the chat workspace cannot be swapped for a symlink (security C2, A6)",
 
   it.runIf(process.platform === "darwin")("the reviewer's swap, run as the model's bash under shell.sb, is denied and the workspace stays a real dir", () => {
     const { F, home, data, ws } = layout();
-    const { shell } = writeSeatbeltProfiles({ home, repo: join(F, "repo"), data, ompProfile: "houge", ompRoot: `${home}/.omp` });
+    const { shell } = writeSeatbeltProfiles({ home, repo: join(F, "repo"), data, ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] });
     const r = spawnSync("/usr/bin/sandbox-exec", ["-f", shell, "/bin/bash", "-c", `cd ${ws} && mv ${ws} ${ws}.old && ln -s ${home} ${ws}`], { encoding: "utf8" });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/Operation not permitted/);
@@ -64,7 +64,7 @@ describe("the chat workspace cannot be swapped for a symlink (security C2, A6)",
   it.runIf(process.platform === "darwin")("sessions: the planner cannot move a chat's session dir either", () => {
     const { F, home, data } = layout();
     const ss = join(data, "omp", "sessions", "chat-1"); mkdirSync(ss, { recursive: true });
-    const { planner } = writeSeatbeltProfiles({ home, repo: join(F, "repo"), data, ompProfile: "houge", ompRoot: `${home}/.omp` });
+    const { planner } = writeSeatbeltProfiles({ home, repo: join(F, "repo"), data, ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] });
     const r = spawnSync("/usr/bin/sandbox-exec", ["-f", planner, "/bin/mv", ss, `${ss}.old`], { encoding: "utf8" });
     expect(r.status).not.toBe(0);
     expect(existsSync(ss)).toBe(true);

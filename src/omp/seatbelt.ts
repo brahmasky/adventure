@@ -54,8 +54,8 @@ const allowWrite = (p: string) => variants(p).map((v) => `(allow file-write* (su
 
 /** Fail closed: a profile name that is empty, a path, or the vault/gateway profile would grant read of the logins. */
 function assertPlannerProfile(ctx: PathContext): void {
-  const other = ctx.ompOtherProfiles ?? ["houge-vault", "houge-gateway"];
-  if (!/^[A-Za-z0-9_-]+$/.test(ctx.ompProfile) || other.includes(ctx.ompProfile)) throw new Error(`planner omp profile ${JSON.stringify(ctx.ompProfile)} is not allowed`);
+  const name = ctx.ompProfile.toLowerCase(); // the volume is case-insensitive: "Houge-Vault" is the vault
+  if (!/^[A-Za-z0-9_-]+$/.test(ctx.ompProfile) || ctx.ompOtherProfiles.some((o) => o.toLowerCase() === name)) throw new Error(`planner omp profile ${JSON.stringify(ctx.ompProfile)} is not allowed`);
 }
 
 /**

@@ -50,7 +50,7 @@ function setup(o: { gateHold?: { judgeReadMs?: number }; judgeDelayMs?: number; 
     registry, signal: new AbortController().signal, cwd: dir, step: { n: 0 }, cache: new Map(), unreported: new Map(),
     quarantine: vi.fn(), setAwaitingApproval: () => undefined, postureOk: () => null,
     trust: new TurnTrust({ store, run_id, chat_id: "555", born: "telegram", env }), ...(judge ? { judge } : {}) };
-  const deps: BridgeHandlerDeps = { store, cfg: resolveOmpConfig({}), ctx: { home, repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${home}/.omp` },
+  const deps: BridgeHandlerDeps = { store, cfg: resolveOmpConfig({}), ctx: { home, repo: join(dir, "repo"), data: join(dir, "data"), ompProfile: "houge", ompRoot: `${home}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] },
     decls: DECLS, env, turnEnvelopeActions: ENVELOPE, activeTurn: () => turn, ...(o.gateHold ? { gateHold: o.gateHold } : {}) };
   const handle = createBridgeHandler(deps);
   const events = (t: string) => store.getLedgerEvents(run_id).filter((e) => e.event_type === t).map((e) => e.payload);
