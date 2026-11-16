@@ -138,15 +138,16 @@ these secrets because **the ambient target is empty**.
 
 - **Child env:** every omp child, the planner and each one-shot seat, starts from the `buildChildEnv`
   allowlist (`PATH HOME TERM LANG USER`), plus the names in `HOUGE_OMP_ENV_PASSTHROUGH` (default
-  `KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL`). Only the planner child also gets `HOUGE_BRIDGE_SOCK`
+  empty since 2026-11-13: the Kimi overrides moved to the vault's launchd env). Only the planner child also gets `HOUGE_BRIDGE_SOCK`
   and `HOUGE_BRIDGE_TOKEN`, minted per child by its supervisor; one-shot seats have no bridge. No broker
-  secret enters a child env (layer L0).
-- **New secret location:** `~/.omp/profiles/houge` holds the four subscription OAuth grants. It is
-  in `SECRET_PATHS`, so the Seatbelt profiles deny it to `bash` and the policy hook denies omp's
-  `read` of it.
-- **D11 residual (accepted by Paco, 2026-09-30):** the planner process must read its own OAuth
-  store, so the OS sandbox cannot deny that path to that one process. Mitigations: the policy hook,
-  no shell inside the planner process (D12), and the SP3 separate macOS user.
+  secret enters a child env (layer L0). One named exception (amended 2026-11-13, ADR 0032 5.1 m): the scoped omp
+  gateway client token, read from a denied file per spawn, never a broker secret; the broker redacts it.
+- **New secret location (changed 2026-11-13):** the four subscription OAuth grants live in the vault profile
+  `~/.omp/profiles/houge-vault`, not `houge`. `~/.omp` is in `SECRET_PATHS`, so the Seatbelt profiles deny it to `bash`
+  and the policy hook denies omp's `read` of it; `planner.sb` re-allows only the planner's own profile.
+- **D11 (closed 2026-11-13 for the model logins):** the planner's profile holds no login; see
+  [ADR 0032](0032-omp-runtime-consolidated.md) 5.1 (m). Until then it was a residual accepted by Paco on 2026-09-30 (the
+  planner had to read its own OAuth store).
 - `KIMI_API_KEY`, `GEMINI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` have no consumer after the cutover.
   The broker still lifts, strips and redacts them if they are present.
 

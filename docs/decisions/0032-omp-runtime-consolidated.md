@@ -1,7 +1,7 @@
 # ADR 0032: omp runtime — agentic mode under code-owned floors (consolidated)
 
 - **Status:** accepted 2026-11-05 (signed by Paco, rulings A1–A5 included); consolidates and supersedes
-  [ADR 0028](0028-omp-runtime.md) with no change of meaning; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: D8 tool set, 4.2, 4.3, 5.1, 6.3, 7.1 — signed by Paco 2026-11-10, spec approval)
+  [ADR 0028](0028-omp-runtime.md) with no change of meaning; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: D8 tool set, 4.2, 4.3, 5.1, 6.3, 7.1 — signed by Paco 2026-11-10, spec approval); amended 2026-11-13 (D11 closed for the model logins: 5.1 (m), 4.4 gateway health; spec [2026-11-13-p4-d11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md), approved by Paco 2026-11-13, residuals accepted except the one in §10 marked Tier C)
 - **Date:** 2026-11-04
 - **Deciders:** Paco
 - **Supersedes:** [ADR 0028](0028-omp-runtime.md) (which superseded the agentic clause of
@@ -68,7 +68,7 @@ Paco directly. (Amended 2026-11-10 by ADR 0035: `skill_author` authoring is gone
 | D8 | Tool set | port 12 as bridge tools; delete `llm_answer` + the money track (5 tools). *Amended 2026-11-10 by ADR 0035: `skill_author` is out; `grow_submit` and `grow_read` are in (plain branch of the bridge, 6.3)* | port all 18 |
 | D9 | Gmail | port with an `account` key designed in | rewrite later |
 | D10 | Family collapse (planner and reader on one family after fallback) | **accept the degradation, audited** (Paco, 2026-09-30): the read proceeds; every such read writes a `wall_collapse` ledger event and opens/keeps an incident. In resolved mode the reader's candidates are ordered cross-family first (a stable partition), so collapse is avoided before the read, not discovered after it; the Reader role's GPT-family leg (`codex-sol`), after its Gemini and Kimi legs, makes collapse rare | fail closed |
-| D11 | Floor A residual | **accepted** (Paco, 2026-09-30): the planner must read its own OAuth store (`~/.omp/profiles/houge`), so the OS sandbox cannot deny it to that process; the policy hook denies omp's `read` of it, and with D12 no shell runs inside that process. Revisited in SP3 (separate macOS user). **To be changed, spec 2026-11-13-p4-d11** (closed by §5.1 (m) when it ships) | block yolo until SP3 |
+| D11 | Floor A residual | **closed** (2026-11-13, spec 2026-11-13-p4-d11) for the model logins: the planner's profile holds none; every omp child reaches the providers through the auth gateway with a scoped token (§5.1 m). Rollback reopens it and is Paco's decision (Tier C). Before: accepted 2026-09-30, the planner read its own OAuth store, which the OS sandbox could not deny to that process | block yolo until SP3 |
 | D12 | Shell = bridge tool, **Claude Code posture** (Paco, 2026-09-30) | omp's built-in `bash` is replaced by a bridge tool **registered under the same name** (an extension tool named `bash` supersedes the built-in). Commands run daemon-side under `sandbox-exec` with the floor-A file denies and the signal/launchctl denies, **network allowed**, output returned **raw** (capped at 32 KiB). Its network output is judged by `tool.injection` (ADR 0034). A steered planner can fetch hostile bytes through `bash` around the reader wall; ADR 0014 exempts shell output. Floor B for `bash` = the matcher (`git push`, `gh … create`, `curl\|wget\|http` with `-X POST\|PUT\|PATCH\|DELETE\|--data`, `mail\|sendmail`, `ssh\|scp\|rsync`, `npm publish`, `sudo`, `launchctl`, `crontab`, destructive deletes) → `/approve`; misses run — accepted residual | the Codex posture (network off by default, `network:true` = one tap, output quarantined) — rejected by Paco as too restrictive |
 
 ### 3. Threat model and layers
@@ -164,6 +164,16 @@ and ends the leg with its error kept; turn.retry then runs on a respawned child 
 the turn as the first leg is. Transport and timeout errors are omp's own to retry and stay under `frame_idle`. A respawn
 that resets the transcript (a lesson change or /fresh inside the window) fails the turn `planner_exit
 stall_respawn_reset`, loud; a steer whose RPC the stop rejects fails its run `planner_exit`, loud (both accepted).
+Upstream issue: <https://github.com/can1357/oh-my-pi/issues/19411>; remove the workaround when omp fixes it.
+4.13 **Gateway health (2026-11-13).** Outside `local` a not-ok gateway or vault means no model call works, so it is checked,
+not assumed: at boot, before a spawn when the last check is older than 5 minutes, every 60 s while unhealthy, and after a turn that fails with a gateway error (`isGatewayFailure`:
+the gateway host, `Unknown model:`, `auth-gateway`, `No credential available for provider`, a refused connection). The
+check is an authenticated `GET /v1/models` on the gateway that must list all four providers, plus the vault's health.
+Down opens one alerted incident `omp_gateway_down` per outage, cleared on recovery; a version mismatch between the
+gateway's `/healthz` and `omp --version` opens `omp_gateway_version_skew`; a missing provider alerts without refusing.
+A spawn is refused only when the gateway is unreachable or rejects the token. The error kind stays as omp reports it
+(`LlmErrorKind` is frozen), so an unrouted turn ends on its first leg; `run_failed.error_ref` for `model_error` and
+`no_planner_leg` may carry a `:gateway` suffix.
 
 ### 5. Floors as built
 
@@ -206,6 +216,29 @@ as a project root and loads plugin code from its `.omp/plugins`, and no setting 
 deny it after the workspace allow (case-insensitive, as the volume is) and the gate's `isDeniedWrite` mirrors it
 (`isOmpProjectDir`); `$HOME` itself is excluded, since `~/.omp` is the planner's own store (D11). `PI_CONFIG_DIR`,
 which renames omp's `.omp`, never reaches an omp child (`CHILD_ENV_NEVER`). The same live gate probes both profiles.
+(m) *Added 2026-11-13:* the planner holds no model login. The four subscription logins live in a vault (`omp --profile
+houge-vault auth-broker serve`, loopback) and are used through a gateway (`omp --profile houge-gateway auth-gateway serve`,
+loopback), each a launchd agent under its own profile; every omp process Houge starts (planner, one-shot seats, catalog,
+scripts) routes the four providers to the gateway (`agent/models.yml`, written only by the daemon, `apiKey` an env name)
+with one client token scoped to those providers. Floors: (1) `~/.omp` is denied to both Seatbelt profiles; `planner.sb`
+re-allows after it read of its own profile dir and write of omp's measured state files and dirs only (`OMP_PROFILE_STATE_*`),
+then pins the profile, `agent/` and the state dirs against rename or replace, then re-denies credential and dotenv files
+inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. (2) The client
+token is read per spawn from `<root>/profiles/houge-gateway/houge-client.token` (0600; a dir both profiles and the gate
+deny), never from `.env` or `process.env`; absent, empty or not owner-only fails closed (`omp_gateway_token_missing`);
+`HOUGE_OMP_GATEWAY_TOKEN` is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or any other CLI; the secret
+broker redacts it; the version spawn (`omp --version`) gets no profile and no token. (3) The gateway's launchd env holds
+no token: it reads the vault bearer from `houge-gateway/auth-broker.token`, a link to the vault's file, and no wrapper
+script runs it (a same-user process reads another's env through `sysctl kern.procargs2`, even inside the profiles).
+(4) Store check at boot and before every planner or one-shot spawn: the `houge` profile's `agent.db` must hold no
+`auth_credentials` row of any `disabled_cause` (a soft-deleted row keeps its token), no `mcp_oauth:` row and no `.env`;
+a file that cannot be read, or has no table, is not ok; a not-ok result refuses the spawn and alerts
+(`omp_planner_store_has_credentials`, `omp_planner_store_unreadable`). (5) No MCP server and no Workspace grant in any
+omp profile or config (ADR 0025). (6) A configured gateway never falls back to local logins. `HOUGE_OMP_LOGINS` is
+`gateway` (default, enforced), `staged` (routing and token, the store check reports without refusing; cutover only) or
+`local` (no routing: the rollback, Tier C, Paco); `staged` and `local` hold the standing incident
+`omp_logins_not_gateway`. Tests: `tests/adr/0032-5.1m-planner-holds-no-login.test.ts`, `tests/deploy/omp-agents.test.ts`;
+live: `scripts/live-gate-credential-isolation.mjs`.
 5.2 **Matcher posture.** Patterns are anchored to command position. The line-wise safety pass never skips heredoc
 bodies. A parse error or eval-depth overflow classifies the command as destructive (ask), never as plain. The matcher
 recurses into `bash|sh|zsh -<flags>c`, here-strings, `env -S` and `find -exec`; a shell fed its script through a pipe,
@@ -337,6 +370,13 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 - Yolo + in-process extensions + D11: a steered planner holds the daemon user's rights outside L1 and can read its own
   OAuth store through a hook bug; the D11 gate canonicalises the path but does not open it, so a symlink swapped on
   `~/.omp` between check and read is not seen. Mitigations: the wall, L1, SP3.
+- D11 after 2026-11-13 (accepted by Paco with the spec; the first is Tier C, Paco to accept or close): a sandboxed `bash`
+  can read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env (`kern.procargs2`): model calls within the
+  four grants outside Houge's ledger and caps, no credential leaks. A warm planner child keeps serving after a not-ok
+  store verdict until its next spawn. The gateway also admits its own unscoped `auth-gateway.token` (admin bearer, denied
+  to both profiles). Process env is not a secret boundary under Seatbelt on macOS. Vault, gateway and daemon run as one
+  macOS user (SP3's separate user is the step beyond). If the gateway or vault is down Houge cannot think until launchd
+  restarts it; the alert is the mitigation.
 - Local irreversibility (D5): an overwrite through `edit`/`write`, or a delete the matcher misses, is not gated.
 - D12: raw web bytes reach the planner through `bash`, and egress stays open, so a command the matcher misses can send
   non-secret data out without a tap (accepted by Paco 2026-09-30 against the recommendation). Known matcher misses:
@@ -420,6 +460,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-10 | Grow zone: D8 (`skill_author` out, `grow_submit`/`grow_read` in); 1.7; 4.2 and 4.3 (the index, not bodies, in the prompt and fingerprint); 5.1 (j) (grow zone and backups read- and write-denied); 6.3 (`grow_read` named exception); 7.1 (role `grow_review`) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
 | 2026-11-12 | D7 and §10: the Antigravity login's terms risk read and accepted; what a suspension costs | [direction review](../research/direction-review-2026-11.md), [removal spec, not adopted](../superpowers/specs/2026-11-12-no-antigravity-oauth-design.md) | 2026-11-12 (in chat) |
 | 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
+| 2026-11-13 | D11 closed for the model logins: 5.1 (m) (vault + gateway, planner profile holds no login, scoped client token, store check), 4.13 gateway health | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.3) | 2026-11-13 (spec approval; the residual in §10 marked Tier C is pending) |
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
 
 ## Reference map

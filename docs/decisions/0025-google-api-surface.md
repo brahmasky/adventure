@@ -171,6 +171,12 @@ Spec `2026-11-09-sp2-mail-triage-design.md` (SP2 slice 1), approved by Paco 2026
 - **Broker.** `HOUGE_PACO_GMAIL_REFRESH_TOKEN` joins `SECRET_ENV_NAMES` with a getter and redaction (ADR 0015's 2026-11-09
   amendment; §7's count, "seven", is now ten across the whole broker).
 
+### 10. Amendment (2026-11-13): a Workspace grant is daemon-side only
+
+A Workspace grant is daemon-side only: no `mcp_oauth` row and no MCP server in any omp profile or config (ADR 0032 5.1 m
+store check). The planner profile's store check counts `mcp_oauth:` rows and refuses a spawn on one; the config overlay
+names no MCP server.
+
 ## Consequences
 
 - The Earn-P3 registration loop closes: verification emails no longer require a Paco round-trip,
