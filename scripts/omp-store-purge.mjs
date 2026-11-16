@@ -3,9 +3,12 @@
 // (row count, token patterns, byte markers). IRREVERSIBLE. Never prints the `data` column or a token.
 //   node scripts/omp-store-purge.mjs --profile houge [--yes]      (without --yes: dry run, counts per provider only)
 // Refuses while a planner omp runs (ps --profile match, lsof holder of the store files) or the daemon runs.
-// Exit 0 only when clean; 1 on any leftover; 2 on bad usage; 3 on a refusal.
-import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+// Exit 0 only when clean; 1 leftover after the delete; 2 bad usage; 3 refusal (incl. a failed probe or no store); 4 unexpected error.
+// Dry run opens the store read-only; SQLite may still create or refresh agent.db-shm / -wal (no data is written; a
+// no-side-effect open would need immutable=1, which ignores the WAL and would miscount).
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getuid } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -14,11 +17,23 @@ import { ompRoot } from "../dist/omp/omp-gateway.js";
 
 const PROFILE_RE = /^[a-z][a-z0-9-]*$/;
 
-/** ps lines whose argv has `--profile <profile>` as a whole word: houge-vault / houge-gateway never match houge. */
-export function ompProcessesFor(profile, psLines) {
+const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(.*)$/;
+const isOmp = (args) => {
+  const argv0 = args.split(/\s+/)[0] ?? "";
+  return basename(argv0) === "omp" || args.includes("@oh-my-pi/");
+};
+
+/** ps `pid ppid args` lines for an omp command (basename argv0 `omp`, or a path under @oh-my-pi/) carrying the whole-word
+ *  `--profile <profile>` / `--profile=<profile>`. The script's own pid and its ancestors are never returned; houge-vault
+ *  and houge-gateway never match houge. */
+export function ompProcessesFor(profile, psLines, selfPid = process.pid) {
   if (!PROFILE_RE.test(profile)) throw new Error(`invalid profile: ${JSON.stringify(profile)}`);
   const re = new RegExp(String.raw`--profile[= ]${profile}(\s|$)`);
-  return psLines.filter((l) => re.test(l));
+  const rows = psLines.map((line) => ({ line, m: PS_LINE.exec(line) })).filter((r) => r.m);
+  const ppidOf = new Map(rows.map((r) => [Number(r.m[1]), Number(r.m[2])]));
+  const skip = new Set();
+  for (let pid = selfPid; pid && !skip.has(pid); pid = ppidOf.get(pid)) skip.add(pid);
+  return rows.filter((r) => !skip.has(Number(r.m[1])) && isOmp(r.m[3]) && re.test(r.m[3])).map((r) => r.line);
 }
 
 export function parseArgs(argv) {
@@ -32,29 +47,59 @@ export function parseArgs(argv) {
   return o;
 }
 
-export const defaultProbes = {
-  psLines: () => execFileSync("ps", ["-axo", "args"], { encoding: "utf8" }).split("\n"),
-  lsofPids: (paths) => {
-    const present = paths.filter((p) => existsSync(p));
-    if (present.length === 0) return [];
-    try { return execFileSync("lsof", ["-t", ...present], { encoding: "utf8" }).split("\n").filter(Boolean); } catch (err) {
-      if (err.status === 1 && !String(err.stdout ?? "").trim()) return []; // lsof exits 1 when nothing holds the files
-      throw err;
+const TIMEOUT_MS = 10_000;
+const realExec = (file, args, opts) => spawnSync(file, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...opts });
+
+/** Run a probe binary; a spawn error, timeout or signal throws (every probe fails closed). */
+function sh(exec, file, args) {
+  const r = exec(file, args, { timeout: TIMEOUT_MS });
+  if (r.error) throw new Error(`${file} failed: ${r.error.code ?? r.error.message}`);
+  if (r.status === null || r.status === undefined) throw new Error(`${file} was killed (${r.signal ?? "no status"})`);
+  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? "").trim() };
+}
+
+/** Probes over an injectable exec(file, args, {timeout}) -> {status, stdout, stderr, error}. Each throws unless it can
+ *  positively say "nothing there": the caller treats a throw as a refusal. */
+export function makeProbes(exec = realExec) {
+  return {
+    psLines: () => {
+      const r = sh(exec, "/bin/ps", ["-axo", "pid=,ppid=,args="]);
+      if (r.status !== 0) throw new Error(`ps exited ${r.status}`);
+      return r.stdout.split("\n").filter(Boolean);
+    },
+    lsofPids: (paths) => {
+      const present = paths.filter((p) => existsSync(p));
+      if (present.length === 0) return [];
+      const r = sh(exec, "/usr/sbin/lsof", ["-t", ...present]);
+      const pids = r.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (pids.length) return pids;
+      if (r.status === 1 && r.stderr === "") return [];
+      throw new Error(`lsof exited ${r.status}: ${r.stderr || "no output"}`);
+    },
+    daemonRunning: () => {
+      const r = sh(exec, "/bin/launchctl", ["print", `gui/${getuid()}/com.houge.daemon`]);
+      if (r.status === 113 && /Could not find service/.test(r.stderr)) return false;
+      if (r.status === 0) return true; // loaded (running, or KeepAlive will respawn it): unload it first
+      throw new Error(`launchctl print exited ${r.status}: ${r.stderr || "no output"}`);
     }
-  },
-  daemonRunning: () => {
-    try { return /\bpid = \d+/.test(execFileSync("launchctl", ["print", `gui/${getuid()}/com.houge.daemon`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); } catch { return false; }
-  }
+  };
+}
+export const defaultProbes = makeProbes();
+
+const agentFiles = (db) => {
+  const dir = dirname(db), names = new Set(["agent.db", "agent.db-wal", "agent.db-shm"]);
+  for (const n of readdirSync(dir)) if (n.startsWith("agent.db")) names.add(n);
+  return [...names].sort().map((n) => join(dir, n));
 };
 
-const storeFiles = (db) => [db, `${db}-wal`, `${db}-shm`];
-
 function refusal(profile, paths, probes) {
-  const procs = ompProcessesFor(profile, probes.psLines());
-  if (procs.length) return `${procs.length} omp process(es) run with --profile ${profile} (pids: ${procs.map((l) => l.trim().split(/\s+/)[0]).join(", ")}); stop them first`;
-  const pids = probes.lsofPids(paths);
-  if (pids.length) return `process(es) hold the store open (pids: ${pids.join(", ")}); stop them first`;
-  if (probes.daemonRunning()) return "the houge daemon is running; stop it first";
+  try {
+    const procs = ompProcessesFor(profile, probes.psLines());
+    if (procs.length) return `${procs.length} omp process(es) run with --profile ${profile} (pids: ${procs.map((l) => l.trim().split(/\s+/)[0]).join(", ")}); stop them first`;
+    const pids = probes.lsofPids(paths);
+    if (pids.length) return `process(es) hold the store open (pids: ${pids.join(", ")}); stop them first`;
+    if (probes.daemonRunning()) return "the houge daemon is loaded or running (com.houge.daemon); unload it first";
+  } catch (e) { return `a safety probe failed, so nothing can be assumed idle: ${e.message}`; }
   return null;
 }
 
@@ -83,44 +128,60 @@ function collectMarkers(db) {
 function purge(path) {
   const db = new DatabaseSync(path);
   try {
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA busy_timeout = 3000");
     const markers = collectMarkers(db);
     db.exec("DELETE FROM auth_credentials");
     db.exec("VACUUM");
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    return markers;
+    const cp = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    return { markers, checkpointBusy: Number(cp?.busy ?? 0) !== 0 };
   } finally { db.close(); }
 }
 
-/** Testable entry: returns {code, out}; probes are injected. */
-export function runPurge(argv, env = process.env, probes = defaultProbes) {
+/** Verify after the purge: scan every agent.db* file first (the re-count opens the store and rewrites -shm), then re-count. */
+function verify(path, markers, checkpointBusy) {
+  const left = [];
+  if (checkpointBusy) left.push("the WAL checkpoint was blocked by another connection (a reader still holds the old pages)");
+  const hits = scanForTokenBytes(agentFiles(path), markers);
+  if (hits.length) left.push(`token pattern or marker bytes in: ${hits.join(", ")}`);
+  const rows = countStoreCredentials(path).rows;
+  if (rows > 0) left.push(`${rows} row(s) remain`);
+  return left;
+}
+
+function execute(o, path, counts, hooks) {
   const out = [];
-  const say = (s) => out.push(s);
+  const { markers, checkpointBusy } = purge(path);
+  hooks.afterPurge?.();
+  const left = verify(path, markers, checkpointBusy);
+  if (left.length) return { code: 1, out: left.map((l) => `LEFTOVER: ${l}`) };
+  if (markers.length === 0) out.push("note: the store held no rows, so verification was pattern-only (no markers)");
+  out.push(`purged ${counts.length} provider(s); ${markers.length} marker(s) checked; ${agentFiles(path).length} files scanned clean`);
+  return { code: 0, out };
+}
+
+/** Testable entry: returns {code, out}; probes and hooks (afterPurge, tests only) are injected. */
+export function runPurgeWith(argv, env, probes, hooks) {
   let o;
   try { o = parseArgs(argv); } catch (e) { return { code: 2, out: `omp-store-purge: ${e.message}` }; }
   const path = plannerStorePath(ompRoot(env), o.profile);
-  const files = storeFiles(path);
-  say(`store: ${path}`);
-  const why = refusal(o.profile, files, probes);
+  const out = [`store: ${path}`];
+  if (!existsSync(path)) return { code: 3, out: `REFUSED: no store at ${path} (check --profile and HOUGE_OMP_ROOT)` };
+  const why = refusal(o.profile, agentFiles(path), probes);
   if (why) return { code: 3, out: [...out, `REFUSED: ${why}`].join("\n") };
-  const counts = providerCounts(path);
-  for (const c of counts) say(`  ${c.provider}: ${c.n}`);
-  say(`total rows: ${counts.reduce((a, c) => a + Number(c.n), 0)}`);
-  if (!o.yes) return { code: 0, out: [...out, "dry run: nothing changed (pass --yes to hard-delete)"].join("\n") };
-  const markers = existsSync(path) ? purge(path) : [];
-  probes.afterPurge?.();
-  const left = [];
-  const rows = countStoreCredentials(path).rows;
-  if (rows > 0) left.push(`${rows} row(s) remain`);
-  const hits = scanForTokenBytes(files, markers);
-  if (hits.length) left.push(`token pattern or marker bytes in: ${hits.join(", ")}`);
-  if (left.length) return { code: 1, out: [...out, ...left.map((l) => `LEFTOVER: ${l}`)].join("\n") };
-  return { code: 0, out: [...out, `purged ${counts.length} provider(s); ${markers.length} marker(s) checked; ${files.length} files scanned clean`].join("\n") };
+  try {
+    const counts = providerCounts(path);
+    for (const c of counts) out.push(`  ${c.provider}: ${c.n}`);
+    out.push(`total rows: ${counts.reduce((a, c) => a + Number(c.n), 0)}`);
+    if (!o.yes) return { code: 0, out: [...out, "dry run: no rows changed (pass --yes to hard-delete)"].join("\n") };
+    const r = execute(o, path, counts, hooks);
+    return { code: r.code, out: [...out, ...r.out].join("\n") };
+  } catch (e) { return { code: 4, out: [...out, `ERROR: ${e.message}`].join("\n") }; }
 }
+export const runPurge = (argv, env = process.env, probes = defaultProbes) => runPurgeWith(argv, env, probes, {});
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   let r;
-  try { r = runPurge(process.argv.slice(2)); } catch (e) { r = { code: 1, out: `omp-store-purge: ${e.message}` }; }
+  try { r = runPurge(process.argv.slice(2)); } catch (e) { r = { code: 4, out: `omp-store-purge: ${e.message}` }; }
   (r.code === 0 ? console.log : console.error)(r.out);
   process.exit(r.code);
 }
