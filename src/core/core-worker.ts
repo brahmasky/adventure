@@ -24,7 +24,7 @@ import type { LlmAuditScope, LlmCallRole } from "../run/run-store.js";
 import { publishBranch, selfWriteBranchName, summarizeFocus } from "../run/branch-publish.js";
 import { fenceRule, fenceUntrusted, newFenceNonce } from "../prompt/untrusted-fence.js";
 import { createWorktree, removeWorktree } from "../run/worktree.js";
-import { daemonTmpRoot, gitAncestor, setDaemonDataDir } from "../run/daemon-tmp.js";
+import { daemonTmpRoot, gitAncestor, resolveDaemonTmpDir, setDaemonDataDir } from "../run/daemon-tmp.js";
 import { buildCritiqueQuestion, buildResearchQuestion, createWebSearchAdapter } from "../capabilities/web-search.js";
 import { createHttpFetchAdapter } from "../capabilities/http-fetch.js";
 import { createTimeConvertAdapter } from "../capabilities/time-convert.js";
@@ -130,6 +130,7 @@ import {
 import type { ActiveTurn, GateHold } from "../omp/bridge-handler.js";
 import type { ExternalReadResult } from "../omp/external-read.js";
 import { ompRoot } from "../omp/omp-gateway.js";
+import { ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
 import { readOmpCatalog } from "../omp/model-catalog.js";
 import { RoleResolver } from "../omp/role-resolver.js";
@@ -1812,6 +1813,13 @@ export class CoreWorker {
     return false;
   }
 
+  /** Daemon boot, once: the planner-store check, the gateway routing and the mode incident (ADR 0032 D11). Never throws. */
+  bootOmpLogins(): void {
+    try { ompLoginsBoot({ store: this.runStore, cfg: this.ompConfig(), root: ompRoot(), tmpDir: resolveDaemonTmpDir() }); } catch (e) {
+      console.error(`[core-worker] omp logins boot failed: ${errorCode(e)}`);
+    }
+  }
+
   /**
    * Boot check (round 2 N1): the daemon temp root must not sit inside a git repo, or agy's voice workdir would.
    * Inside one, daemon_tmp_in_git_repo pages once and voice ingest refuses (media-ingest); outside, it resolves.
@@ -2152,6 +2160,7 @@ export class CoreWorker {
       routeEnd: (i) => this.ompRouteEnd(i),
       incident: (kind, detail) => this.supervisorIncident(chatId, kind, detail),
       versionOk: () => { resolveOmpCheckIncidents(this.runStore); },
+      storeOk: () => { resolveOpenIncidents(this.runStore, STORE_INCIDENT_KINDS); },
       startOk: () => { resolveOpenIncidents(this.runStore, START_CONDITION_KINDS, `chat:${chatId}`); },
       sessionResetOk: () => { resolveOpenIncidents(this.runStore, SESSION_RESET_KINDS, `chat:${chatId}`); }
     };
@@ -2203,7 +2212,8 @@ export class CoreWorker {
   /** A supervisor condition pages Paco once while its row is open (B3); a per-run event stays a plain row. */
   private supervisorIncident(chatId: string, kind: string, detail: Record<string, unknown>): void {
     // an omp check condition has one subject on every path (N5): the one-shot seats see the same omp
-    const subject = OMP_CHECK_INCIDENT_KINDS.has(kind) ? ompCheckSubject({ kind: String(detail.check ?? kind) }) : `chat:${chatId}`;
+    const subject = OMP_CHECK_INCIDENT_KINDS.has(kind) ? ompCheckSubject({ kind: String(detail.check ?? kind) })
+      : STORE_INCIDENT_KINDS.has(kind) ? STORE_INCIDENT_SUBJECT : `chat:${chatId}`; // the planner store is one condition, whoever sees it
     if (!isSupervisorAlertKind(kind)) { this.runStore.openIncident({ kind, subject, detail }); return; }
     openAlertedIncident(this.runStore, { kind, subject, detail, chat_id: chatId });
   }

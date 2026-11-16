@@ -77,7 +77,7 @@ export function resolveOmpCheckIncidents(store: RunStore, now = new Date().toISO
 /** The planner-supervisor conditions that page Paco once while open (B3). */
 export const SUPERVISOR_ALERT_KINDS = new Set([
   "planner_crash_loop", "planner_start_failed", "wrapper_mismatch", "sandbox_unavailable", "omp_unavailable",
-  "planner_session_reset_failed"
+  "planner_session_reset_failed", "omp_planner_store_has_credentials", "omp_planner_store_unreadable"
 ] as const satisfies readonly RoutedIncidentKind[]);
 export type SupervisorAlertKind = typeof SUPERVISOR_ALERT_KINDS extends ReadonlySet<infer K> ? K : never;
 /** Narrowing membership: core-worker's `kind: string` also carries row-only planner kinds that are not in the route table. */

@@ -1,0 +1,117 @@
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { renderRoutingYml } from "../../src/omp/omp-gateway.js";
+import { resolveOmpConfig } from "../../src/omp/omp-config.js";
+import { OMP_PROFILE_STATE_DIRS } from "../../src/omp/protected-paths.js";
+import { setSharedOmpVersionCacheForTest } from "../../src/omp/omp-version-cache.js";
+import { createQueuedTurnRun } from "../helpers/runs.js";
+import { cleanups, fakeSession, harness, req, type Outcome } from "../helpers/supervisor-harness.js";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (p: string) => { exec(s: string): void; close(): void } };
+
+afterEach(async () => { setSharedOmpVersionCacheForTest(null); for (const c of cleanups.splice(0)) await c(); });
+
+const failedOf = (o: Outcome, run_id: string) => o.failed.find((f) => (f as { run_id: string }).run_id === run_id) as { error_type: string; error_ref: string } | undefined;
+const incidentKinds = (o: Outcome) => o.incidents.map((i) => (i as { k: string }).k);
+const PREFLIGHT = { skipPreflightForTest: false as const };
+
+/** The harness's ctx.ompRoot is `<data>/.omp`; the planner profile is `houge`. */
+function planted(data: string, rows: number, schema = true): void {
+  const dir = join(data, ".omp", "profiles", "houge", "agent");
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, "agent.db"));
+  if (schema) db.exec("CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)");
+  for (let i = 0; i < rows; i++) db.exec(`INSERT INTO auth_credentials VALUES ('r${i}','anthropic','{}',NULL,${i})`);
+  db.close();
+}
+const modelsYml = (data: string) => join(data, ".omp", "profiles", "houge", "agent", "models.yml");
+
+describe("PlannerSupervisor preflight — planner store and gateway routing (ADR 0032 D11)", () => {
+  it("a login in the planner store refuses the turn, spawns no child, and reports the incident on both turns", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome, data } = harness(session, {}, PREFLIGHT);
+    planted(data, 2);
+    for (let i = 0; i < 2; i++) {
+      const run_id = createQueuedTurnRun(store);
+      sup.submit(req(run_id)); await sup.whenIdle();
+      expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "planner_exit", error_ref: "omp_planner_store_has_credentials" });
+    }
+    expect(session.options).toHaveLength(0);
+    expect(incidentKinds(outcome)).toEqual(["omp_planner_store_has_credentials", "omp_planner_store_has_credentials"]);
+    expect(outcome.incidents[0]).toMatchObject({ d: { chat_id: "42", rows: 2, mcp_oauth: 0, env_file: false } });
+  });
+
+  it("an unreadable store refuses with its own reason and incident", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome, data } = harness(session, {}, PREFLIGHT);
+    planted(data, 0, false); // a store without the table: fail closed
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "omp_planner_store_unreadable" });
+    expect(incidentKinds(outcome)).toEqual(["omp_planner_store_unreadable"]);
+    expect(session.options).toHaveLength(0);
+  });
+
+  it("staged mode spawns normally with rows in the store", async () => {
+    const { store, sup, outcome, data } = harness(fakeSession(), { HOUGE_OMP_LOGINS: "staged" }, { skipPreflightForTest: true });
+    planted(data, 3);
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toBeUndefined();
+    expect(outcome.done).toHaveLength(1);
+  });
+
+  it("a clean store tells the sink so the open store incident can resolve", async () => {
+    let oks = 0;
+    const { store, sup } = harness(fakeSession(), {}, { skipPreflightForTest: true });
+    (sup as never as { d: { outcome: { storeOk?: () => void } } }).d.outcome.storeOk = () => { oks++; };
+    sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
+    expect(oks).toBe(1);
+  });
+
+  it("writes the routing file, overwrites a drifted one, and local removes it", async () => {
+    const { store, sup, data } = harness(fakeSession(), {}, { skipPreflightForTest: true });
+    mkdirSync(join(data, ".omp", "profiles", "houge", "agent"), { recursive: true });
+    writeFileSync(modelsYml(data), "providers: {}\n"); // drifted: the spawn's preflight overwrites it
+    sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
+    expect(readFileSync(modelsYml(data), "utf8")).toBe(renderRoutingYml(resolveOmpConfig({})));
+    expect(statSync(modelsYml(data)).mode & 0o777).toBe(0o600);
+
+    const local = harness(fakeSession(), { HOUGE_OMP_LOGINS: "local" }, { skipPreflightForTest: true });
+    mkdirSync(join(local.data, ".omp", "profiles", "houge", "agent"), { recursive: true });
+    writeFileSync(modelsYml(local.data), "stale");
+    local.sup.submit(req(createQueuedTurnRun(local.store))); await local.sup.whenIdle();
+    expect(existsSync(modelsYml(local.data))).toBe(false);
+  });
+
+  it("a routing write that throws refuses the spawn with sandbox_unavailable", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome, data } = harness(session, {}, { skipPreflightForTest: true });
+    mkdirSync(join(data, ".omp", "profiles", "houge", "agent", "models.yml"), { recursive: true }); // a directory cannot be renamed over by a file
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "sandbox_unavailable" });
+    expect(incidentKinds(outcome)).toEqual(["sandbox_unavailable"]);
+    expect(session.options).toHaveLength(0);
+  });
+
+  it("refuses when the planner profile is the vault or the gateway profile, any case", async () => {
+    for (const profile of ["houge-vault", "Houge-Gateway"]) {
+      const session = fakeSession();
+      const { store, sup, outcome } = harness(session, { HOUGE_OMP_PROFILE: profile }, { skipPreflightForTest: true });
+      const run_id = createQueuedTurnRun(store);
+      sup.submit(req(run_id)); await sup.whenIdle();
+      expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "sandbox_unavailable" });
+      expect(session.options).toHaveLength(0);
+    }
+  });
+
+  it("creates omp's pinned state dirs on the planner profile so the Seatbelt pins have something to pin", async () => {
+    const { store, sup, data } = harness(fakeSession(), {}, { skipPreflightForTest: true });
+    sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
+    for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) expect(statSync(join(data, ".omp", "profiles", "houge", d)).isDirectory()).toBe(true);
+  });
+});

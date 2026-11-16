@@ -34,6 +34,11 @@ import type { JevRequest, JevResult } from "../jev/jev-client.js";
 import { selectorKey, STEP_UP } from "./model-roles.js";
 import { familyOf, type ModelFamily, type ModelString } from "./model-string.js";
 import { PLANNER_HEARTBEAT_MS, type OmpConfig } from "./omp-config.js";
+import { ompProfileDir, writePlannerRouting } from "./omp-gateway.js";
+import { storeIncidentDetail } from "./omp-gateway-health.js";
+import { checkPlannerStore } from "./omp-store-check.js";
+import { OMP_PROFILE_STATE_DIRS } from "./protected-paths.js";
+import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
 import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 import { classifyOmpError, frameErrorText, mayRetryOf, summarizeAssistantMessage, type AssistantSummary, type OmpFrame } from "./omp-frames.js";
 import type { OmpCheckResult } from "./omp-version.js";
@@ -42,7 +47,7 @@ import { PlannerRpcError, PlannerSession, type ExitInfo, type PlannerSessionOpti
 import type { PathContext } from "./protected-paths.js";
 import { parseAttachments } from "./attachments.js";
 import type { RoleResolver } from "./role-resolver.js";
-import { writeSeatbeltProfiles } from "./seatbelt.js";
+import { assertPlannerProfile, writeSeatbeltProfiles } from "./seatbelt.js";
 import { resolveLessonSessionReset } from "./session-seed.js";
 import { decideSettle, SETTLE_BUDGET_MS } from "./settle-judge.js";
 import { cardContinuationFailed, finalAudit, settleStateFor, todoSnapshot, writeOutcome, writeSettleOutcomes, type Delivered, type SettleCtx, type SettleTurn, type Snapshot } from "./supervisor-settle.js";
@@ -71,6 +76,8 @@ export interface TurnOutcomeSink {
   incident(kind: string, detail: Record<string, unknown>): void;
   /** The version check passed: clear any open omp-check condition (omp_unavailable, a legacy omp_version_mismatch). */
   versionOk?(): void;
+  /** The planner store holds no model login (or is exempt): clear any open store incident. */
+  storeOk?(): void;
   /** A child started and is ready: clear this chat's start-condition incidents (crash loop, start failure, wrapper, sandbox). */
   startOk?(): void;
   /** The spawned child holds a transcript started on the current lesson set: clear this chat's planner_session_reset_failed. */
@@ -1182,10 +1189,34 @@ export class PlannerSupervisor {
     }
     this.checkedVersion = v.version;
     this.d.outcome.versionOk?.();
+    const refused = this.preflightLogins();
+    if (refused !== null) return refused;
     if (this.d.skipPreflightForTest) return null;
     const w = verifyInstalledWrapper(distDir);
     if (!w.ok) { this.incident("wrapper_mismatch", { reason: w.reason }); return "wrapper_mismatch"; }
     try { writeSeatbeltProfiles(ctx); } catch (e) {
+      this.incident("sandbox_unavailable", { reason: message(e) });
+      return "sandbox_unavailable";
+    }
+    return null;
+  }
+
+  /**
+   * ADR 0032 D11, every spawn: the planner profile is neither the vault's nor the gateway's, omp's pinned state dirs exist
+   * for the Seatbelt pins, the planner store holds no login (gateway mode), and the gateway routing file is in place.
+   * A profile clash or a failed write is sandbox_unavailable; a store refusal carries its own reason.
+   */
+  private preflightLogins(): string | null {
+    const { cfg, ctx } = this.d;
+    try {
+      assertPlannerProfile(ctx); assertPlannerProfile({ ...ctx, ompProfile: cfg.profile });
+      const dir = ompProfileDir(ctx.ompRoot, cfg.profile);
+      for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
+    } catch (e) { this.incident("sandbox_unavailable", { reason: message(e) }); return "sandbox_unavailable"; }
+    const v = checkPlannerStore(cfg, ctx.ompRoot);
+    if (!v.ok) { this.incident(v.reason, storeIncidentDetail(v)); return v.reason; }
+    this.d.outcome.storeOk?.();
+    try { writePlannerRouting(ctx.ompRoot, resolveDaemonTmpDir(), cfg); } catch (e) {
       this.incident("sandbox_unavailable", { reason: message(e) });
       return "sandbox_unavailable";
     }

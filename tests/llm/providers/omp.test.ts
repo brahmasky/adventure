@@ -338,3 +338,30 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
   });
 });
+
+describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
+  it("a login in the planner store refuses the call with that reason, reports it, and spawns nothing", async () => {
+    const cfg = setup({ "kimi-code/k3": { text: "must not run" } });
+    const root = join(dir, "omp-root");
+    const { mkdirSync } = await import("node:fs");
+    const { createRequire } = await import("node:module");
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as { DatabaseSync: new (p: string) => { exec(s: string): void; close(): void } };
+    mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
+    mkdirSync(join(root, "profiles", "houge-gateway"), { recursive: true });
+    writeFileSync(join(root, "profiles", "houge-gateway", "houge-client.token"), "test-gateway-token-0123456789", { mode: 0o600 });
+    const db = new DatabaseSync(join(root, "profiles", "houge", "agent", "agent.db"));
+    db.exec("CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)");
+    db.exec("INSERT INTO auth_credentials VALUES ('a','anthropic','{}',NULL,1)");
+    db.close();
+    const prev = process.env.HOUGE_OMP_ROOT; process.env.HOUGE_OMP_ROOT = root;
+    const audit = recordingSink(); const seen: unknown[] = [];
+    try {
+      const r = await spawnOneShot({ seat: "ticks", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c" },
+        { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onStoreCheck: (v) => seen.push(v) });
+      expect(r).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
+      expect(seen).toMatchObject([{ ok: false, reason: "omp_planner_store_has_credentials" }]);
+      expect(audit.attempts).toHaveLength(0);
+      expect(existsSync(join(dir, "argv.log"))).toBe(false); // the fake omp never ran
+    } finally { if (prev === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = prev; }
+  });
+});

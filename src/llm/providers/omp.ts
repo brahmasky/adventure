@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { LlmAuditSink } from "../audit.js";
 import type { LlmResult } from "../types.js";
+import { checkPlannerStore, type StoreVerdict } from "../../omp/omp-store-check.js";
 import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
@@ -24,6 +25,8 @@ export interface OneShotDeps {
   onVersionCheck?: (check: OmpCheckResult) => void;
   /** Each leg's client-token read: true when the token file was missing (the leg did not spawn), false when it was present. */
   onGatewayToken?: (missing: boolean) => void;
+  /** The planner-store verdict, pass or refuse (ADR 0032 D11): the caller opens or clears its store incident. */
+  onStoreCheck?: (verdict: StoreVerdict) => void;
 }
 
 const STDOUT_CAP_BYTES = 8 * 1024 * 1024;
@@ -150,6 +153,9 @@ export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Prom
   deps.onVersionCheck?.(version);
   // No leg ran, so no audit row: the structured check rides out for the caller's incident (ruling 6).
   if (!version.ok) return { ok: false, provider: "omp", error: version.reason, unavailable: true, omp_check: version };
+  const stored = checkPlannerStore(deps.cfg, ompRoot());
+  deps.onStoreCheck?.(stored);
+  if (!stored.ok) return { ok: false, provider: "omp", error: stored.reason }; // no leg ran: nothing is audited
   const errors: string[] = [];
   for (const [i, m] of readerOrder(input).entries()) {
     if (input.signal?.aborted) return ABORTED;

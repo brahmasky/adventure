@@ -544,7 +544,7 @@ function bootPlanners(worker: CoreWorker, options: RunTelegramDaemonOptions, now
   warnRetiredDigestAt(process.env);
   bootJevAnchor(options.store, join(options.projectRoot, ANCHOR_DIR)); // Jev version check §2.2: import the reference when the anchor is empty; a failure is logged, boot continues
   try { resolveLegacyGoldenModelIncidents(options.store, now()); } catch (e) { console.error(`[telegram-daemon] golden incident cleanup failed: ${errorCode(e)}`); } // final fix D2
-  worker.validateOmpConfig();
+  if (worker.validateOmpConfig()) worker.bootOmpLogins(); // D11: before the first catalog read
   worker.checkDaemonTmp(); // N1: a temp root inside a git repo pages and disables voice ingest
   recoverPlannerRuns(worker, now(), true);
   const timer = setInterval(() => recoverPlannerRuns(worker, now(), false), options.leaseRecoveryMs ?? leaseRecoveryIntervalMs());

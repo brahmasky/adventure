@@ -1,3 +1,4 @@
+import { reportStoreVerdict } from "../omp/omp-gateway-health.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { OMP_AUDIO_REFUSED, spawnOneShot, type OneShotDeps } from "./providers/omp.js";
 import type { OmpCheckResult } from "../omp/omp-version.js";
@@ -213,7 +214,7 @@ export function oneShotAdapter(
           ...(opts.deadlineMs !== undefined ? { deadlineAt: Date.now() + opts.deadlineMs } : {})
         },
         {
-          cfg, audit: stampRoutedBy(store.llmAuditSink(scope), opts.routed_by), onVersionCheck: (check) => reportOmpCheck(store, cfg, check),
+          cfg, audit: stampRoutedBy(store.llmAuditSink(scope), opts.routed_by), onVersionCheck: (check) => reportOmpCheck(store, cfg, check), onStoreCheck: (v) => reportStoreVerdict(store, v),
           ...(opts.versionCheck ? { versionCheck: opts.versionCheck } : {})
         }
       );
