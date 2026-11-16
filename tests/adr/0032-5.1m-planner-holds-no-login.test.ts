@@ -33,13 +33,24 @@ describe("ADR 0032 5.1 (m): rendered planner profile", () => {
     for (const i of writeAllows) { expect(i).toBeGreaterThan(readAllow); expect(i).toBeLessThan(pin); }
     expect(pin).toBeGreaterThan(Math.max(...writeAllows));
   });
-  it("no allow names a config, code or other-profile path", () => {
-    const allows = sb.filter((l) => l.startsWith("(allow") && l.includes("/.omp"));
-    for (const l of allows) {
+  // Rendered allows are mostly regexes with an escaped dot (`\.omp`, `models\.db`): read them with the escapes removed, or a
+  // name like `models.yml` slips past a plain-text match.
+  const plain = (l: string): string => l.replace(/\\/g, "");
+  const ompAllows = sb.filter((l) => l.startsWith("(allow") && /\\?\.omp/.test(l)).map(plain);
+  it("no allow names a config, code or other-profile path, in plain or regex form", () => {
+    expect(ompAllows.length).toBeGreaterThan(5);
+    for (const l of ompAllows) {
       expect(l, l).not.toMatch(/houge-vault|houge-gateway|\/\.omp\/agent|models\.yml|config\.yml|\.env|extensions|plugins|hooks|rules|skills|mcp\.json|secrets\.yml|clients\.json|\.token/);
     }
-    const writes = allows.filter((l) => l.startsWith("(allow file-write*"));
-    for (const l of writes) expect(l, l).toMatch(/agent\/sessions|custom-session-files|blobs|\/cache|\/logs|\/run|agent\.db|\.omp\/profiles\/houge\//);
+  });
+  it("the write allows under ~/.omp are exactly omp's measured state, a literal list written here", () => {
+    const profile = "/Users/p/.omp/profiles/houge";
+    const expected = [
+      ...["agent/agent.db(-wal|-shm)?", "agent/agent.db.reset-[0-9a-f]+.lock", "agent/models.db(-wal|-shm)?", "agent/skill-descriptions.db(-wal|-shm)?", "agent/history.db(-wal|-shm)?"]
+        .map((f) => `(allow file-write* (regex #"^${profile}/${f}$"))`),
+      ...["agent/sessions", "agent/custom-session-files", "agent/blobs", "cache", "logs", "run"].map((d) => `(allow file-write* (subpath "${profile}/${d}"))`)
+    ];
+    expect(ompAllows.filter((l) => l.startsWith("(allow file-write*"))).toEqual(expected);
   });
   it("the shell profile has no allow in ~/.omp at all", () => {
     expect(renderSeatbelt(ctx).shell.split("\n").filter((l) => l.startsWith("(allow") && l.includes("/.omp/profiles"))).toEqual([]);
@@ -83,14 +94,26 @@ function profileSpawnSites(): string[] {
   return out.map((p) => p.slice(process.cwd().length + 1)).sort();
 }
 
+/** Source without comments (a `//` only where whitespace precedes it, so a URL in a string survives). */
+const code = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+/** What an `env:` option may be built from: the child env helper's result, or an object that spreads one (never process.env). */
+const ENV_VALUE = /^(\{\s*\.\.\.(?!process\.env)[\w.]*[eE]nv\b|\{\s*\.\.\.this\.childEnv\(\)|ENV\b|env\b|(g\.m\.)?ompChildEnv\()/;
+
 describe("ADR 0032 5.1 (m): every omp child env goes through ompChildEnv", () => {
-  it("each --profile spawn site calls ompChildEnv (no hand-built env, no bare buildChildEnv)", () => {
+  it("each --profile spawn site calls ompChildEnv in code, and every env it hands a child comes from it", () => {
     const sites = profileSpawnSites();
     expect(sites.length).toBeGreaterThan(3); // the scan finds the sites it should
     for (const f of sites) {
-      const text = read(f);
-      expect(text, f).toContain("ompChildEnv");
-      expect(text, f).not.toMatch(/buildChildEnv\(/);
+      const c = code(read(f));
+      expect(c, `${f}: ompChildEnv( must be called in code, not only named in a comment`).toContain("ompChildEnv(");
+      expect(c, f).not.toMatch(/buildChildEnv\(/);
+      for (const m of c.matchAll(/\b(?:const|let)\s+(env|ENV)\s*=\s*([^;\n]*)/g)) {
+        expect(m[2], `${f}: \`${m[1]} =\` must come from ompChildEnv`).toMatch(/ompChildEnv\(|\.\.\.this\.childEnv\(\)/);
+      }
+      for (const m of c.matchAll(/\benv:\s*(.{0,60})/g)) {
+        const inSpawn = /\b(spawn|spawnSync|execFile|execFileSync|execFileAsync|exec)\(/.test(c.slice(Math.max(0, m.index - 500), m.index)); // an `env:` option of some other call is not a child env
+        if (inSpawn) expect(m[1], `${f}: env: ${m[1]}`).toMatch(ENV_VALUE);
+      }
     }
   });
   it("the version check spawns bare omp: no profile, no gateway token", () => {
