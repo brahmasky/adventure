@@ -1,0 +1,128 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CoreWorker } from "../../src/core/core-worker.js";
+import { Gateway } from "../../src/gateway/gateway.js";
+import { buildTypedTaskEvent } from "../../src/domain/types.js";
+import { oneShotAdapter } from "../../src/llm/registry.js";
+import { readOmpCatalogResult } from "../../src/omp/model-catalog.js";
+import { resolveOmpConfig } from "../../src/omp/omp-config.js";
+import { runOmpContractProbe } from "../../src/omp/omp-contract-probe.js";
+import { STORE_INCIDENT_SUBJECT } from "../../src/omp/omp-gateway-health.js";
+import { RunStore } from "../../src/run/run-store.js";
+import { drainOutbox, ompWorker, until } from "../helpers/omp-worker.js";
+import { pinOmpEnv, shortTmp, useFakeOmp } from "../helpers/omp-env.js";
+import { plantStore } from "../helpers/planted-store.js";
+
+pinOmpEnv();
+let root: string; let tmp: { dir: string; cleanup: () => void }; let store: RunStore; let worker: CoreWorker | undefined; let savedRoot: string | undefined; let savedChat: string | undefined;
+beforeEach(() => {
+  savedRoot = process.env.HOUGE_OMP_ROOT; savedChat = process.env.HOUGE_TELEGRAM_CHAT_ID;
+  root = mkdtempSync(join(tmpdir(), "houge-wiring-"));
+  mkdirSync(join(root, "profiles", "houge-gateway"), { recursive: true });
+  writeFileSync(join(root, "profiles", "houge-gateway", "houge-client.token"), "test-gateway-token-0123456789", { mode: 0o600 });
+  process.env.HOUGE_OMP_ROOT = root; process.env.HOUGE_TELEGRAM_CHAT_ID = "555";
+  tmp = shortTmp("hsw-"); store = RunStore.openInMemory();
+});
+afterEach(async () => {
+  await worker?.shutdownPlanners(); worker = undefined; store.close(); tmp.cleanup(); rmSync(root, { recursive: true, force: true });
+  if (savedRoot === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = savedRoot;
+  if (savedChat === undefined) delete process.env.HOUGE_TELEGRAM_CHAT_ID; else process.env.HOUGE_TELEGRAM_CHAT_ID = savedChat;
+});
+
+const open = () => store.listOpenIncidents().filter((i) => i.kind.startsWith("omp_planner_store"));
+
+function turnIn(chat: string): string {
+  const intake = new Gateway(store).intake(buildTypedTaskEvent({
+    source: "telegram", type: "turn", program: "turn", goal: "hi", requested_by: { kind: "user", id: "paco" },
+    notify: { kind: "telegram", chat_id: chat }, idempotency_key: `wiring:${chat}:${Math.random()}`, source_reference: "telegram:update:1:message:1"
+  }));
+  if (!intake.ok) throw new Error("intake failed");
+  return intake.run_id;
+}
+
+describe("planner store incident wiring through the worker (ADR 0032 D11)", () => {
+  it("two chats and the boot raise ONE incident on the shared subject and page once; a clean store resolves it on the next spawn", async () => {
+    useFakeOmp({ "*": { rpcText: "ok" } }, tmp.dir);
+    plantStore(root, 1);
+    worker = ompWorker(store, tmp.dir);
+    const a = turnIn("555"), b = turnIn("556");
+    worker.submitTurn(a); worker.submitTurn(b);
+    await until(() => store.getRunState(a) === "failed" && store.getRunState(b) === "failed");
+    worker.bootOmpLogins();
+    expect(open().map((i) => [i.kind, i.subject])).toEqual([["omp_planner_store_has_credentials", STORE_INCIDENT_SUBJECT]]);
+    expect([...drainOutbox(store).keys()].filter((k) => k.startsWith("incident_opened:"))).toHaveLength(1);
+
+    plantStore(root, 0);
+    const c = turnIn("555");
+    worker.submitTurn(c);
+    await until(() => store.getRunState(c) === "completed");
+    expect(open()).toEqual([]);
+  });
+
+  it("a store seen unreadable and then holding logins by the planner path alone leaves only the newer incident open", async () => {
+    useFakeOmp({ "*": { rpcText: "ok" } }, tmp.dir);
+    mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
+    writeFileSync(join(root, "profiles", "houge", "agent", "agent.db"), "not a database");
+    worker = ompWorker(store, tmp.dir);
+    const a = turnIn("555");
+    worker.submitTurn(a);
+    await until(() => store.getRunState(a) === "failed");
+    expect(open().map((i) => i.kind)).toEqual(["omp_planner_store_unreadable"]);
+    plantStore(root, 2);
+    const b = turnIn("555");
+    worker.submitTurn(b);
+    await until(() => store.getRunState(b) === "failed");
+    expect(open().map((i) => i.kind)).toEqual(["omp_planner_store_has_credentials"]);
+  });
+});
+
+describe("one-shot store incident wiring", () => {
+  const scope = { correlation_id: "tick:t", role: "distill" } as const;
+  it("a planted login opens the incident and refuses; a clean store resolves it", async () => {
+    plantStore(root, 1);
+    const cfg = resolveOmpConfig({});
+    const a = oneShotAdapter(store, cfg, scope, undefined, { versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    expect(await a.answer({ question: "Q" })).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
+    expect(open().map((i) => i.subject)).toEqual([STORE_INCIDENT_SUBJECT]);
+    plantStore(root, 0);
+    await a.answer({ question: "Q" }); // the omp binary is absent: the leg fails, the verdict was ok
+    expect(open()).toEqual([]);
+  });
+
+  it("a RunStore failure while reporting still returns a refusal, never a rejection", async () => {
+    plantStore(root, 1);
+    const a = oneShotAdapter(store, resolveOmpConfig({}), scope, undefined, { versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const spy = vi.spyOn(store, "findOpenIncident").mockImplementation(() => { throw new Error("db closed"); });
+    try { expect(await a.answer({ question: "Q" })).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" }); } finally { spy.mockRestore(); }
+  });
+});
+
+describe("the contract probe and the catalog read check the store first (spec §4.3)", () => {
+  it("the probe records an inconclusive result and starts no child and no catalog read", async () => {
+    plantStore(root, 1);
+    let opened = 0, catalogs = 0;
+    const data = mkdtempSync(join(tmpdir(), "probe-store-"));
+    try {
+      const r = await runOmpContractProbe({
+        cfg: resolveOmpConfig({}), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: root, ompOtherProfiles: ["houge-vault", "houge-gateway"] },
+        version: "18.7.0", model: { provider: "kimi-code", model: "k3", effort: "low" },
+        session: () => { opened++; throw new Error("must not start a child"); },
+        catalog: async () => { catalogs++; return { kind: "unavailable", code: "x" }; },
+        prepare: () => ({ configFile: join(data, "c.yml"), plannerProfile: join(data, "p.sb") })
+      });
+      expect(r.result).toBe("inconclusive");
+      expect(r.checks.catalog).toBe("inconclusive:omp_planner_store_has_credentials");
+      expect(opened + catalogs).toBe(0);
+    } finally { rmSync(data, { recursive: true, force: true }); }
+  });
+
+  it("the catalog read refuses without running omp", async () => {
+    plantStore(root, 1);
+    const exec = vi.fn();
+    const r = await readOmpCatalogResult({ bin: "/fake/omp", profile: "houge", envPassthrough: [], logins: "gateway", gatewayProfile: "houge-gateway" }, exec as never);
+    expect(r).toEqual({ kind: "unavailable", code: "omp_planner_store_has_credentials" });
+    expect(exec).not.toHaveBeenCalled();
+  });
+});
