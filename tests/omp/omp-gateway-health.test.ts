@@ -119,6 +119,7 @@ describe("boot fixes (review round 1)", () => {
 // ---- Task 8: gateway and vault health monitor (ADR 0032 D11). Fixtures are the shapes captured from omp 18.19.0. ----
 import { chmodSync } from "node:fs";
 import { gatewayTokenPath } from "../../src/omp/omp-gateway.js";
+import { gatewayTokenPath as _unused, setGatewayTokenObserver } from "../../src/omp/omp-gateway.js";
 import { GatewayHealthMonitor, checkGateway, gatewayLoginsLine, installGatewayMonitor, gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
 
 const TOKEN = "test-gateway-token-0123456789";
@@ -146,9 +147,9 @@ function writeToken(text = TOKEN): void {
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, `${text}\n`, { mode: 0o600 }); chmodSync(p, 0o600);
 }
-function monitor(fetchImpl: typeof fetch, over: { logins?: string; ompVersion?: () => string | null; now?: () => number; redact?: (v: string) => void; timeoutMs?: number } = {}): GatewayHealthMonitor {
+function monitor(fetchImpl: typeof fetch, over: { logins?: string; ompVersion?: () => string | null; now?: () => number; timeoutMs?: number } = {}): GatewayHealthMonitor {
   return new GatewayHealthMonitor({ store, cfg: resolveOmpConfig({ HOUGE_OMP_LOGINS: over.logins ?? "gateway" }), root, ompVersion: over.ompVersion ?? (() => "18.19.0"),
-    ...(over.redact ? { redact: over.redact } : {}), ...(over.now ? { now: over.now } : {}), ...(over.timeoutMs !== undefined ? { timeoutMs: over.timeoutMs } : {}), fetchImpl });
+    ...(over.now ? { now: over.now } : {}), ...(over.timeoutMs !== undefined ? { timeoutMs: over.timeoutMs } : {}), fetchImpl });
 }
 const incident = (kind: string) => store.listOpenIncidents().find((i) => i.kind === kind);
 
@@ -182,9 +183,10 @@ describe("checkGateway", () => {
 describe("GatewayHealthMonitor", () => {
   beforeEach(() => writeToken());
 
-  it("healthy: no refusal, incidents resolved, redact gets the token exactly once", async () => {
+  afterEach(() => { setGatewayTokenObserver(null); });
+  it("healthy: no refusal, incidents resolved, the token observer hears the token exactly once", async () => {
     store.openIncident({ kind: "omp_gateway_down", subject: "omp:gateway", detail: {} });
-    const redact = vi.fn(); const m = monitor(rig().fetchImpl, { redact });
+    const redact = vi.fn(); setGatewayTokenObserver(redact); const m = monitor(rig().fetchImpl);
     const h = await m.ensure(); await m.ensure(true);
     expect(m.refuses(h)).toBe(false);
     expect(kinds()).toEqual([]);
@@ -344,12 +346,14 @@ describe("GatewayHealthMonitor edges (review round 1)", () => {
   });
   it("a throwing redactor is not reported as a missing token", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try { await monitor(rig().fetchImpl, { redact: () => { throw new Error("boom"); } }).ensure(); } finally { spy.mockRestore(); }
+    setGatewayTokenObserver(() => { throw new Error("boom"); });
+    try { await monitor(rig().fetchImpl).ensure(); } finally { spy.mockRestore(); setGatewayTokenObserver(null); }
     expect(kinds()).not.toContain("omp_gateway_token_missing");
   });
   it("a rotated token is handed to redact once per distinct value", async () => {
-    const redact = vi.fn(); const m = monitor(rig().fetchImpl, { redact });
+    const redact = vi.fn(); setGatewayTokenObserver(redact); const m = monitor(rig().fetchImpl);
     await m.ensure(); writeToken("test-gateway-token-ROTATED-9876543210"); await m.ensure(); await m.ensure(true);
+    setGatewayTokenObserver(null);
     expect(redact.mock.calls).toEqual([[TOKEN], ["test-gateway-token-ROTATED-9876543210"]]);
   });
   it("ensure fails closed when the check itself throws: an unreachable result, never null", async () => {
@@ -379,6 +383,13 @@ describe("GatewayHealthMonitor edges (review round 1)", () => {
     await vi.advanceTimersByTimeAsync(2_000); expect(r.calls.length).toBeGreaterThan(n);
     m.close();
     const k = r.calls.length; await vi.advanceTimersByTimeAsync(180_000); expect(r.calls.length).toBe(k);
+  });
+  it("close is sticky: a check in flight at close, or a later failure hook, never restarts the timer", async () => {
+    const { r, fetchImpl } = rig({ hang: true }); const m = monitor(fetchImpl, { timeoutMs: 40 });
+    const inflight = m.ensure(); m.close();
+    await inflight; expect(m.rechecking()).toBe(false);
+    r.hang = false; r.modelsStatus = "refused";
+    await m.ensure(true); expect(m.rechecking()).toBe(false);
   });
   it("recovery: the timer is unref'd (it never keeps the daemon alive) and local never starts one", async () => {
     const spy = vi.spyOn(globalThis, "setInterval");

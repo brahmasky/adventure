@@ -125,7 +125,7 @@ export async function checkGateway(cfg: HealthCfg, token: string, fetchImpl: typ
 
 export interface GatewayMonitorDeps {
   store: RunStore; cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "vaultUrl" | "gatewayProfile">; root: string; ompVersion: () => string | null;
-  redact?: (v: string) => void; now?: () => number; fetchImpl?: typeof fetch; timeoutMs?: number;
+  now?: () => number; fetchImpl?: typeof fetch; timeoutMs?: number;
 }
 
 const failCode = (e: unknown): string => (e as NodeJS.ErrnoException | null)?.code ?? (e instanceof Error ? e.name : "error");
@@ -137,7 +137,7 @@ const healthy = (h: GatewayHealth): boolean => h.reason === undefined && h.vault
 export class GatewayHealthMonitor {
   private lastHealth: GatewayHealth | null = null;
   private lastToken: string | null = null;
-  private redacted: string | null = null;
+  private closed = false;
   private inflight: Promise<GatewayHealth | null> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   constructor(private readonly d: GatewayMonitorDeps) {}
@@ -151,7 +151,7 @@ export class GatewayHealthMonitor {
   rechecking(): boolean { return this.timer !== null; }
 
   /** Daemon shutdown: the recovery timer stops. */
-  close(): void { this.stopRecheck(); }
+  close(): void { this.closed = true; this.stopRecheck(); }
 
   /** The one-shot leg's token read (`onGatewayToken`): missing opens the token incident, present resolves it. */
   tokenSeen(missing: boolean): void {
@@ -186,7 +186,7 @@ export class GatewayHealthMonitor {
     return this.settle(await checkGateway(this.d.cfg, token, this.d.fetchImpl ?? fetch, now, this.d.timeoutMs), false);
   }
 
-  /** The token, read every call; null when missing (the token incident is opened here). A new value is handed to `redact` once. */
+  /** The token, read every call; null when missing (the token incident is opened here). */
   private readToken(): string | null {
     let token: string;
     try { token = readGatewayToken(this.d.root, this.d.cfg); } catch (e) {
@@ -196,9 +196,6 @@ export class GatewayHealthMonitor {
       return null;
     }
     this.tokenSeen(false);
-    if (token !== this.redacted) {
-      try { this.d.redact?.(token); this.redacted = token; } catch (e) { console.error(`[omp-gateway] redact failed (${failCode(e)})`); }
-    }
     return token;
   }
 
@@ -233,7 +230,7 @@ export class GatewayHealthMonitor {
   }
 
   private startRecheck(): void {
-    if (this.timer !== null) return;
+    if (this.timer !== null || this.closed) return; // closed is sticky: a check in flight at shutdown must not restart it
     this.timer = setInterval(() => { void this.ensure(true); }, GATEWAY_RECHECK_MS);
     this.timer.unref();
   }
