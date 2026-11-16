@@ -78,6 +78,21 @@ describe("isGatewayFailure", () => {
   });
 });
 
+describe("isGatewayFailure on the gateway's real error texts (captured 2026-11-16, omp 18.19.0)", () => {
+  const WRONG_TOKEN = 'auth-gateway 401: {"error":"unauthorized"}';
+  const REFUSED = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+  const EXHAUSTED = `Retry budget exhausted after 10 retries: ${REFUSED}`;
+  it.each([["wrong token", WRONG_TOKEN], ["refused", REFUSED], ["retry budget exhausted", EXHAUSTED]])("names %s in gateway and staged, never in local", (_n, text) => {
+    expect(isGatewayFailure(text, cfg)).toBe(true);
+    expect(isGatewayFailure(text, { ...cfg, logins: "staged" })).toBe(true);
+    expect(isGatewayFailure(text, { ...cfg, logins: "local" })).toBe(false);
+  });
+  it("does not claim a provider quota or a provider's own 401", () => {
+    expect(isGatewayFailure("429 usage limit reached", cfg)).toBe(false);
+    expect(isGatewayFailure("401 invalid_grant: please re-login", cfg)).toBe(false);
+  });
+});
+
 describe("isGatewayFailure on a bad URL", () => {
   it("never matches every error through an empty host", () => {
     for (const gatewayUrl of ["localhost:18766", "127.0.0.1:18766", ""]) expect(isGatewayFailure("Codex usage limit", { ...cfg, gatewayUrl })).toBe(false);
