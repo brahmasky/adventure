@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import type { LlmAuditSink } from "../audit.js";
 import type { LlmResult } from "../types.js";
-import { checkPlannerStore, type StoreVerdict } from "../../omp/omp-store-check.js";
+import type { StoreVerdict } from "../../omp/omp-store-check.js";
+import { gateOmpSpawn } from "../../omp/omp-spawn-gate.js";
 import { isGatewayFailure, ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
@@ -168,9 +169,9 @@ export async function spawnOneShot(input: OneShotInput, rawDeps: OneShotDeps): P
   deps.onVersionCheck?.(version);
   // No leg ran, so no audit row: the structured check rides out for the caller's incident (ruling 6).
   if (!version.ok) return { ok: false, provider: "omp", error: version.reason, unavailable: true, omp_check: version };
-  const stored = checkPlannerStore(deps.cfg, ompRoot());
-  try { deps.onStoreCheck?.(stored); } catch (e) { console.error(`[omp-oneshot] store incident not recorded: ${e instanceof Error ? e.name : "error"}`); } // the refusal below stands either way
-  if (!stored.ok) return { ok: false, provider: "omp", error: stored.reason }; // no leg ran: nothing is audited
+  const gate = gateOmpSpawn(deps.cfg, ompRoot(), resolveDaemonTmpDir()); // fresh store check, routing written, no root override: before every spawn (5.1 m)
+  if (gate.store) { const v = gate.store; try { deps.onStoreCheck?.(v); } catch (e) { console.error(`[omp-oneshot] store incident not recorded: ${e instanceof Error ? e.name : "error"}`); } } // the refusal below stands either way
+  if (!gate.ok) return { ok: false, provider: "omp", error: gate.code }; // no leg ran: nothing is audited
   const errors: string[] = [];
   for (const [i, m] of readerOrder(input).entries()) {
     if (input.signal?.aborted) return ABORTED;

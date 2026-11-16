@@ -1,5 +1,5 @@
 // tests/llm/providers/omp.test.ts
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { RunStore } from "../../../src/run/run-store.js";
 import { gatewayFixtureCalls, setGatewayFixture } from "../../helpers/gateway-fixture.js";
 import { recordingSink } from "../../helpers/llm-audit.js";
 import { maxLoopGap, slowVersionBin } from "../../helpers/event-loop.js";
+import { plantStore } from "../../helpers/planted-store.js";
 
 const FAKE = new URL("../../fixtures/fake-omp.mjs", import.meta.url).pathname;
 const saved: Record<string, string | undefined> = {};
@@ -429,6 +430,63 @@ describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
       await spawnOneShot({ seat: "ticks", chain: cfg.ticks.slice(0, 1), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       await vi.waitFor(() => expect(store.listOpenIncidents().map((i) => i.kind)).toContain("omp_gateway_down"));
       expect(gatewayFixtureCalls().some((c) => c.endsWith("/v1/models"))).toBe(true);
+    });
+  });
+});
+
+describe("one-shot seat — every spawn is gated (ADR 0032 5.1 m: fresh store check, routing written, no root override)", () => {
+  const ok = { ok: true as const, version: "18.4.4" };
+  const chain = () => parseModelChain("kimi-code/k3");
+  function ownRoot(): string {
+    const root = join(dir, "omp-root-gate");
+    mkdirSync(join(root, "profiles", "houge-gateway"), { recursive: true });
+    writeFileSync(join(root, "profiles", "houge-gateway", "houge-client.token"), "test-gateway-token-0123456789", { mode: 0o600 });
+    return root;
+  }
+  const withRoot = async (root: string, fn: () => Promise<void>) => {
+    const prev = process.env.HOUGE_OMP_ROOT; process.env.HOUGE_OMP_ROOT = root;
+    try { await fn(); } finally { if (prev === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = prev; }
+  };
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("a login planted between two calls inside 60 s refuses the second: no ok memo on a spawn path", async () => {
+    const cfg = setup({ "kimi-code/k3": { text: "fine" } });
+    const root = ownRoot();
+    await withRoot(root, async () => {
+      const call = () => spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      expect(await call()).toMatchObject({ ok: true });
+      plantStore(root, 1);
+      expect(await call()).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
+    });
+  });
+
+  it("outside a test run a set HOUGE_OMP_ROOT refuses the call and spawns nothing", async () => {
+    const cfg = setup({ "kimi-code/k3": { text: "must not run" } });
+    vi.stubEnv("VITEST", "");
+    const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+    expect(r).toMatchObject({ ok: false, error: "omp_root_override" });
+    expect(existsSync(join(dir, "argv.log"))).toBe(false);
+  });
+
+  it("staged with rows present writes the routing file before the leg spawns", async () => {
+    const base = setup({ "kimi-code/k3": { text: "routed" } });
+    const cfg = { ...base, logins: "staged" as const };
+    const root = ownRoot(); plantStore(root, 2);
+    await withRoot(root, async () => {
+      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      expect(r).toMatchObject({ ok: true });
+      expect(readFileSync(join(root, "profiles", "houge", "agent", "models.yml"), "utf8")).toContain("baseUrl:");
+    });
+  });
+
+  it("a routing write that fails refuses the call: no leg runs on local logins", async () => {
+    const cfg = { ...setup({ "kimi-code/k3": { text: "must not run" } }), logins: "staged" as const };
+    const root = ownRoot(); plantStore(root, 2);
+    mkdirSync(join(root, "profiles", "houge", "agent", "models.yml"), { recursive: true }); // a file cannot be renamed over a directory
+    await withRoot(root, async () => {
+      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      expect(r).toMatchObject({ ok: false, error: "omp_routing_write_failed" });
+      expect(existsSync(join(dir, "argv.log"))).toBe(false);
     });
   });
 });

@@ -7,7 +7,7 @@ import { childTmpRoot } from "../../src/run/daemon-tmp.js";
 import { CATALOG_FIXTURE } from "../helpers/model-roles.js";
 import { NO_OMP_BIN } from "../helpers/omp-env.js";
 
-const cfg = { bin: "/fake/omp", profile: "houge", envPassthrough: [] as string[], logins: "gateway" as const, gatewayProfile: "houge-gateway" };
+const cfg = { bin: "/fake/omp", profile: "houge", envPassthrough: [] as string[], logins: "gateway" as const, gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766" };
 
 // The catalog is the authority for resolution (Decision 1), and it is third-party output. A shape omp changes, or a
 // read that hangs or throws, must leave the roles on their last good catalog and never stall or crash the daemon.

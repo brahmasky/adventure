@@ -1,4 +1,4 @@
-import { checkPlannerStore } from "./omp-store-check.js";
+import { gateOmpSpawn } from "./omp-spawn-gate.js";
 import { execFileAsync } from "../run/exec-file-async.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../run/daemon-tmp.js";
 import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "./omp-gateway.js";
@@ -55,11 +55,11 @@ export type CatalogRead = { kind: "ok"; models: CatalogModel[] } | { kind: "unpa
  * readOmpCatalog with the two failures apart: omp answered in a shape we cannot parse (drift) vs could not answer. Never
  * throws. `signal` kills the child (the probe's stop signal); an abort is `unavailable` with code ABORT_ERR.
  */
-export async function readOmpCatalogResult(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile">, exec: ExecFileAsync = execFileAsync,
+export async function readOmpCatalogResult(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile" | "gatewayUrl">, exec: ExecFileAsync = execFileAsync,
   signal?: AbortSignal): Promise<CatalogRead> {
   let stdout: string;
-  const stored = checkPlannerStore(cfg, ompRoot()); // an omp child under the planner profile: no read while the store holds a login (spec §4.3)
-  if (!stored.ok) return { kind: "unavailable", code: stored.reason };
+  const gate = gateOmpSpawn(cfg, ompRoot(), resolveDaemonTmpDir()); // an omp child under the planner profile: no read while the store holds a login (spec §4.3), routing written first
+  if (!gate.ok) return { kind: "unavailable", code: gate.code };
   try {
     const env = { ...ompChildEnv(cfg, ompRoot()), TMPDIR: childTmpRoot() };
     const configFile = writeOneShotConfigFile(resolveDaemonTmpDir());
@@ -79,7 +79,7 @@ export async function readOmpCatalogResult(cfg: Pick<OmpConfig, "bin" | "profile
  * CATALOG_TIMEOUT_MS, run under the allowlisted child env like every omp spawn (ADR 0015). Never throws: any failure is
  * null, and the caller keeps its last good catalog and ledgers the miss.
  */
-export async function readOmpCatalog(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile">, exec: ExecFileAsync = execFileAsync): Promise<CatalogModel[] | null> {
+export async function readOmpCatalog(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile" | "gatewayUrl">, exec: ExecFileAsync = execFileAsync): Promise<CatalogModel[] | null> {
   const r = await readOmpCatalogResult(cfg, exec);
   if (r.kind === "unavailable") console.warn(`[model-catalog] omp models failed: ${r.code}`);
   return r.kind === "ok" ? r.models : null;

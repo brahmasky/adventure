@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderRoutingYml } from "../../src/omp/omp-gateway.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { OMP_PROFILE_STATE_DIRS } from "../../src/omp/protected-paths.js";
@@ -13,7 +13,7 @@ import { cleanups, fakeSession, harness, req, type Outcome } from "../helpers/su
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (p: string) => { exec(s: string): void; close(): void } };
 
-afterEach(async () => { setSharedOmpVersionCacheForTest(null); for (const c of cleanups.splice(0)) await c(); });
+afterEach(async () => { vi.unstubAllEnvs(); setSharedOmpVersionCacheForTest(null); for (const c of cleanups.splice(0)) await c(); });
 
 const failedOf = (o: Outcome, run_id: string) => o.failed.find((f) => (f as { run_id: string }).run_id === run_id) as { error_type: string; error_ref: string } | undefined;
 const incidentKinds = (o: Outcome) => o.incidents.map((i) => (i as { k: string }).k);
@@ -43,6 +43,25 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
     expect(session.options).toHaveLength(0);
     expect(incidentKinds(outcome)).toEqual(["omp_planner_store_has_credentials", "omp_planner_store_has_credentials"]);
     expect(outcome.incidents[0]).toMatchObject({ d: { chat_id: "42", rows: 2, mcp_oauth: 0, env_file: false } });
+  });
+
+  it("a login planted after a clean preflight refuses the next one inside 60 s: every spawn re-checks the store", () => {
+    const { sup, data } = harness(fakeSession(), {}, { skipPreflightForTest: true });
+    const preflight = () => (sup as never as { preflightLogins(): string | null }).preflightLogins();
+    expect(preflight()).toBeNull();
+    planted(data, 1);
+    expect(preflight()).toBe("omp_planner_store_has_credentials");
+  });
+
+  it("outside a test run a set HOUGE_OMP_ROOT refuses every spawn with sandbox_unavailable", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome } = harness(session, {}, { skipPreflightForTest: true });
+    vi.stubEnv("VITEST", "");
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "sandbox_unavailable" });
+    expect(outcome.incidents[0]).toMatchObject({ k: "sandbox_unavailable", d: { reason: "omp_root_override" } });
+    expect(session.options).toHaveLength(0);
   });
 
   it("an unreadable store refuses with its own reason and incident", async () => {

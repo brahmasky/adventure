@@ -25,6 +25,7 @@ export type StoreVerdict =
   | { ok: false; reason: "omp_planner_store_has_credentials"; count: StoreCount; envFile?: string }
   | { ok: false; reason: "omp_planner_store_unreadable"; error: string; code?: string };
 
+/** The ok memo serves reads that start no process. Every spawn (planner preflight, one-shot, catalog, probe) passes `force: true` (5.1 m: before every spawn). */
 const MEMO_MS = 60_000;
 const memo = new Map<string, { at: number; verdict: StoreVerdict & { ok: true } }>();
 

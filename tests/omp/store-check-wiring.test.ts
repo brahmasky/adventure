@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,8 +121,59 @@ describe("the contract probe and the catalog read check the store first (spec §
   it("the catalog read refuses without running omp", async () => {
     plantStore(root, 1);
     const exec = vi.fn();
-    const r = await readOmpCatalogResult({ bin: "/fake/omp", profile: "houge", envPassthrough: [], logins: "gateway", gatewayProfile: "houge-gateway" }, exec as never);
+    const r = await readOmpCatalogResult({ bin: "/fake/omp", profile: "houge", envPassthrough: [], logins: "gateway", gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766" }, exec as never);
     expect(r).toEqual({ kind: "unavailable", code: "omp_planner_store_has_credentials" });
     expect(exec).not.toHaveBeenCalled();
+  });
+});
+
+describe("the catalog read and the probe gate every spawn like the planner does (ADR 0032 5.1 m)", () => {
+  const ccfg = { bin: "/fake/omp", profile: "houge", envPassthrough: [] as string[], logins: "gateway" as const, gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766" };
+  const okExec = (async () => ({ stdout: JSON.stringify({ models: [{ provider: "p", id: "m" }] }), stderr: "" })) as never;
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("a login planted between two reads inside 60 s refuses the second: no ok memo", async () => {
+    expect((await readOmpCatalogResult(ccfg, okExec)).kind).toBe("ok");
+    plantStore(root, 1);
+    expect(await readOmpCatalogResult(ccfg, okExec)).toEqual({ kind: "unavailable", code: "omp_planner_store_has_credentials" });
+  });
+
+  it("outside a test run a set HOUGE_OMP_ROOT makes the catalog unavailable without running omp", async () => {
+    vi.stubEnv("VITEST", "");
+    const exec = vi.fn();
+    expect(await readOmpCatalogResult(ccfg, exec as never)).toEqual({ kind: "unavailable", code: "omp_root_override" });
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("staged with rows present writes the routing file before the read; a failed write is unavailable", async () => {
+    const staged = { ...ccfg, logins: "staged" as const };
+    plantStore(root, 2);
+    expect((await readOmpCatalogResult(staged, okExec)).kind).toBe("ok");
+    const yml = join(root, "profiles", "houge", "agent", "models.yml");
+    expect(readFileSync(yml, "utf8")).toContain("baseUrl: http://127.0.0.1:18766");
+    rmSync(yml); mkdirSync(yml); // a file cannot be renamed over a directory
+    const exec = vi.fn();
+    expect(await readOmpCatalogResult(staged, exec as never)).toEqual({ kind: "unavailable", code: "omp_routing_write_failed" });
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("the probe refuses a planted login at once and a root override outside a test run, starting nothing", async () => {
+    const data = mkdtempSync(join(tmpdir(), "probe-gate-"));
+    const input = () => ({
+      cfg: resolveOmpConfig({}), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: root, ompOtherProfiles: ["houge-vault", "houge-gateway"] },
+      version: "18.7.0", model: { provider: "kimi-code", model: "k3", effort: "low" as const },
+      session: () => { throw new Error("must not start a child"); },
+      catalog: async () => ({ kind: "unavailable" as const, code: "x" }),
+      prepare: () => ({ configFile: join(data, "c.yml"), plannerProfile: join(data, "p.sb") })
+    });
+    try {
+      plantStore(root, 0);
+      await runOmpContractProbe(input()).catch(() => undefined); // an ok verdict is memoized; the next call must not reuse it
+      plantStore(root, 1);
+      expect((await runOmpContractProbe(input())).checks.catalog).toBe("inconclusive:omp_planner_store_has_credentials");
+      plantStore(root, 0);
+      vi.stubEnv("VITEST", "");
+      expect((await runOmpContractProbe(input())).checks.catalog).toBe("inconclusive:omp_root_override");
+    } finally { rmSync(data, { recursive: true, force: true }); }
   });
 });

@@ -11,8 +11,9 @@ import { join } from "node:path";
 import { readOmpCatalogResult, type CatalogRead } from "./model-catalog.js";
 import { formatModelString, type ModelString, type OmpEffort } from "./model-string.js";
 import type { OmpConfig } from "./omp-config.js";
-import { checkPlannerStore } from "./omp-store-check.js";
+import { gateOmpSpawn } from "./omp-spawn-gate.js";
 import { classifyOmpError, frameErrorText, type OmpFrame } from "./omp-frames.js";
+import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
 import { PlannerRpcError, PlannerSession, type PlannerSessionOptions } from "./planner-session.js";
 import { isModelRefusal, writeHougeConfigFile } from "./planner-supervisor.js";
 import type { PathContext } from "./protected-paths.js";
@@ -294,8 +295,8 @@ export async function runOmpContractProbe(input: ProbeInput): Promise<ProbeResul
   const now = input.now ?? (() => new Date().toISOString());
   const started_at = now();
   const t: Timeouts = { startMs: 30_000, commandMs: 15_000, frameMs: 5_000, promptMs: 60_000, ...input.timeouts };
-  const stored = checkPlannerStore(input.cfg, input.ctx.ompRoot); // no child, no catalog read while the planner store holds a login
-  if (!stored.ok) return storeRefused(input, stored.reason, started_at, now());
+  const gate = gateOmpSpawn(input.cfg, input.ctx.ompRoot, resolveDaemonTmpDir()); // no child, no catalog read while the planner store holds a login
+  if (!gate.ok) return storeRefused(input, gate.code, started_at, now());
   const id = randomUUID();
   const cwd = join(input.ctx.data, "omp", "workspace", `probe-${id}`);
   const sessionDir = join(input.ctx.data, "omp", "sessions", `probe-${id}`);
