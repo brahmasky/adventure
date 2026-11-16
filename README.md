@@ -295,8 +295,9 @@ floors sit underneath ([ADR 0032](docs/decisions/0032-omp-runtime-consolidated.m
 **Accepted residuals** (Paco, 2026-09-30, recorded in ADR 0032): `bash` output is not quarantined and
 network egress stays open, so a steered planner can fetch hostile bytes or send non-secret data out
 through a command the matcher misses; the matcher is best effort; overwriting a file through
-`edit`/`write` is not gated; and the planner process can read its own omp OAuth store, which only the
-policy hook keeps from its tools. SP3 (a separate macOS user for the planner) is the structural fix.
+`edit`/`write` is not gated. The model logins are not in the planner's profile: they live in a vault behind a
+gateway ([ADR 0032](docs/decisions/0032-omp-runtime-consolidated.md) 5.1 m). SP3 (a separate macOS user for the
+planner) is the structural fix for what a steered planner reaches as the daemon user.
 
 → Breaker caps and defaults:
 [configuration reference](docs/reference/configuration.md#global-autonomy-circuit-breaker).

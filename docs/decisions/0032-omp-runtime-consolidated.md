@@ -85,15 +85,15 @@ files under `$HOME`. (4) External side effects in Paco's name.
 
 | Layer | Mechanism | Protects | Bypassable by a steered planner? |
 |---|---|---|---|
-| L0 | No secrets in any child env | provider keys, Telegram token | no |
-| L1a | `planner.sb` around the planner: `(allow default)`, read+write deny on asset 1, write deny on asset 2, signal/launchctl denies; network allowed | assets 1–2 against omp's `read/edit/write` | no, except D11 |
+| L0 | No secrets in any child env, except the scoped gateway client token (ADR 0015, 5.1 m) | provider keys, Telegram token | no (the token's exposure is §10) |
+| L1a | `planner.sb` around the planner: `(allow default)`, read+write deny on asset 1, write deny on asset 2, signal/launchctl denies; network allowed | assets 1–2 against omp's `read/edit/write` | no |
 | L1b | `shell.sb` around every shell command: L1a's denies; network allowed (D12; a network-denied variant stays a one-line change) | assets 1–2 (files and the daemon process) | no for files/process; **yes for egress and raw web bytes** (D12) |
 | L2 | `houge-policy.ts` `tool_call` hook (fires for built-ins and bridge tools; `{block, reason}` stops the call and the model reads the reason) | tool allowlist by name; URL/`xd://`-shaped `read`; floor-A paths with a clean reason | no (code); path denies are defence in depth over L1a |
 | L3 | The bridge: every Houge tool runs daemon-side through `CapabilityRunner` | contract, budget, wall, ledger for every tool incl. `bash` | no by the model (no adapter lives in the child) |
 | L4 | `/approve` on `bash` commands the matcher classifies as external writes or destructive deletes, and on any `external_write` bridge tool | assets 3–4 | **yes**, by a command the matcher misses (D12); an overwrite through `edit`/`write` stays yolo (D5) |
 
-3.3 **Hard line (b) "no secret leak"** is enforced by L0 + L1a/L1b for every secret except the planner's own OAuth store
-(D11): secrets are unreadable; egress of *non-secret* data by a steered planner is possible without a tap (D12).
+3.3 **Hard line (b) "no secret leak"** is enforced by L0 + L1a/L1b for every secret except the scoped gateway client
+token (5.1 m, §10): secrets are unreadable; egress of *non-secret* data by a steered planner is possible without a tap (D12).
 **Hard line (a) "no adverse impact to own operation"** is enforced by L1 write-denies on asset 2, signal and launchctl
 denies, resource limits on every shell command, and the self-write pipeline for repo changes. Upgrade path: SP3's
 dedicated macOS user for the planner.
@@ -214,7 +214,7 @@ the overlay blocks must fire every planted kind). One loader no setting reaches 
 omp takes the nearest `.omp` dir at or above its cwd (above a git root too; its walk stops at `$HOME` and the temp roots)
 as a project root and loads plugin code from its `.omp/plugins`, and no setting turns that off. Both Seatbelt profiles
 deny it after the workspace allow (case-insensitive, as the volume is) and the gate's `isDeniedWrite` mirrors it
-(`isOmpProjectDir`); `$HOME` itself is excluded, since `~/.omp` is the planner's own store (D11). `PI_CONFIG_DIR`,
+(`isOmpProjectDir`); `$HOME` itself is excluded, since the planner's own profile lives under `~/.omp` (5.1 m). `PI_CONFIG_DIR`,
 which renames omp's `.omp`, never reaches an omp child (`CHILD_ENV_NEVER`). The same live gate probes both profiles.
 (m) *Added 2026-11-13:* the planner holds no model login. The four subscription logins live in a vault (`omp --profile
 houge-vault auth-broker serve`, loopback) and are used through a gateway (`omp --profile houge-gateway auth-gateway serve`,
@@ -367,9 +367,8 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 
 ### 10. Accepted residuals
 
-- Yolo + in-process extensions + D11: a steered planner holds the daemon user's rights outside L1 and can read its own
-  OAuth store through a hook bug; the D11 gate canonicalises the path but does not open it, so a symlink swapped on
-  `~/.omp` between check and read is not seen. Mitigations: the wall, L1, SP3.
+- Yolo + in-process extensions: a steered planner holds the daemon user's rights outside L1. D11 no longer adds to it for
+  the model logins: the planner profile holds none (5.1 m). Mitigations: the wall, L1, SP3.
 - D11 after 2026-11-13 (accepted by Paco with the spec; the first is Tier C, Paco to accept or close): a sandboxed `bash`
   can read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env (`kern.procargs2`): model calls within the
   four grants outside Houge's ledger and caps, no credential leaks. A warm planner child keeps serving after a not-ok
@@ -423,9 +422,10 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
   default planner under D7, the panel chair is an omp seat on the Chair role, and every seat is subscription OAuth.
 - Deleted (commit `3aabc04`): the inner loop, the tool manifest, the classifier call, the pi / kimi-api / gemini-api /
   openai-compat / cli-spawn providers, `llm-answer.ts` and the money-track code. Tables and historical ledger rows stay.
-- Operator surface: four subscription logins under `omp --profile houge login <provider>` (Anthropic Max, Google
-  Antigravity, Kimi Code, OpenAI Codex); the Kimi env pair (`KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`) passes through
-  `HOUGE_OMP_ENV_PASSTHROUGH`. After an omp upgrade, smoke the new binary (`live-gate-omp.mjs --smoke`).
+- Operator surface: four subscription logins in the vault, `omp --profile houge-vault auth-broker login <provider>`
+  (Anthropic Max, Google Antigravity, Kimi Code, OpenAI Codex; runbook in `deploy/launchd/README.md`), never under
+  `--profile houge` (5.1 m); the Kimi env pair (`KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`) passes through
+  `HOUGE_OMP_ENV_PASSTHROUGH` only on a rollback to `local`. After an omp upgrade, smoke the new binary (`live-gate-omp.mjs --smoke`).
 - Verification: `scripts/live-gate-omp.mjs` (case 3 must show a `bash` row; two `model_refusal`s make the gate
   INCONCLUSIVE, exit 4, never PASS) and `scripts/eval-replay.mjs`. The S12 and D12 probes (case 8) are run by hand.
 
@@ -459,9 +459,9 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-06 | Drift rewording, no change of meaning: D7 fallback, D10 reader legs, memory-correct limits, empty-tier card conditions | — | 2026-11-06 |
 | 2026-11-10 | Grow zone: D8 (`skill_author` out, `grow_submit`/`grow_read` in); 1.7; 4.2 and 4.3 (the index, not bodies, in the prompt and fingerprint); 5.1 (j) (grow zone and backups read- and write-denied); 6.3 (`grow_read` named exception); 7.1 (role `grow_review`) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
 | 2026-11-12 | D7 and §10: the Antigravity login's terms risk read and accepted; what a suspension costs | [direction review](../research/direction-review-2026-11.md), [removal spec, not adopted](../superpowers/specs/2026-11-12-no-antigravity-oauth-design.md) | 2026-11-12 (in chat) |
-| 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 | 2026-11-13 | D11 closed for the model logins: 5.1 (m) (vault + gateway, planner profile holds no login, scoped client token, store check), 4.13 gateway health | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.3) | 2026-11-13 (spec approval; the residual in §10 marked Tier C is pending) |
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
+| 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 
 ## Reference map
 
