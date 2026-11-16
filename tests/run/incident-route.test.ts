@@ -41,11 +41,11 @@ describe("routes", () => {
   });
   it("every other table row pages, and the table size is pinned (a flipped, added or removed row fails)", () => {
     const keys = Object.keys(INCIDENT_ROUTE);
-    // 63 rows, 38 pages: grow_zone_unavailable and grow_publish_failed (grow zone 1a) are the newest pages
-    expect(keys).toHaveLength(63);
+    // 69 rows, 44 pages: the six omp_* store/gateway kinds (D11, P4 task 5) are the newest pages
+    expect(keys).toHaveLength(69);
     const notPage = new Set([...CARD_KINDS, ...LOG_KINDS]);
     const pages = keys.filter((k) => !notPage.has(k));
-    expect(pages).toHaveLength(38);
+    expect(pages).toHaveLength(44);
     for (const k of pages) { expect(routeOf(k)).toBe("page"); expect(incidentNotice(k, "x")?.topic).toBe("incident_page"); }
   });
   it("the unknown-kind stderr line prints once per kind per process", () => {

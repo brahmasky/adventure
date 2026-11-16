@@ -1,0 +1,111 @@
+import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkPlannerStore, countStoreCredentials, plannerStorePath, scanForTokenBytes } from "../../src/omp/omp-store-check.js";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as { DatabaseSync: new (p: string) => { exec(s: string): void; close(): void } };
+
+let root: string;
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "houge-store-check-")); });
+afterEach(() => { rmSync(root, { recursive: true, force: true }); });
+
+const SCHEMA = "CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)";
+const dbPath = (): string => plannerStorePath(root, "houge");
+function makeDb(rows: Array<[string, string, string | null]> = [], schema: string | null = SCHEMA): void {
+  mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
+  const db = new DatabaseSync(dbPath());
+  db.exec("PRAGMA journal_mode = WAL");
+  if (schema) db.exec(schema);
+  rows.forEach(([id, provider, cause], i) =>
+    db.exec(`INSERT INTO auth_credentials VALUES ('${id}','${provider}','{}',${cause === null ? "NULL" : `'${cause}'`},${i})`));
+  db.close();
+}
+const staged = { logins: "staged", profile: "houge" } as const;
+const gateway = { logins: "gateway", profile: "houge" } as const;
+
+describe("plannerStorePath", () => {
+  it("pins the agent-dir store, never the profile-root agent.db", () => {
+    expect(plannerStorePath("/r", "p")).toBe("/r/profiles/p/agent/agent.db");
+  });
+});
+
+describe("countStoreCredentials", () => {
+  it("a missing file counts zero", () => { expect(countStoreCredentials(dbPath())).toEqual({ rows: 0, mcpOauth: 0 }); });
+  it("throws when the file exists without the table (fail closed)", () => {
+    makeDb([], null);
+    expect(() => countStoreCredentials(dbPath())).toThrow();
+  });
+});
+
+describe("checkPlannerStore", () => {
+  it("passes with no file", () => { expect(checkPlannerStore(gateway, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } }); });
+  it("passes with an empty table", () => { makeDb(); expect(checkPlannerStore(gateway, root, { force: true }).ok).toBe(true); });
+  it("refuses a soft-deleted row: it still holds the token", () => {
+    makeDb([["a", "anthropic", "logout"]]);
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_has_credentials", count: { rows: 1, mcpOauth: 0 } });
+  });
+  it("counts mcp_oauth rows", () => {
+    makeDb([["a", "mcp_oauth:gmail", null]]);
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, count: { rows: 1, mcpOauth: 1 } });
+  });
+  it("is unreadable when the table is missing", () => {
+    makeDb([], null);
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+  });
+  it("is unreadable for a non-SQLite file", () => {
+    mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
+    writeFileSync(dbPath(), "this is not sqlite at all, just text padding padding padding");
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+  });
+  it("local mode is ok with a null count, even with rows", () => {
+    makeDb([["a", "anthropic", null]]);
+    expect(checkPlannerStore({ logins: "local", profile: "houge" }, root, { force: true })).toEqual({ ok: true, count: null });
+  });
+  it("staged mode is ok and reports the real count", () => {
+    makeDb([["a", "anthropic", null], ["b", "openai", null]]);
+    expect(checkPlannerStore(staged, root, { force: true })).toEqual({ ok: true, count: { rows: 2, mcpOauth: 0 } });
+  });
+  it.each(["", "agent"])("refuses a .env in %j: an API key there is a login the DB misses", (sub) => {
+    const dir = join(root, "profiles", "houge", sub);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, ".env"), "X=1");
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_has_credentials" });
+  });
+  it("reuses an ok for 60 s, recomputes a not-ok every call, and force bypasses the memo", () => {
+    const r = mkdtempSync(join(tmpdir(), "houge-store-memo-"));
+    try {
+      expect(checkPlannerStore(gateway, r, { now: 1_000 }).ok).toBe(true);
+      const p = plannerStorePath(r, "houge");
+      mkdirSync(join(r, "profiles", "houge", "agent"), { recursive: true });
+      const db = new DatabaseSync(p); db.exec(SCHEMA); db.exec("INSERT INTO auth_credentials VALUES ('a','x','{}',NULL,0)"); db.close();
+      expect(checkPlannerStore(gateway, r, { now: 30_000 }).ok).toBe(true);
+      expect(checkPlannerStore(gateway, r, { now: 30_000, force: true }).ok).toBe(false);
+      expect(checkPlannerStore(gateway, r, { now: 31_000 }).ok).toBe(false);
+      expect(checkPlannerStore(gateway, r, { now: 32_000 }).ok).toBe(false);
+      expect(checkPlannerStore(gateway, r, { now: 100_000 }).ok).toBe(false);
+    } finally { rmSync(r, { recursive: true, force: true }); }
+  });
+  it("an ok older than 60 s is recomputed", () => {
+    const r = mkdtempSync(join(tmpdir(), "houge-store-memo2-"));
+    try {
+      expect(checkPlannerStore(gateway, r, { now: 1_000 }).ok).toBe(true);
+      mkdirSync(join(r, "profiles", "houge", "agent"), { recursive: true });
+      writeFileSync(join(r, "profiles", "houge", ".env"), "K=v");
+      expect(checkPlannerStore(gateway, r, { now: 62_000 }).ok).toBe(false);
+    } finally { rmSync(r, { recursive: true, force: true }); }
+  });
+});
+
+describe("scanForTokenBytes", () => {
+  it("flags a token pattern and a marker, passes a clean file", () => {
+    const tok = join(root, "tok"); const mark = join(root, "mark"); const clean = join(root, "clean");
+    writeFileSync(tok, `x sk-ant-ort01-${"a".repeat(40)} y`);
+    writeFileSync(mark, "hello FIXTURE-MARKER-123 world");
+    writeFileSync(clean, "nothing to see");
+    expect(scanForTokenBytes([tok, mark, clean], ["FIXTURE-MARKER-123"])).toEqual([tok, mark]);
+  });
+  it("skips a missing path rather than throwing", () => { expect(scanForTokenBytes([join(root, "nope")])).toEqual([]); });
+});
