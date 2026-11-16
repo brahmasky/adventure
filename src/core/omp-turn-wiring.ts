@@ -1,5 +1,6 @@
 import type { RiskLevel, SideEffectLevel } from "../domain/types.js";
 import { GATEWAY_FAILURE_TEXT, GATEWAY_REF_SUFFIX, KILLED_TEXT, PLANNER_EXIT_TEXT, TIMEOUT_TEXT } from "../omp/planner-supervisor.js";
+import { INCIDENT_ROUTE } from "../run/incident-route.js";
 import type { PlannerFailure } from "../run/run-store.js";
 
 export interface OmpToolMeta { side_effect_level: SideEffectLevel; risk_level: RiskLevel; output_limit_bytes: number }
@@ -58,7 +59,10 @@ export const GUARD_STOPPED_TEXT = "⏹ Stopped: this one-shot poll ran out of ti
 /** The gateway monitor refused the spawn (the preflight, or a stall respawn's): the gateway failed, not the runtime. */
 const GATEWAY_REFUSED_REF = /^(stall_respawn_failed: )?omp_gateway_down$/;
 /** Supervisor preflight refs: a startup check failed, the runtime did not crash. */
-const STARTUP_CHECK_REF = /^(omp_unavailable|wrapper_mismatch|sandbox_unavailable)\b/;
+const STARTUP_CHECK_REF = /^(stall_respawn_failed: )?(omp_unavailable|wrapper_mismatch|sandbox_unavailable)\b/;
+/** A refusal of the planner store (ADR 0032 D11), or a missing gateway token, from a spawn, a stall respawn or a start: the incident's own page words, not a crash. */
+const STORE_REFUSED_REF = /^(stall_respawn_failed: )?(omp_planner_store_has_credentials|omp_planner_store_unreadable)$/;
+const TOKEN_MISSING_REF = /^((start_failed|stall_respawn_failed): )?omp_gateway_token_missing$/;
 
 /** The terminal failure notice for a failed run (the same text the old turn path sent). */
 export function failureNotifyText(detail: string): string {
@@ -80,6 +84,8 @@ export function plannerFailureText(type: PlannerFailure, ref: string, partial?: 
     case "planner_exit":
       if (ref === "crash_loop") return PLANNER_CRASH_LOOP_TEXT;
       if (GATEWAY_REFUSED_REF.test(ref)) return GATEWAY_FAILURE_TEXT;
+      if (STORE_REFUSED_REF.test(ref)) return `⚠ ${INCIDENT_ROUTE[ref.replace(/^stall_respawn_failed: /, "") as "omp_planner_store_unreadable"].says}`;
+      if (TOKEN_MISSING_REF.test(ref)) return `⚠ ${INCIDENT_ROUTE.omp_gateway_token_missing.says}`;
       return STARTUP_CHECK_REF.test(ref) ? TURN_UNAVAILABLE_TEXT : PLANNER_EXIT_TEXT;
     case "model_error":
     case "no_planner_leg":

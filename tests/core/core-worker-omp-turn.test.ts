@@ -425,3 +425,29 @@ describe("gateway preflight refusal reads as a gateway failure (ADR 0032 D11)", 
     expect(plannerFailureText("planner_exit", ref)).toBe(GATEWAY_FAILURE_TEXT);
   });
 });
+
+// Final review I1: a refusal that is not a crash must not read "My runtime stopped unexpectedly. Nothing was retried".
+describe("store, token and root refusals read as what they are (ADR 0032 D11)", () => {
+  it.each(["omp_planner_store_has_credentials", "omp_planner_store_unreadable"] as const)("%s sends its incident page text, also from a stall respawn", async (kind) => {
+    const { plannerFailureText } = await import("../../src/core/omp-turn-wiring.js");
+    const { INCIDENT_ROUTE } = await import("../../src/run/incident-route.js");
+    for (const ref of [kind, `stall_respawn_failed: ${kind}`]) {
+      const text = plannerFailureText("planner_exit", ref);
+      expect(text).toContain(INCIDENT_ROUTE[kind].says);
+      expect(text).not.toContain("stopped unexpectedly");
+    }
+  });
+  it.each(["start_failed: omp_gateway_token_missing", "stall_respawn_failed: omp_gateway_token_missing", "omp_gateway_token_missing"])("%s sends the gateway-token page text", async (ref) => {
+    const { plannerFailureText } = await import("../../src/core/omp-turn-wiring.js");
+    const { INCIDENT_ROUTE } = await import("../../src/run/incident-route.js");
+    expect(plannerFailureText("planner_exit", ref)).toContain(INCIDENT_ROUTE.omp_gateway_token_missing.says);
+  });
+  it.each(["sandbox_unavailable", "stall_respawn_failed: sandbox_unavailable"])("the root-override refusal (%s) is the startup-check text, not a crash", async (ref) => {
+    const { plannerFailureText, TURN_UNAVAILABLE_TEXT } = await import("../../src/core/omp-turn-wiring.js");
+    expect(plannerFailureText("planner_exit", ref)).toBe(TURN_UNAVAILABLE_TEXT);
+  });
+  it("an unrelated start failure is still the crash text", async () => {
+    const { plannerFailureText } = await import("../../src/core/omp-turn-wiring.js");
+    expect(plannerFailureText("planner_exit", "start_failed: child 1 during start")).toContain("stopped unexpectedly");
+  });
+});
