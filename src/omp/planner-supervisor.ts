@@ -34,7 +34,7 @@ import type { JevRequest, JevResult } from "../jev/jev-client.js";
 import { selectorKey, STEP_UP } from "./model-roles.js";
 import { familyOf, type ModelFamily, type ModelString } from "./model-string.js";
 import { PLANNER_HEARTBEAT_MS, type OmpConfig } from "./omp-config.js";
-import { ompProfileDir, ompRoot, writePlannerRouting } from "./omp-gateway.js";
+import { isGatewayFailure, ompProfileDir, ompRoot, writePlannerRouting } from "./omp-gateway.js";
 import { logStoreRefusal, storeIncidentDetail } from "./omp-gateway-health.js";
 import { checkPlannerStore } from "./omp-store-check.js";
 import { OMP_PROFILE_STATE_DIRS } from "./protected-paths.js";
@@ -111,6 +111,8 @@ export interface SupervisorDeps {
    * `requestRefresh` re-reads omp's catalog after a no_planner_leg (the resolver rate-limits it, plan F7).
    */
   roles: Pick<RoleResolver, "candidates" | "requestRefresh">;
+  /** A turn's model error matched isGatewayFailure (Task 8 wires the gateway health check here); never throws into the turn. */
+  onGatewayFailure?: () => void;
   /**
    * Runs after the claim, before the child starts or is prompted (voice/photo ingest). A failure fails the run `media_failed`.
    * `text` is what the planner is prompted with; `userText`, when present, is what is stored as Paco's chat turn (a photo's
@@ -155,6 +157,9 @@ export function retryPrompt(resteer: readonly string[] | undefined): string {
 }
 export const KILLED_TEXT = "⏹ Stopped by /kill.";
 export const TIMEOUT_TEXT = "⏱ I ran out of time on this one. Here is what I had so far:";
+/** A turn whose model failure came from the auth gateway (ADR 0032 D11): the failure ref carries this suffix, the notice names the gateway. */
+export const GATEWAY_REF_SUFFIX = ":gateway";
+export const GATEWAY_FAILURE_TEXT = "⚠ My model gateway refused or failed the call. That turn could not run; send it again in a minute.";
 export const PLANNER_EXIT_TEXT = "⚠ My runtime stopped unexpectedly. Nothing was retried; the ledger shows what ran.";
 export const MANIFEST_WAIT_MS = 15_000;
 export const START_WAIT_MS = 30_000;
@@ -231,6 +236,8 @@ interface Turn {
   active: ActiveTurn; abort: AbortController; heartbeat: ReturnType<typeof setInterval>;
   /** Model requests seen (turn_start frames) and the last one an llm_attempt row was written for. */
   n: number; recorded: number; lastText: string; lastError: string | undefined; usedTool: boolean; legIndex: number;
+  /** A leg of this turn failed with the auth gateway's own error text (its failure notice names the gateway). */
+  gatewayFailed?: boolean;
   /** True while a prompt is out and its agent_end has not arrived: only then is a steer delivered. */
   live: boolean; finished: boolean;
   /** Per-turn abort guard (never the supervisor-wide state, which a previous turn may have left ABORTING). */
@@ -931,8 +938,9 @@ export class PlannerSupervisor {
       // A8: only an error IN pass 1 (the continuation seen, pass 0 itself clean); else the ordinary retry-or-fail path
       if (turn.sentBack && turn.continuationSeen && !turn.pass0Errored && turn.lastError !== undefined && !turn.failure && (turn.passes[0]?.final ?? "").trim().length > 0) { turn.continuationFailed = true; turn.lastError = undefined; break; }
       if (turn.failure || turn.lastError === undefined) break;
+      this.noteGatewayFailure(turn, turn.lastError);
       // an async-wait end is never omp's last word: no Houge retry may overlap the child's own work (codex final I2)
-      if (turn.asyncWait) { turn.failure = { type: "model_error", ref: classifyOmpError(turn.lastError) }; break; }
+      if (turn.asyncWait) { turn.failure = { type: "model_error", ref: this.failRef(turn, classifyOmpError(turn.lastError)) }; break; }
       if (!(await this.retryNextLeg(turn, turn.lastError))) break;
     }
     if (pass1Lost(turn)) { this.recordFailureLedger(turn, turn.failure!); delete turn.failure; turn.continuationFailed = true; }
@@ -1003,7 +1011,7 @@ export class PlannerSupervisor {
   private async retryNextLeg(turn: Turn, error: string): Promise<boolean> {
     const kind = classifyOmpError(error);
     if (kind !== "other") turn.failed.add(selectorKey(this.model));
-    if (!this.mayRetry(turn, kind)) { turn.failure = { type: "model_error", ref: kind }; return false; }
+    if (!this.mayRetry(turn, kind)) { turn.failure = { type: "model_error", ref: this.failRef(turn, kind) }; return false; }
     if (!turn.stalled && !this.session) { turn.failure = { type: "planner_exit", ref: "planner not running" }; return false; }
     if (kind === "other") turn.retriedOther = true;
     turn.legIndex++;
@@ -1036,6 +1044,18 @@ export class PlannerSupervisor {
     return this.session;
   }
 
+  /** A failed leg whose error text is the gateway's own: the turn's notice names the gateway, and the health check is asked once per leg. */
+  private noteGatewayFailure(turn: Turn, error: string): void {
+    if (!isGatewayFailure(error, this.d.cfg)) return;
+    turn.gatewayFailed = true;
+    try { this.d.onGatewayFailure?.(); } catch (e) { console.error(`planner supervisor: onGatewayFailure threw (${errorCode(e)})`); }
+  }
+
+  /** The failure ref: the error kind, unchanged, plus the gateway suffix when a leg of this turn failed on the gateway. */
+  private failRef(turn: Turn, kind: LlmErrorKind): string {
+    return turn.gatewayFailed ? `${kind}${GATEWAY_REF_SUFFIX}` : kind;
+  }
+
   /** turn.retry (spec R4 §4.2): recorded on every consult (Decision 1-A); mayRetryOf, the same predicate as the rule, drives. */
   private mayRetry(turn: Turn, kind: LlmErrorKind): boolean {
     const input: RetryInput = { kind, routed: turn.route !== null, usedTool: turn.usedTool, retriedOther: turn.retriedOther };
@@ -1051,7 +1071,7 @@ export class PlannerSupervisor {
       if (r === ENDED) return true;
       this.recordModel(turn, "retry", r, before);
       if (r === "exhausted") {
-        turn.failure = { type: "no_planner_leg", ref: kind };
+        turn.failure = { type: "no_planner_leg", ref: this.failRef(turn, kind) };
         this.noLeg(turn, kind, turn.legsTried);
         return false;
       }

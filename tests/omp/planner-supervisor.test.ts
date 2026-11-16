@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
 import { lessonSetFingerprint } from "../../src/run/lesson-render.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
-import { PlannerSupervisor, RETRY_NOTE, isModelRefusal, parseAttachments, settlesTurn, writeHougeConfigFile, type SupervisorDeps } from "../../src/omp/planner-supervisor.js";
-import type { OmpFrame } from "../../src/omp/omp-frames.js";
+import { GATEWAY_FAILURE_TEXT, PlannerSupervisor, RETRY_NOTE, isModelRefusal, parseAttachments, settlesTurn, writeHougeConfigFile, type SupervisorDeps } from "../../src/omp/planner-supervisor.js";
+import { plannerFailureText } from "../../src/core/omp-turn-wiring.js";
+import { classifyOmpError, type OmpFrame } from "../../src/omp/omp-frames.js";
 import { PlannerRpcError, type PlannerSessionOptions } from "../../src/omp/planner-session.js";
 import type { TrustCause } from "../../src/decisions/entries/turn-trust.js";
 import { ToolRegistry } from "../../src/tools/tool-registry.js";
@@ -815,6 +816,53 @@ describe("PlannerSupervisor — omp error frames and aborted ends (final review 
     sup.submit(req(run_id)); await sup.whenIdle();
     expect(outcome.done).toEqual([]);
     expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "planner_exit", error_ref: "agent_aborted" });
+  });
+});
+
+describe("PlannerSupervisor — gateway failures are named and trigger the health check (P4 D11 task 7)", () => {
+  // Real omp 18.19.0 texts, captured 2026-11-16 against the scratch gateway (task-7-captured-errors.md).
+  const WRONG_TOKEN = 'auth-gateway 401: {"error":"unauthorized"}';
+  const REFUSED = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+  const EXHAUSTED = `Retry budget exhausted after 10 retries: ${REFUSED}`;
+  const failing = (text: string) => fakeSession({ onPrompt: (_t, e) => { e({ type: "turn_start" }); e({ type: "error", error: text }); e({ type: "agent_end" }); } });
+  const roles = () => fakeRoles({ default: ["anthropic/claude-opus-5-5:medium"] }); // one leg: the walk exhausts at once
+
+  it.each([[WRONG_TOKEN], [REFUSED], [EXHAUSTED]])("names %s, keeps the kind, asks for one health check", async (text) => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(failing(text), {}, { roles: roles(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    const f = failedOf(outcome, run_id)!;
+    expect(f.error_type).toBe("no_planner_leg");
+    expect(f.error_ref).toBe(`${classifyOmpError(text)}:gateway`); // the kind is classifyOmpError's, unchanged
+    expect(plannerFailureText("no_planner_leg", f.error_ref)).toContain("My model gateway refused or failed the call.");
+    expect(plannerFailureText("no_planner_leg", f.error_ref)).toBe(GATEWAY_FAILURE_TEXT);
+    expect(onGatewayFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("the kinds of the captured texts are what they were: 401 is auth, a refused connection is transport", () => {
+    expect([WRONG_TOKEN, REFUSED, EXHAUSTED].map(classifyOmpError)).toEqual(["auth", "transport", "transport"]);
+  });
+
+  it("a provider quota text calls nothing and keeps today's ref and notice", async () => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(failing("429 usage limit reached"), {}, { roles: roles(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "no_planner_leg", error_ref: "quota" });
+    expect(onGatewayFailure).not.toHaveBeenCalled();
+    expect(plannerFailureText("no_planner_leg", "quota")).not.toContain("gateway");
+  });
+
+  it("local mode never names the gateway", async () => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(failing(REFUSED), { HOUGE_OMP_LOGINS: "local" }, { roles: roles(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "transport" });
+    expect(onGatewayFailure).not.toHaveBeenCalled();
+  });
+
+  it("a non-retryable model_error path names the gateway too (the other failure site)", () => {
+    expect(plannerFailureText("model_error", "other:gateway")).toBe(GATEWAY_FAILURE_TEXT);
+    expect(plannerFailureText("model_error", "other")).toBe("I hit an error on that one: other");
   });
 });
 

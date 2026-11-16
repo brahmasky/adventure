@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { LlmAuditSink } from "../audit.js";
 import type { LlmResult } from "../types.js";
 import { checkPlannerStore, type StoreVerdict } from "../../omp/omp-store-check.js";
-import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
+import { isGatewayFailure, ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
 import type { OmpCheckResult } from "../../omp/omp-version.js";
@@ -27,6 +27,8 @@ export interface OneShotDeps {
   onGatewayToken?: (missing: boolean) => void;
   /** The planner-store verdict, pass or refuse (ADR 0032 D11): the caller opens or clears its store incident. */
   onStoreCheck?: (verdict: StoreVerdict) => void;
+  /** A failed leg's error text is the auth gateway's own (isGatewayFailure): the caller may run its health check. */
+  onGatewayFailure?: () => void;
 }
 
 const STDOUT_CAP_BYTES = 8 * 1024 * 1024;
@@ -146,6 +148,10 @@ function readerOrder(input: OneShotInput): ModelString[] {
   return [...cross, ...input.chain.filter((m) => familyOf(m) === input.plannerFamily)];
 }
 
+function notifyGatewayFailure(deps: OneShotDeps): void {
+  try { deps.onGatewayFailure?.(); } catch (e) { console.error(`[omp-oneshot] onGatewayFailure threw (${e instanceof Error ? e.name : "error"})`); }
+}
+
 export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Promise<LlmResult> {
   if ((input.files ?? []).some((f) => AUDIO_FILE.test(f))) return { ok: false, provider: "omp", error: OMP_AUDIO_REFUSED };
   if (input.signal?.aborted) return ABORTED;
@@ -186,6 +192,7 @@ export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Prom
     }
     const kind = o.timedOut ? "timeout" : classifyOmpError(failure ?? "");
     deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: kind });
+    if (failure !== null && isGatewayFailure(failure, deps.cfg)) notifyGatewayFailure(deps);
     errors.push(`${formatModelString(m)}: ${kind}`);
     if (!RETRYABLE_ERROR_KINDS.has(kind)) break; // a refusal or an unknown failure is final for the call (spec §8)
   }

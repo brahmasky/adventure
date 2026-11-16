@@ -63,6 +63,33 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "quota"], ["ok", undefined]]);
   });
 
+  // Real omp 18.19.0 texts, captured 2026-11-16 against the scratch gateway (task-7-captured-errors.md).
+  it.each([
+    ["wrong token", 'auth-gateway 401: {"error":"unauthorized"}', "auth"],
+    ["refused", "ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "transport"],
+    ["retry budget exhausted", "Retry budget exhausted after 10 retries: ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "transport"]
+  ])("a leg that fails with the gateway's %s text calls onGatewayFailure once per leg, kind unchanged", async (_n, errorMessage, kind) => {
+    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "from kimi" } });
+    const audit = recordingSink(); let calls = 0;
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    expect(r).toMatchObject({ ok: true, answer: "from kimi" });
+    expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", kind], ["ok", undefined]]);
+    expect(calls).toBe(1);
+  });
+
+  it("a provider quota failure never calls onGatewayFailure", async () => {
+    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" }, "kimi-code/k3": { text: "from kimi" } });
+    let calls = 0;
+    await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    expect(calls).toBe(0);
+  });
+
+  it("a throwing onGatewayFailure never changes the call's outcome", async () => {
+    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect." }, "kimi-code/k3": { text: "from kimi" } });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
+    expect(r).toMatchObject({ ok: true, answer: "from kimi" });
+  });
+
   it.each([
     ["model_refusal", "the request was blocked: refusal"],
     ["other", "the model returned something unexpected"]

@@ -1,5 +1,5 @@
 import type { RiskLevel, SideEffectLevel } from "../domain/types.js";
-import { KILLED_TEXT, PLANNER_EXIT_TEXT, TIMEOUT_TEXT } from "../omp/planner-supervisor.js";
+import { GATEWAY_FAILURE_TEXT, GATEWAY_REF_SUFFIX, KILLED_TEXT, PLANNER_EXIT_TEXT, TIMEOUT_TEXT } from "../omp/planner-supervisor.js";
 import type { PlannerFailure } from "../run/run-store.js";
 
 export interface OmpToolMeta { side_effect_level: SideEffectLevel; risk_level: RiskLevel; output_limit_bytes: number }
@@ -78,6 +78,9 @@ export function plannerFailureText(type: PlannerFailure, ref: string, partial?: 
     case "planner_exit":
       if (ref === "crash_loop") return PLANNER_CRASH_LOOP_TEXT;
       return STARTUP_CHECK_REF.test(ref) ? TURN_UNAVAILABLE_TEXT : PLANNER_EXIT_TEXT;
+    case "model_error":
+    case "no_planner_leg":
+      return ref.endsWith(GATEWAY_REF_SUFFIX) ? GATEWAY_FAILURE_TEXT : failureNotifyText(ref);
     default:
       return failureNotifyText(ref);
   }
