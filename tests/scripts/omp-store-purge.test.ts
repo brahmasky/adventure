@@ -138,6 +138,17 @@ describe("omp-store-purge", () => {
     expect(rowCount(f.db)).toBe(3);
   });
 
+  it("dry run and --yes both warn about a profile .env, naming its path and printing no content", () => {
+    const f = fixture();
+    writeFileSync(join(f.root, "profiles", "houge", ".env"), "ANTHROPIC_API_KEY=sk-not-printed-0123456789\n");
+    for (const args of [[], ["--yes"]]) {
+      const r = run(f, args);
+      expect(r.out).toMatch(/WARNING: the profile holds a \.env at .*profiles\/houge\/\.env/);
+      expect(r.out).not.toContain("sk-not-printed");
+    }
+    expect(run(fixture(), []).out).not.toMatch(/\.env/);
+  });
+
   it("--yes hard-deletes every row (soft-deleted too); no token or marker byte survives in any agent.db* file; output is clean", () => {
     const f = fixture();
     const r = run(f, ["--yes"]);

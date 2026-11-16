@@ -65,10 +65,6 @@ export function renderRoutingYml(cfg: Pick<OmpConfig, "gatewayUrl">): string {
   return `providers:\n${entries.join("")}`;
 }
 
-function sameBytes(path: string, text: string): boolean {
-  try { return readFileSync(path, "utf8") === text; } catch { return false; }
-}
-
 /** Writes `text` to a fresh 0600 file in `tmpDir` (flag wx), then renames it onto `target`. EXDEV is left to throw. */
 function atomicWrite(tmpDir: string, target: string, text: string): void {
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
@@ -78,12 +74,32 @@ function atomicWrite(tmpDir: string, target: string, text: string): void {
   renameSync(tmp, target);
 }
 
-/** Renders the planner profile's routing file from the daemon temp root (both profiles deny it), or removes it in `local`. Unchanged bytes write nothing. */
+function readOrNull(path: string): string | null {
+  try { return readFileSync(path, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
+}
+
+/** True for a routing file Houge wrote (every provider keyed by the env name); anything else is the operator's. */
+const isHougeRouting = (text: string): boolean => text.includes(`apiKey: ${OMP_GATEWAY_TOKEN_ENV}`);
+
+/**
+ * Renders the planner profile's routing file from the daemon temp root (both profiles deny it), or in `local` puts the
+ * operator's original back. Unchanged bytes write nothing. A models.yml Houge did not write is kept once, 0600, as
+ * `models.yml.pre-houge` before the first overwrite; `local` restores it instead of deleting (final review I4 b).
+ */
 export function writePlannerRouting(root: string, tmpDir: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "profile">): string | null {
   const target = join(ompProfileDir(root, cfg.profile), "agent", "models.yml");
-  if (cfg.logins === "local") { rmSync(target, { force: true }); return null; }
+  const backup = `${target}.pre-houge`;
+  if (cfg.logins === "local") {
+    const original = readOrNull(backup);
+    if (original === null) rmSync(target, { force: true });
+    else { atomicWrite(tmpDir, target, original); rmSync(backup, { force: true }); }
+    return null;
+  }
   const text = renderRoutingYml(cfg);
-  if (!sameBytes(target, text)) atomicWrite(tmpDir, target, text);
+  const current = readOrNull(target);
+  if (current === text) return target;
+  if (current !== null && !isHougeRouting(current) && readOrNull(backup) === null) atomicWrite(tmpDir, backup, current);
+  atomicWrite(tmpDir, target, text);
   return target;
 }
 

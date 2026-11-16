@@ -12,7 +12,7 @@ import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getuid } from "node:process";
 import { fileURLToPath } from "node:url";
-import { countStoreCredentials, plannerStorePath, scanForTokenBytes } from "../dist/omp/omp-store-check.js";
+import { countStoreCredentials, findEnvFile, plannerStorePath, scanForTokenBytes } from "../dist/omp/omp-store-check.js";
 import { ompRoot } from "../dist/omp/omp-gateway.js";
 
 const PROFILE_RE = /^[a-z][a-z0-9-]*$/;
@@ -190,6 +190,8 @@ export function runPurgeWith(argv, env, probes, hooks) {
     const counts = providerCounts(path);
     for (const c of counts) out.push(`  ${c.provider}: ${c.n}`);
     out.push(`total rows: ${counts.reduce((a, c) => a + Number(c.n), 0)}`);
+    const envFile = findEnvFile(ompRoot(env), o.profile);
+    if (envFile) out.push(`WARNING: the profile holds a .env at ${envFile} (omp loads it as env, so a key there is a login the row count misses; every planner turn is refused after the purge until it is removed)`);
     if (!o.yes) return { code: 0, out: [...out, "dry run: no rows changed (pass --yes to hard-delete)"].join("\n") };
     const r = execute(path, counts, hooks, state);
     return { code: r.code, out: [...out, ...r.out].join("\n") };

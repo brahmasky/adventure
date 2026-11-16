@@ -54,7 +54,8 @@ export function countStoreCredentials(path: string): StoreCount {
   } finally { db.close(); }
 }
 
-function findEnvFile(root: string, profile: string): string | null {
+/** The profile's `.env` (omp loads it as env, so a key there is a login the DB count misses), or null. */
+export function findEnvFile(root: string, profile: string): string | null {
   const dir = ompProfileDir(root, profile);
   return [join(dir, ".env"), join(dir, "agent", ".env")].find(present) ?? null;
 }

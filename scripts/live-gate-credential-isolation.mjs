@@ -126,6 +126,8 @@ function storeState(label) {
   const hits = staged ? [] : scanForTokenBytes(["agent.db", "agent.db-wal", "agent.db-shm"].map((f) => join(agent, f)));
   const empty = v.ok && v.count?.rows === 0 && v.count?.mcpOauth === 0 && !hasEnvFile() && hits.length === 0;
   pass(2, `store${label}${staged ? " (staged: count only)" : ""}`, staged ? v.ok : empty, `ok=${v.ok} rows=${v.count?.rows} mcp_oauth=${v.count?.mcpOauth} env_file=${hasEnvFile()} token_byte_files=${hits.length}`);
+  // staged returns before the store check's .env test: a key there would refuse every turn only after the purge, so say it now
+  if (staged && hasEnvFile()) record(2, `store${label} env file`, "WARN", "the planner profile holds a .env (omp loads it as env); remove it before the purge");
   return empty;
 }
 

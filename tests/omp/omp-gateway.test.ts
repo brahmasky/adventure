@@ -48,6 +48,32 @@ describe("routing file", () => {
     expect(writePlannerRouting(r, tmp, { ...cfg, logins: "local" })).toBeNull();
     expect(existsSync(p)).toBe(false);
   });
+  // Final review I4 b: a models.yml Houge did not write is the operator's. The routing write keeps it once, and the rollback gives it back.
+  it("backs up a models.yml it did not write once (0600), never over a backup, and local restores it instead of deleting", () => {
+    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const dir = join(r, "profiles", "houge", "agent"); mkdirSync(dir, { recursive: true });
+    const yml = join(dir, "models.yml"), bak = join(dir, "models.yml.pre-houge");
+    writeFileSync(yml, "providers:\n  mine: {}\n");
+    writePlannerRouting(r, tmp, cfg);
+    expect(readFileSync(yml, "utf8")).toBe(renderRoutingYml(cfg));
+    expect(readFileSync(bak, "utf8")).toBe("providers:\n  mine: {}\n");
+    expect(statSync(bak).mode & 0o777).toBe(0o600);
+    writeFileSync(yml, "providers: {}\n"); // drifted again: the first backup stays the original
+    writePlannerRouting(r, tmp, cfg);
+    expect(readFileSync(bak, "utf8")).toBe("providers:\n  mine: {}\n");
+    expect(writePlannerRouting(r, tmp, { ...cfg, logins: "local" })).toBeNull();
+    expect(readFileSync(yml, "utf8")).toBe("providers:\n  mine: {}\n");
+    expect(existsSync(bak)).toBe(false);
+  });
+  it("its own routing file is never backed up, so a later url change cannot become a 'restore' of stale routing", () => {
+    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    writePlannerRouting(r, tmp, cfg);
+    writePlannerRouting(r, tmp, { ...cfg, gatewayUrl: "http://127.0.0.1:19999" });
+    const dir = join(r, "profiles", "houge", "agent");
+    expect(existsSync(join(dir, "models.yml.pre-houge"))).toBe(false);
+    writePlannerRouting(r, tmp, { ...cfg, logins: "local" });
+    expect(existsSync(join(dir, "models.yml"))).toBe(false);
+  });
   it("an unchanged config rewrites nothing, so a preflight does not churn the planner profile", () => {
     const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
     const p = writePlannerRouting(r, tmp, cfg)!;

@@ -50,6 +50,18 @@ The script runs nothing under launchd. Paco runs the two lines it prints, vault 
 `com.houge.omp-gateway.plist`. Cutover is staged (`HOUGE_OMP_LOGINS=staged`, then the irreversible store purge
 `scripts/omp-store-purge.mjs`, then the default `gateway`); the plan names each step.
 
+Before the agents are bootstrapped (step 3) and the staged gate runs:
+
+- Stop every scratch vault or gateway left from a trial (anything bound to 18765 or 18766, e.g. a scratch `houge-vault`
+  or `p4gw` process). Both plists bind those ports; a leftover makes the launchd agents crash-loop on the bind, or leaves
+  the daemon talking to a process launchd does not own.
+- Run the step-3 gate with `HOUGE_OMP_LOGINS=staged` in the shell (`HOUGE_OMP_LOGINS=staged node scripts/live-gate-credential-isolation.mjs --staged`): the mode leg compares against the env
+  file, which names no mode until step 4.
+- Look for `~/.omp/profiles/houge/agent/models.yml` and a profile `.env` (`profiles/houge/.env`, `agent/.env`). The routing
+  write keeps a `models.yml` it did not write once as `agent/models.yml.pre-houge` (0600) before overwriting it, and the
+  `local` rollback puts it back. A profile `.env` is not backed up: remove it before the purge (the staged gate warns on it,
+  the purge's dry run reports it, and in `gateway` mode it refuses every planner turn).
+
 - A vault token rotation needs a gateway restart (the gateway resolves the token once at serve start).
 - An omp upgrade restarts both agents (the gateway's `/healthz` version must equal `omp --version`, else `omp_gateway_version_skew`).
 - Regenerating the client token means deleting `clients.json` too: the script refuses a stale hash.
