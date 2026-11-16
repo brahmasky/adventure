@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Houge omp gateway: the auth-gateway the daemon omp children call (profile houge-gateway, 127.0.0.1:18766).
+  Rendered by scripts/omp-gateway-setup.mjs (it fills every __PLACEHOLDER__); see README.md.
+  Holds no secret: the broker token is read from its 0600 file by the process that needs it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.houge.omp-gateway</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PROJECT_DIR__/deploy/launchd/run-omp-gateway.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__PROFILE_DIR__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- launchd has a minimal PATH; omp's launcher is #!/usr/bin/env bun, so the bun dir must be on it. -->
+        <key>PATH</key>
+        <string>__BIN_PATH__</string>
+        <key>OMP</key>
+        <string>__OMP_BIN__</string>
+__EXTRA_ENV__
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart on crash. -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__PROFILE_DIR__/gateway.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__PROFILE_DIR__/gateway.err.log</string>
+</dict>
+</plist>

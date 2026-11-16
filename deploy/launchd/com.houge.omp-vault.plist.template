@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Houge omp vault: the auth-broker that holds the four model logins (profile houge-vault, 127.0.0.1:18765).
+  Rendered by scripts/omp-gateway-setup.mjs (it fills every __PLACEHOLDER__); see README.md.
+  Holds no secret: the broker token is read from its 0600 file by the process that needs it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.houge.omp-vault</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__OMP_BIN__</string>
+        <string>--profile</string>
+        <string>houge-vault</string>
+        <string>auth-broker</string>
+        <string>serve</string>
+        <string>--bind=127.0.0.1:18765</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__PROFILE_DIR__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- launchd has a minimal PATH; omp's launcher is #!/usr/bin/env bun, so the bun dir must be on it. -->
+        <key>PATH</key>
+        <string>__BIN_PATH__</string>
+__EXTRA_ENV__
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart on crash. -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__PROFILE_DIR__/vault.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>__PROFILE_DIR__/vault.err.log</string>
+</dict>
+</plist>
