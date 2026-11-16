@@ -407,8 +407,9 @@ describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
   describe("with the daemon's gateway monitor installed (no hook passed)", () => {
     let store: RunStore;
     beforeEach(() => { store = RunStore.openInMemory(); });
-    afterEach(() => { installGatewayMonitor(null); store.close(); vi.unstubAllEnvs(); });
-    const install = (cfg: ReturnType<typeof setup>) => installGatewayMonitor(new GatewayHealthMonitor({ store, cfg, root: process.env.HOUGE_OMP_ROOT!, ompVersion: () => null }));
+    let installed: GatewayHealthMonitor | null = null;
+    afterEach(() => { installed?.close(); installed = null; installGatewayMonitor(null); store.close(); vi.unstubAllEnvs(); });
+    const install = (cfg: ReturnType<typeof setup>) => { installed = new GatewayHealthMonitor({ store, cfg, root: process.env.HOUGE_OMP_ROOT!, ompVersion: () => null }); installGatewayMonitor(installed); };
 
     it("a missing client token opens omp_gateway_token_missing, and a present one resolves it", async () => {
       const cfg = setup({ "*": { text: "ok" } }); install(cfg);
