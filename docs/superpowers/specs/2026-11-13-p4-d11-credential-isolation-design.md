@@ -1,6 +1,6 @@
 # P4 (D11) — model logins leave the planner; the Workspace token never enters omp
 
-**Rev 1.2 · 2026-11-13 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted.** Rev 1.2 records the plan's implementation choices (§9, last table); the floor is unchanged. Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
+**Rev 1.3 · 2026-11-16 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted except the first one added in rev 1.3 (Tier C, pending).** Rev 1.2 recorded the plan's implementation choices and rev 1.3 what the build found (§9, last two tables); the floor is unchanged. Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
 2 BLOCKER, 9 WARNING, 2 SUGGESTION) and a codex design pass (3 BLOCKER, 3 WARNING, 1 SUGGESTION), both against the live
 code and omp 18.19.0's sources; every finding was checked first-hand and all are taken (change log §9). Direction approved
 by Paco in chat 2026-11-13. Changes the meaning of ADR 0032 D11 and ADR 0015's D11 text (Tier C: Paco signs).
@@ -54,7 +54,7 @@ the planner cannot write any file omp loads as config or code; a planner turn ru
 | Unit | What it is | Runs as |
 |---|---|---|
 | vault | `omp --profile houge-vault auth-broker serve --bind 127.0.0.1:<vault port>`; holds the four logins; refreshes them; the Kimi overrides (`KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`) are in its env (refresh runs here) | launchd agent `com.houge.omp-vault`, KeepAlive, fixed `WorkingDirectory` inside its profile |
-| gateway | `omp --profile houge-gateway auth-gateway serve --bind 127.0.0.1:<gateway port> --clients <gateway profile>/clients.json`; a broker client of the vault (`OMP_AUTH_BROKER_URL`, `OMP_AUTH_BROKER_TOKEN` in its env, read by a wrapper from the vault's token file) | launchd agent `com.houge.omp-gateway`, KeepAlive, fixed `WorkingDirectory` inside its profile |
+| gateway | `omp --profile houge-gateway auth-gateway serve --bind 127.0.0.1:<gateway port> --clients <gateway profile>/clients.json`; a broker client of the vault with ONLY `OMP_AUTH_BROKER_URL` (plus PATH and the Kimi overrides) in its launchd env; it reads the vault bearer from `<root>/profiles/houge-gateway/auth-broker.token`, a relative symlink to `../houge-vault/auth-broker.token` made by `scripts/omp-gateway-setup.mjs`; no wrapper script (rev 1.3: any same-user process, even inside `planner.sb`/`shell.sb`, reads another process's env through `sysctl kern.procargs2`; four Seatbelt deny rules did not block it, verified live 2026-11-16) | launchd agent `com.houge.omp-gateway`, KeepAlive, fixed `WorkingDirectory` inside its profile |
 | `houge` profile | unchanged dirs; `agent/models.yml`, written only by the daemon, routes the four providers to the gateway (`transport: pi-native`, `baseUrl` = gateway, `apiKey: HOUGE_OMP_GATEWAY_TOKEN`, an env name, never a `!command`); zero credential rows | every omp process Houge starts |
 
 `clients.json` has one entry, `houge`: `tokenSha256` of the client token, `models` = `anthropic/*`, `openai-codex/*`,
@@ -104,6 +104,7 @@ the gateway's profile dir, which both Seatbelt profiles deny.
   or a rejected clients file). It runs at boot, before a planner spawn when the last check is older than 5 minutes, and
   after any turn that fails with a gateway error. Down → one alerted incident `omp_gateway_down`, deduped per outage,
   cleared on recovery. `/status` shows the result in one line.
+- Rev 1.3: `isGatewayFailure` also matches `auth-gateway\b`, `ECONNREFUSED` and `No credential available for provider` outside `local` (real texts captured 2026-11-16). Health runs at boot and re-checks every 60 s while unhealthy; version skew compares the gateway's own `/healthz`.
 - Version skew: the gateway's `/healthz` version must equal `omp --version`; a mismatch opens `omp_gateway_version_skew`.
   The omp upgrade runbook restarts both agents.
 - `src/omp/omp-frames.ts` gains a `gateway` error kind, matched before `model_missing`, `auth` and `transport`: an
@@ -115,7 +116,7 @@ the gateway's profile dir, which both Seatbelt profiles deny.
 1. Paco logs in the four providers on the vault: `omp --profile houge-vault auth-broker login <provider>` (fresh grants;
    the live `houge` rows keep working).
 2. Start vault and gateway under launchd. Task 0's checks pass against them.
-3. Check `houge.parked` / `houge.kill` and no run in flight; ship the code; the daemon writes `models.yml` in the `houge`
+3. (Rev 1.3: under `staged` the store check reports without refusing on credentials, but still refuses `unreadable`, fail closed.) Check `houge.parked` / `houge.kill` and no run in flight; ship the code; the daemon writes `models.yml` in the `houge`
    profile, with the old rows still present. A config `apiKey` beats local OAuth and `pi-native` dispatches to the
    gateway, so turns now use the gateway. The full live gate except its store leg must pass, including gateway request
    logs showing every provider. **Rollback here:** remove `models.yml`; nothing else changed.
@@ -173,6 +174,10 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
   the gateway is FAIL); `sandbox-exec` under both live profiles cannot read the vault, gateway or default-profile dirs or
   any token file, and cannot write `models.yml` or `config.yml`; the gateway refuses no-token, wrong-token and
   out-of-grant requests; a `bash` child's env lacks the gateway token.
+- Built (rev 1.3), `scripts/live-gate-credential-isolation.mjs`: the legs above plus an env-leak leg (`kern.procargs2` read
+  under both sandboxes); out-of-grant proven at the gateway on the scratch rig and, in production mode, as a static
+  `clients.json` check against `houge-gateway`; its self-checks are shown to bite. Scratch-rig production-mode run
+  2026-11-16: PASS 36 / FAIL 0 / INCONCLUSIVE 1 (google-antigravity 429 quota).
 
 ## 8. Residuals (Tier C; accepted by Paco 2026-11-13)
 
@@ -183,6 +188,15 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
 - If a provider cannot revoke the old grants (task 0 item 7), the deleted refresh tokens stay valid at that provider
   until they expire; after step 4 no copy exists on this Mac.
 - If the gateway or vault is down, Houge cannot think until launchd restarts it; the alert is the mitigation.
+
+Added in rev 1.3 (found by the build):
+
+- **(Paco to accept or close, Tier C)** a sandboxed `bash` can read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env via `procargs2`: model calls within the four grants outside Houge's ledger and caps; no credential leaks.
+- A warm planner child keeps serving after a not-ok store verdict until its next spawn (the check is at spawn; the child already had read access).
+- `No credential available for provider <p>` stays kind `other` (`LlmErrorKind` frozen): an unrouted turn ends on its first leg instead of walking; the health check's missing-provider alert covers it.
+- Purge: an omp started with `OMP_PROFILE=houge` (no `--profile`) is caught only while it holds the store open (lsof); a daemon started by hand outside launchd is not seen by the launchctl probe (its omp children are, via ps); the dry run may refresh `-shm`/`-wal` (no rows change).
+- The gateway also admits its own unscoped `auth-gateway.token` (admin bearer, file denied to both sandboxes; the gate uses it).
+- Process env is not a secret boundary under Seatbelt on macOS (general).
 
 ## 9. Change log (rev 1.0 → 1.1)
 
@@ -214,3 +228,13 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
 | §4.4 refusal | A spawn is refused only when the gateway is unreachable or refuses the token; a missing provider alerts without refusing; a not-ok result is never reused. |
 | §4.5 staging | `HOUGE_OMP_LOGINS` = `gateway` (default, enforced) / `staged` (routing + token, the store check reports without refusing: cutover only) / `local` (no routing: the D11 rollback, Tier C). `staged` and `local` each hold a standing alerted incident `omp_logins_not_gateway` and show in `/status`. |
 | §7 gateway evidence | The gateway logs no requests; the live gate reads per-credential usage counters from the gateway's admin `/v1/usage` before and after each provider turn. |
+
+### rev 1.2 → 1.3 (2026-11-16: what Tasks 5–11 found)
+
+| Section | Change |
+|---|---|
+| §4.1 gateway | Vault bearer from `houge-gateway/auth-broker.token` (relative symlink), not an env value or wrapper; launchd env holds only `OMP_AUTH_BROKER_URL` (plus PATH, Kimi overrides). Task 9 review C1. |
+| §4.4 | `isGatewayFailure` texts widened; health at boot, 60 s re-check while unhealthy; skew from the gateway's `/healthz`. |
+| §4.5 | `staged`: store check reports, still refuses `unreadable`. |
+| §7 | The legs actually built, incl. env-leak; scratch-rig run PASS 36 / FAIL 0 / INCONCLUSIVE 1. |
+| §8 | Six residuals added, the first Tier C and pending. |
