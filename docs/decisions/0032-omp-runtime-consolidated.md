@@ -132,7 +132,9 @@ daemon's boot record (`daemon_boots`) and health. Each chat's first prompt after
 dispatch: a turn that ends before dispatch leaves it for the next turn, and a schedule fire neither shows nor claims it.
 4.7 **Steered runs.** A message that arrives mid-turn is claimed under the parent's worker id and `steer`ed into the
 turn; Paco gets one reply, the parent's; if the parent fails, the steered runs fail as `merged_parent_failed`. Media and
-schedule-born runs never steer; each queues as its own turn. (Recorded by `intake.steer_or_queue`, ADR 0034.)
+schedule-born runs never steer; each queues as its own turn. (Recorded by `intake.steer_or_queue`, ADR 0034.) A child
+stopped by an error stall (4.12) takes its steer queue with it, so each respawn's retry prompt re-sends every text
+steered into the turn (a message seen twice costs nothing; one never seen is lost).
 4.8 **Clarify cap.** When `countTrailingClarifyTurns` reaches `HOUGE_MAX_CONSECUTIVE_CLARIFY`, the turn prompt gains a
 code-owned line telling the planner not to ask another clarifying question (`turn.clarify_cap`, ADR 0034).
 4.9 **One approval in flight.** The bridge serialises every `call` request per turn, whether or not omp honours a
@@ -154,6 +156,14 @@ neighbours); accepted, since they run on the flat-rate ticks chain. A stopped ti
 remaining merges but still stamps; lesson consolidate leaves its latch unstamped; radar writes no tick (its latch
 already stamped); panel writes nothing and restores its weekly latch. Distill
 checks the stop before each embed too. (Amended 2026-11-10 by ADR 0035: the skill re-verify tick is deleted; it is no longer among these ticks.)
+4.12 **Error stall (2026-11-16).** omp can wedge its `agent_end` maintenance in quota bookkeeping after a 429 with a long
+retry-after (live 2026-11-14/15: three turns failed `frame_idle`, no next model tried). After a `quota` or `auth` error
+(`message_end` or `error` frame), `ERROR_STALL_MS` (20 s) with no progress frame (`agent_start`, `turn_start`,
+`message_start`, `auto_retry_start`, `agent_end`, `tool_execution_start`) stops the child, opens `planner_error_stall`
+and ends the leg with its error kept; turn.retry then runs on a respawned child that resumes the transcript, bound to
+the turn as the first leg is. Transport and timeout errors are omp's own to retry and stay under `frame_idle`. A respawn
+that resets the transcript (a lesson change or /fresh inside the window) fails the turn `planner_exit
+stall_respawn_reset`, loud; a steer whose RPC the stop rejects fails its run `planner_exit`, loud (both accepted).
 
 ### 5. Floors as built
 
@@ -409,6 +419,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-06 | Drift rewording, no change of meaning: D7 fallback, D10 reader legs, memory-correct limits, empty-tier card conditions | — | 2026-11-06 |
 | 2026-11-10 | Grow zone: D8 (`skill_author` out, `grow_submit`/`grow_read` in); 1.7; 4.2 and 4.3 (the index, not bodies, in the prompt and fingerprint); 5.1 (j) (grow zone and backups read- and write-denied); 6.3 (`grow_read` named exception); 7.1 (role `grow_review`) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
 | 2026-11-12 | D7 and §10: the Antigravity login's terms risk read and accepted; what a suspension costs | [direction review](../research/direction-review-2026-11.md), [removal spec, not adopted](../superpowers/specs/2026-11-12-no-antigravity-oauth-design.md) | 2026-11-12 (in chat) |
+| 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
 
 ## Reference map
