@@ -34,8 +34,8 @@ import type { JevRequest, JevResult } from "../jev/jev-client.js";
 import { selectorKey, STEP_UP } from "./model-roles.js";
 import { familyOf, type ModelFamily, type ModelString } from "./model-string.js";
 import { PLANNER_HEARTBEAT_MS, type OmpConfig } from "./omp-config.js";
-import { ompProfileDir, writePlannerRouting } from "./omp-gateway.js";
-import { storeIncidentDetail } from "./omp-gateway-health.js";
+import { ompProfileDir, ompRoot, writePlannerRouting } from "./omp-gateway.js";
+import { logStoreRefusal, storeIncidentDetail } from "./omp-gateway-health.js";
 import { checkPlannerStore } from "./omp-store-check.js";
 import { OMP_PROFILE_STATE_DIRS } from "./protected-paths.js";
 import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
@@ -1210,11 +1210,13 @@ export class PlannerSupervisor {
     const { cfg, ctx } = this.d;
     try {
       assertPlannerProfile(ctx); assertPlannerProfile({ ...ctx, ompProfile: cfg.profile });
+      // one root for the store check and the child (which reads its token under ompRoot()): a split would check one store and spawn against another
+      if (ctx.ompRoot !== ompRoot()) throw new Error("planner context omp root differs from the process omp root");
       const dir = ompProfileDir(ctx.ompRoot, cfg.profile);
       for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
     } catch (e) { this.incident("sandbox_unavailable", { reason: message(e) }); return "sandbox_unavailable"; }
     const v = checkPlannerStore(cfg, ctx.ompRoot);
-    if (!v.ok) { this.incident(v.reason, storeIncidentDetail(v)); return v.reason; }
+    if (!v.ok) { logStoreRefusal(v); this.incident(v.reason, storeIncidentDetail(v)); return v.reason; }
     this.d.outcome.storeOk?.();
     try { writePlannerRouting(ctx.ompRoot, resolveDaemonTmpDir(), cfg); } catch (e) {
       this.incident("sandbox_unavailable", { reason: message(e) });

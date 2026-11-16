@@ -23,7 +23,7 @@ export interface StoreCount { rows: number; mcpOauth: number }
 export type StoreVerdict =
   | { ok: true; count: StoreCount | null }
   | { ok: false; reason: "omp_planner_store_has_credentials"; count: StoreCount; envFile?: string }
-  | { ok: false; reason: "omp_planner_store_unreadable"; error: string };
+  | { ok: false; reason: "omp_planner_store_unreadable"; error: string; code?: string };
 
 const MEMO_MS = 60_000;
 const memo = new Map<string, { at: number; verdict: StoreVerdict & { ok: true } }>();
@@ -67,7 +67,8 @@ function computeVerdict(cfg: Pick<OmpConfig, "logins" | "profile">, root: string
     if (envFile) return { ok: false, reason: "omp_planner_store_has_credentials", count, envFile };
     return count.rows > 0 ? { ok: false, reason: "omp_planner_store_has_credentials", count } : { ok: true, count };
   } catch (err) {
-    return { ok: false, reason: "omp_planner_store_unreadable", error: err instanceof Error ? err.message : String(err) };
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    return { ok: false, reason: "omp_planner_store_unreadable", error: err instanceof Error ? err.message : String(err), ...(typeof code === "string" ? { code } : {}) };
   }
 }
 

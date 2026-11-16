@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { renderRoutingYml } from "../../src/omp/omp-gateway.js";
@@ -76,5 +76,42 @@ describe("omp root override (outside a test run)", () => {
     const saved = process.env.VITEST; delete process.env.VITEST;
     try { boot("gateway"); } finally { process.env.VITEST = saved; }
     expect(store.listOpenIncidents().map((i) => [i.kind, JSON.parse(i.detail_json)])).toEqual([["omp_logins_not_gateway", { reason: "omp_root_override" }]]);
+  });
+});
+
+describe("boot fixes (review round 1)", () => {
+  it("the boot check bypasses the 60 s memo: a login planted after an ok verdict is seen", () => {
+    const cfg = resolveOmpConfig({});
+    expect(checkPlannerStore(cfg, root).ok).toBe(true); // memoised
+    addLogin();
+    boot("gateway");
+    expect(kinds()).toEqual(["omp_planner_store_has_credentials"]);
+  });
+
+  it("reporting unreadable after has_credentials leaves only the newer incident open", () => {
+    addLogin();
+    reportStoreVerdict(store, checkPlannerStore(resolveOmpConfig({}), root, { force: true }));
+    reportStoreVerdict(store, { ok: false, reason: "omp_planner_store_unreadable", error: "x", code: "ERR_SQLITE_ERROR" });
+    expect(kinds()).toEqual(["omp_planner_store_unreadable"]);
+  });
+
+  it("the mode incident follows the mode: staged then local updates the detail", () => {
+    boot("staged"); boot("local");
+    expect(store.listOpenIncidents().map((i) => JSON.parse(i.detail_json))).toEqual([{ mode: "local" }]);
+  });
+
+  it("an unreadable store logs the error code only, never a message or a path", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      reportStoreVerdict(store, { ok: false, reason: "omp_planner_store_unreadable", error: `cannot open ${root}/profiles/houge/agent/agent.db`, code: "ERR_SQLITE_ERROR" });
+      const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toContain("ERR_SQLITE_ERROR");
+      expect(logged).not.toContain(root);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("the omp root override page text does not claim a mode", async () => {
+    const { INCIDENT_ROUTE } = await import("../../src/run/incident-route.js");
+    expect(INCIDENT_ROUTE.omp_logins_not_gateway.says).toBe("My model logins are not behind the gateway.");
   });
 });

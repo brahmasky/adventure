@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { renderRoutingYml } from "../../src/omp/omp-gateway.js";
@@ -107,6 +108,16 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
       expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "sandbox_unavailable" });
       expect(session.options).toHaveLength(0);
     }
+  });
+
+  it("refuses when the context's omp root is not the root the child and the store check use", async () => {
+    const session = fakeSession();
+    const other = mkdtempSync(join(tmpdir(), "hsv-other-")); // writable and clean: only the equality check can refuse
+    const { store, sup, outcome } = harness(session, {}, { ctx: { home: other, repo: other, data: other, ompProfile: "houge", ompRoot: other, ompOtherProfiles: ["houge-vault", "houge-gateway"] } });
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "sandbox_unavailable" });
+    expect(session.options).toHaveLength(0);
   });
 
   it("creates omp's pinned state dirs on the planner profile so the Seatbelt pins have something to pin", async () => {

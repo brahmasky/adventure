@@ -154,7 +154,7 @@ export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Prom
   // No leg ran, so no audit row: the structured check rides out for the caller's incident (ruling 6).
   if (!version.ok) return { ok: false, provider: "omp", error: version.reason, unavailable: true, omp_check: version };
   const stored = checkPlannerStore(deps.cfg, ompRoot());
-  deps.onStoreCheck?.(stored);
+  try { deps.onStoreCheck?.(stored); } catch (e) { console.error(`[omp-oneshot] store incident not recorded: ${e instanceof Error ? e.name : "error"}`); } // the refusal below stands either way
   if (!stored.ok) return { ok: false, provider: "omp", error: stored.reason }; // no leg ran: nothing is audited
   const errors: string[] = [];
   for (const [i, m] of readerOrder(input).entries()) {

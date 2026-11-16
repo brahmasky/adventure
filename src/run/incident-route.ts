@@ -35,7 +35,7 @@ export const INCIDENT_ROUTE = {
   omp_gateway_token_missing: page("My model gateway token is missing; I can't think."),
   omp_gateway_down: page("My model gateway is down; I can't think until it restarts."),
   omp_gateway_version_skew: page("My model gateway runs a different omp version than my planner."),
-  omp_logins_not_gateway: page("My model logins are not behind the gateway (staged or local mode)."),
+  omp_logins_not_gateway: page("My model logins are not behind the gateway."),
   planner_session_reset_failed: page("I'm resuming an old conversation with outdated lessons.", "send `/fresh`"),
   planner_submit_failed: page("One request failed to reach my planner.", "resend it"),
   turn_outside_planner: page("A turn tried to run outside the planner and was refused."),

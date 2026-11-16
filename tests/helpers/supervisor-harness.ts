@@ -202,6 +202,10 @@ export function harness(session = fakeSession(), env: Record<string, string> = {
   }
   const data = mkdtempSync(join(tmpdir(), "hsv-")); // short: the bridge socket path must fit sun_path (104 bytes)
   const outcome = sink(store);
+  // The supervisor pins ctx.ompRoot to ompRoot() (one root for the store check and the child): each harness gets its own.
+  const savedRoot = process.env.HOUGE_OMP_ROOT;
+  process.env.HOUGE_OMP_ROOT = `${data}/.omp`;
+  cleanups.push(() => { if (savedRoot === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = savedRoot; });
   const sup = new PlannerSupervisor({
     chatId: "42", store, cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0", ...env }), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] }, distDir: data,
     decls: [], env: {}, turnEnvelopeActions: ["shell"],
