@@ -78,9 +78,9 @@ type HealthCfg = Pick<OmpConfig, "gatewayUrl" | "vaultUrl">;
 type Probe = { ok: boolean; status: number | null; body: unknown };
 
 /** One GET; never throws, never carries a message (a transport error is `status: null`). The body is parsed and left for the caller to validate. */
-async function probe(fetchImpl: typeof fetch, url: string, token?: string): Promise<Probe> {
+async function probe(fetchImpl: typeof fetch, url: string, timeoutMs: number, token?: string): Promise<Probe> {
   try {
-    const res = await fetchImpl(url, { method: "GET", signal: AbortSignal.timeout(CHECK_TIMEOUT_MS), ...(token !== undefined ? { headers: { authorization: `Bearer ${token}` } } : {}) });
+    const res = await fetchImpl(url, { method: "GET", signal: AbortSignal.timeout(timeoutMs), ...(token !== undefined ? { headers: { authorization: `Bearer ${token}` } } : {}) });
     let body: unknown = null;
     try { body = await res.json(); } catch { /* not JSON: validated away below */ }
     return { ok: res.ok, status: res.status, body };
@@ -96,9 +96,10 @@ function providersOf(body: unknown): string[] | null {
   return [...new Set(data.map((m) => record(m)?.owned_by).filter((p): p is string => typeof p === "string"))];
 }
 
+const isOk = (p: Probe): boolean => p.ok && record(p.body)?.ok === true;
 const okVersion = (p: Probe): string | undefined => {
-  const b = record(p.body);
-  return p.ok && b?.ok === true && typeof b.version === "string" ? b.version : undefined;
+  const v = record(p.body)?.version;
+  return isOk(p) && typeof v === "string" ? v : undefined;
 };
 
 function modelsVerdict(models: Probe): { reachable: boolean; tokenAccepted: boolean; providers: string[]; reason?: string } {
@@ -109,24 +110,28 @@ function modelsVerdict(models: Probe): { reachable: boolean; tokenAccepted: bool
 }
 
 /** GET `{gatewayUrl}/v1/models` with the bearer, `{vaultUrl}/v1/healthz`, `{gatewayUrl}/healthz` (the version), 5 s each. Never throws. */
-export async function checkGateway(cfg: HealthCfg, token: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): Promise<GatewayHealth> {
+export async function checkGateway(cfg: HealthCfg, token: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now, timeoutMs = CHECK_TIMEOUT_MS): Promise<GatewayHealth> {
   const [models, vault, gw] = await Promise.all([
-    probe(fetchImpl, `${cfg.gatewayUrl}/v1/models`, token), probe(fetchImpl, `${cfg.vaultUrl}/v1/healthz`), probe(fetchImpl, `${cfg.gatewayUrl}/healthz`)
+    probe(fetchImpl, `${cfg.gatewayUrl}/v1/models`, timeoutMs, token), probe(fetchImpl, `${cfg.vaultUrl}/v1/healthz`, timeoutMs), probe(fetchImpl, `${cfg.gatewayUrl}/healthz`, timeoutMs)
   ]);
   const v = modelsVerdict(models);
-  const vaultOk = okVersion(vault) !== undefined;
+  const vaultOk = isOk(vault);
   const missing = GATEWAY_PROVIDERS.filter((p) => !v.providers.includes(p));
   const reason = v.reason ?? (missing.length > 0 ? `missing ${missing.join(", ")}` : !vaultOk ? "vault down" : undefined);
-  const version = okVersion(gw) ?? okVersion(vault);
+  const version = okVersion(gw); // the gateway's own /healthz: the vault's version never stands in
   return { reachable: v.reachable, tokenAccepted: v.tokenAccepted, providers: v.providers, vaultOk, ...(version !== undefined ? { version } : {}),
     ...(reason !== undefined ? { reason } : {}), checkedAt: now() };
 }
 
 export interface GatewayMonitorDeps {
-  store: RunStore; cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "vaultUrl" | "gatewayProfile">; root: string; ompVersion: () => string | null; redact?: (v: string) => void; now?: () => number; fetchImpl?: typeof fetch;
+  store: RunStore; cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "vaultUrl" | "gatewayProfile">; root: string; ompVersion: () => string | null;
+  redact?: (v: string) => void; now?: () => number; fetchImpl?: typeof fetch; timeoutMs?: number;
 }
 
 const failCode = (e: unknown): string => (e as NodeJS.ErrnoException | null)?.code ?? (e instanceof Error ? e.name : "error");
+/** While the gateway is not healthy it is checked again this often, spawn or no spawn (spec 4.4: cleared on recovery). */
+export const GATEWAY_RECHECK_MS = 60_000;
+const healthy = (h: GatewayHealth): boolean => h.reason === undefined && h.vaultOk && h.reachable && h.tokenAccepted;
 
 /** The gateway and vault watcher (ADR 0032 D11). `ensure` never rejects; incident writes never throw out of it. */
 export class GatewayHealthMonitor {
@@ -134,12 +139,19 @@ export class GatewayHealthMonitor {
   private lastToken: string | null = null;
   private redacted: string | null = null;
   private inflight: Promise<GatewayHealth | null> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
   constructor(private readonly d: GatewayMonitorDeps) {}
 
   last(): GatewayHealth | null { return this.lastHealth; }
 
   /** True only for a gateway that cannot serve (down, or it rejects the token); a missing provider or a vault fault pages without refusing. */
   refuses(h: GatewayHealth | null): boolean { return h !== null && (!h.reachable || !h.tokenAccepted); }
+
+  /** True while the recovery timer runs. */
+  rechecking(): boolean { return this.timer !== null; }
+
+  /** Daemon shutdown: the recovery timer stops. */
+  close(): void { this.stopRecheck(); }
 
   /** The one-shot leg's token read (`onGatewayToken`): missing opens the token incident, present resolves it. */
   tokenSeen(missing: boolean): void {
@@ -153,9 +165,9 @@ export class GatewayHealthMonitor {
   ensure(force = false): Promise<GatewayHealth | null> {
     if (this.d.cfg.logins === "local") return Promise.resolve(null);
     if (this.inflight) return this.inflight;
-    const p = this.run(force).catch((e: unknown) => {
-      console.error(`[omp-gateway] health check failed (${failCode(e)})`);
-      return this.lastHealth;
+    const p = this.run(force).catch((e: unknown): GatewayHealth => {
+      console.error(`[omp-gateway] health check failed (${failCode(e)})`); // fail closed: a check that broke is not a healthy gateway
+      return { reachable: false, tokenAccepted: false, providers: [], vaultOk: false, reason: "health check failed", checkedAt: Date.now() };
     }).finally(() => { this.inflight = null; });
     this.inflight = p;
     return p;
@@ -164,42 +176,70 @@ export class GatewayHealthMonitor {
   private async run(force: boolean): Promise<GatewayHealth> {
     const now = this.d.now ?? Date.now;
     const token = this.readToken();
-    if (token === null) return this.settle({ reachable: false, tokenAccepted: false, providers: [], vaultOk: false, reason: "token missing", checkedAt: now() });
+    if (token === null) return this.settle({ reachable: false, tokenAccepted: false, providers: [], vaultOk: false, reason: "token missing", checkedAt: now() }, true);
     const cached = this.lastHealth;
-    if (!force && cached && token === this.lastToken && cached.reason === undefined && cached.vaultOk && now() - cached.checkedAt < GATEWAY_HEALTH_TTL_MS) return cached;
+    if (!force && cached && token === this.lastToken && healthy(cached) && now() - cached.checkedAt < GATEWAY_HEALTH_TTL_MS) {
+      this.guarded(() => this.reportSkew(cached)); // omp may have been upgraded since the check
+      return cached;
+    }
     this.lastToken = token;
-    return this.settle(await checkGateway(this.d.cfg, token, this.d.fetchImpl ?? fetch, now));
+    return this.settle(await checkGateway(this.d.cfg, token, this.d.fetchImpl ?? fetch, now, this.d.timeoutMs), false);
   }
 
-  /** The token, read every call; null when missing (the incident is opened here). A new value is handed to `redact` once. */
+  /** The token, read every call; null when missing (the token incident is opened here). A new value is handed to `redact` once. */
   private readToken(): string | null {
-    try {
-      const token = readGatewayToken(this.d.root, this.d.cfg);
-      if (token !== this.redacted) { this.d.redact?.(token); this.redacted = token; }
-      this.tokenSeen(false);
-      return token;
-    } catch (e) {
+    let token: string;
+    try { token = readGatewayToken(this.d.root, this.d.cfg); } catch (e) {
       if (!(e instanceof OmpGatewayTokenMissing)) console.error(`[omp-gateway] token read failed (${failCode(e)})`);
       this.tokenSeen(true);
       this.lastToken = null;
       return null;
     }
+    this.tokenSeen(false);
+    if (token !== this.redacted) {
+      try { this.d.redact?.(token); this.redacted = token; } catch (e) { console.error(`[omp-gateway] redact failed (${failCode(e)})`); }
+    }
+    return token;
   }
 
-  private settle(h: GatewayHealth): GatewayHealth {
+  private settle(h: GatewayHealth, tokenMissing: boolean): GatewayHealth {
     this.lastHealth = h;
-    this.guarded(() => this.report(h));
+    this.guarded(() => this.report(h, tokenMissing));
+    if (healthy(h)) this.stopRecheck(); else this.startRecheck();
     return h;
   }
 
-  private report(h: GatewayHealth): void {
+  private report(h: GatewayHealth, tokenMissing: boolean): void {
     const { store } = this.d;
-    if (h.reason === undefined && h.vaultOk) resolveOpenIncidents(store, GATEWAY_DOWN_KINDS);
-    else if (h.reason !== "token missing") openAlertedIncident(store, { kind: "omp_gateway_down", subject: GATEWAY_INCIDENT_SUBJECT, detail: { reason: h.reason ?? "vault down" } });
+    if (healthy(h)) resolveOpenIncidents(store, GATEWAY_DOWN_KINDS);
+    else if (!tokenMissing) this.openDown(h.reason ?? "vault down");
+    this.reportSkew(h);
+  }
+
+  /** One open `omp_gateway_down` per outage, its reason following the condition: a changed reason refreshes the row (the reopen is flap-damped, so no second page). */
+  private openDown(reason: string): void {
+    const { store } = this.d;
+    const detail = { reason };
+    const open = store.findOpenIncident(store.incidentFingerprint("omp_gateway_down", GATEWAY_INCIDENT_SUBJECT));
+    if (open && open.detail_json !== JSON.stringify(detail)) resolveOpenIncidents(store, GATEWAY_DOWN_KINDS);
+    openAlertedIncident(store, { kind: "omp_gateway_down", subject: GATEWAY_INCIDENT_SUBJECT, detail });
+  }
+
+  private reportSkew(h: GatewayHealth): void {
     const mine = this.d.ompVersion();
     if (!h.reachable || !h.tokenAccepted || h.version === undefined || mine === null) return;
-    if (h.version === mine) resolveOpenIncidents(store, GATEWAY_SKEW_KINDS);
-    else openAlertedIncident(store, { kind: "omp_gateway_version_skew", subject: GATEWAY_INCIDENT_SUBJECT, detail: { gateway: h.version, planner: mine } });
+    if (h.version === mine) resolveOpenIncidents(this.d.store, GATEWAY_SKEW_KINDS);
+    else openAlertedIncident(this.d.store, { kind: "omp_gateway_version_skew", subject: GATEWAY_INCIDENT_SUBJECT, detail: { gateway: h.version, planner: mine } });
+  }
+
+  private startRecheck(): void {
+    if (this.timer !== null) return;
+    this.timer = setInterval(() => { void this.ensure(true); }, GATEWAY_RECHECK_MS);
+    this.timer.unref();
+  }
+
+  private stopRecheck(): void {
+    if (this.timer !== null) { clearInterval(this.timer); this.timer = null; }
   }
 
   /** The hook can fire during /kill or shutdown, when the store is closing: an incident write that fails is logged by code only. */

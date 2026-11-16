@@ -249,6 +249,7 @@ export async function runTelegramDaemon(
   worker.bootOmpLogins();
   await worker.modelRoles().refreshCatalog();
   await startOmpProbe(options, worker);
+  await worker.checkGatewayAtBoot(); // after the version check: skew is judged, and a dead gateway pages before the first turn
   const recovery = bootPlanners(worker, options, now);
   const adapter = createTelegramLongPollingAdapter({
     allowlist: options.allowlist,
@@ -400,6 +401,7 @@ export async function runTelegramDaemon(
   // flush whatever the stop produced.
   clearInterval(pump);
   clearInterval(recovery);
+  worker.stopGatewayMonitor();
   await worker.shutdownPlanners();
   await settledWithin(gateway.whenTierTapsSettled(), TIER_TAP_SHUTDOWN_CAP_MS);
   await settledWithin(mailTick.settled(), MAIL_TICK_SHUTDOWN_CAP_MS); // the stop aborts the tick between mails; the cursor has not moved, the next boot re-reads the range

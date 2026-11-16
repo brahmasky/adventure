@@ -129,7 +129,7 @@ import {
 } from "../capabilities/memory-correct.js";
 import type { ActiveTurn, GateHold } from "../omp/bridge-handler.js";
 import type { ExternalReadResult } from "../omp/external-read.js";
-import { ompRoot } from "../omp/omp-gateway.js";
+import { ompRoot, readGatewayToken, setGatewayTokenObserver } from "../omp/omp-gateway.js";
 import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
 import { GatewayHealthMonitor, installGatewayMonitor, ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
@@ -1814,20 +1814,38 @@ export class CoreWorker {
     return false;
   }
 
-  /** Daemon boot, once: the planner-store check, the gateway routing and the mode incident (ADR 0032 D11). Never throws. */
+  /** Daemon boot, once: the gateway monitor, the planner-store check, the gateway routing and the mode incident (ADR 0032 D11). Never throws. */
   bootOmpLogins(): void {
-    try {
-      const cfg = resolveOmpCatalogConfig(process.env);
-      ompLoginsBoot({ store: this.runStore, cfg, root: ompRoot(), tmpDir: resolveDaemonTmpDir() });
-      this.gatewayMonitor = new GatewayHealthMonitor({
-        store: this.runStore, cfg, root: ompRoot(), ompVersion: () => sharedOmpVersionCache(cfg).lastVersion(),
-        ...(this.broker ? { redact: (v: string) => this.broker!.addRedactable(v) } : {})
-      });
-      installGatewayMonitor(this.gatewayMonitor);
-    } catch (e) {
+    this.buildGatewayMonitor(); // its own try: a failed incident write below must not leave the daemon without a monitor
+    try { ompLoginsBoot({ store: this.runStore, cfg: resolveOmpCatalogConfig(process.env), root: ompRoot(), tmpDir: resolveDaemonTmpDir() }); } catch (e) {
       console.error(`[core-worker] omp logins boot failed: ${errorCode(e)}`);
     }
   }
+
+  /**
+   * Builds and installs the one gateway monitor, and registers the token with the broker now, before any child spawns:
+   * every later read (the monitor's, a one-shot's env, the catalog's) registers a rotated value through the same observer.
+   */
+  private buildGatewayMonitor(): void {
+    try {
+      const cfg = resolveOmpCatalogConfig(process.env);
+      const broker = this.broker;
+      setGatewayTokenObserver(broker ? (token) => broker.addRedactable(token) : null);
+      try { readGatewayToken(ompRoot(), cfg); } catch { /* a missing token is the boot check's incident */ }
+      this.gatewayMonitor = new GatewayHealthMonitor({ store: this.runStore, cfg, root: ompRoot(), ompVersion: () => sharedOmpVersionCache(cfg).lastVersion() });
+      installGatewayMonitor(this.gatewayMonitor);
+    } catch (e) {
+      console.error(`[core-worker] gateway monitor not built: ${errorCode(e)}`);
+    }
+  }
+
+  /** Boot, after the omp version is known (so skew is judged): one forced check, bounded by the probe timeout. Never throws. */
+  async checkGatewayAtBoot(): Promise<void> {
+    try { await this.gatewayMonitor?.ensure(true); } catch (e) { console.error(`[core-worker] gateway boot check failed: ${errorCode(e)}`); }
+  }
+
+  /** Shutdown: the recovery timer stops. */
+  stopGatewayMonitor(): void { this.gatewayMonitor?.close(); }
 
   /** The gateway health monitor, built at boot (D11); `ensure` never rejects, so the hook needs no catch. */
   private gatewayMonitor: GatewayHealthMonitor | null = null;
