@@ -3,28 +3,32 @@
 // Idempotent: a second run changes nothing (the token is the daemon's gateway credential; it is never regenerated).
 // It prints the two `launchctl bootstrap` lines for Paco and runs nothing. It never prints a token, and from the repo
 // .env it reads only KIMI_CODE_OAUTH_HOST / KIMI_CODE_BASE_URL.
-//   node scripts/omp-gateway-setup.mjs [--check-only] [--launch-agents-dir DIR] [--env-file FILE] [--omp-bin P] [--bun-bin P]
+//   node scripts/omp-gateway-setup.mjs [--check-only] [--launch-agents-dir DIR] [--env-file FILE] [--omp-bin P] [--bun-bin P] [--allow-worktree]
+// The gateway holds no vault token in its env (any same-user process can read another's env): it reads
+// <gateway profile>/auth-broker.token, which this script links to the vault's token file. Paths here are the ~/.omp layout
+// the agents and omp use; HOUGE_OMP_ROOT redirects only this script (tests), and it says so loudly.
 // Paths are recomputed here, identically to src/omp/omp-gateway.ts (ompRoot / gatewayTokenPath), so the script needs no dist/.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
-const PROJECT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PROJECT_DIR = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const KIMI_KEYS = ["KIMI_CODE_OAUTH_HOST", "KIMI_CODE_BASE_URL"];
 const MODELS = ["anthropic/*", "openai-codex/*", "google-antigravity/*", "kimi-code/*"];
 
 export function parseArgs(argv) {
-  const o = { checkOnly: false, agentsDir: join(homedir(), "Library", "LaunchAgents"), envFile: join(PROJECT_DIR, ".env"), omp: null, bun: null };
+  const o = { checkOnly: false, agentsDir: join(homedir(), "Library", "LaunchAgents"), envFile: process.env.HOUGE_ENV_FILE || join(PROJECT_DIR, ".env"), omp: null, bun: null, allowWorktree: false };
   const val = (i) => { if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--check-only") o.checkOnly = true;
     else if (argv[i] === "--launch-agents-dir") o.agentsDir = val(i++);
     else if (argv[i] === "--env-file") o.envFile = val(i++);
+    else if (argv[i] === "--allow-worktree") o.allowWorktree = true;
     else if (argv[i] === "--omp-bin") o.omp = val(i++);
     else if (argv[i] === "--bun-bin") o.bun = val(i++);
     else throw new Error(`unknown argument ${argv[i]}`);
@@ -84,49 +88,102 @@ function ensureBrokerLink(gwDir, create) {
   throw new Error(`${link} exists and is not a link to ${BROKER_LINK_TARGET}; move it aside (it was not touched) and rerun`);
 }
 
-/** Token created once with `wx` (never overwritten); clients.json created if absent from the token's hash. */
-function ensureCredentials(gwDir) {
+/** The gateway's client token (created once with `wx`, never overwritten) and clients.json (created if absent). */
+function ensureCredentials(gwDir, create) {
   const tokenPath = join(gwDir, "houge-client.token"), clientsPath = join(gwDir, "clients.json");
-  let made = [];
-  try { writeFileSync(tokenPath, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); made.push("houge-client.token"); }
-  catch (e) { if (e.code !== "EEXIST") throw e; }
-  chmodSync(tokenPath, 0o600);
+  const made = [];
+  if (create && !existsSync(tokenPath)) { writeFileSync(tokenPath, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); made.push("houge-client.token"); }
+  if (!existsSync(tokenPath)) return made; // check-only on a fresh host: nothing to compare yet
+  chmodIf(create, tokenPath, 0o600);
   const token = readFileSync(tokenPath, "utf8").trim();
-  if (!token) throw new Error(`${tokenPath} is empty; delete it and rerun`);
-  const clients = { houge: { tokenSha256: createHash("sha256").update(token).digest("hex"), models: MODELS } };
-  if (!existsSync(clientsPath)) { writeFileSync(clientsPath, `${JSON.stringify(clients, null, 2)}\n`, { flag: "wx", mode: 0o600 }); made.push("clients.json"); }
-  chmodSync(clientsPath, 0o600);
+  if (!token) throw new Error(`${tokenPath} is empty: delete both it and ${clientsPath}, then rerun`);
+  const hash = createHash("sha256").update(token).digest("hex");
+  if (!existsSync(clientsPath)) {
+    if (create) { writeFileSync(clientsPath, `${JSON.stringify({ houge: { tokenSha256: hash, models: MODELS } }, null, 2)}\n`, { flag: "wx", mode: 0o600 }); made.push("clients.json"); }
+    return made;
+  }
+  chmodIf(create, clientsPath, 0o600);
+  checkClientsMatch(clientsPath, tokenPath, hash);
   return made;
 }
 
-function main() {
-  const o = parseArgs(process.argv.slice(2));
-  const root = process.env.HOUGE_OMP_ROOT || join(homedir(), ".omp");
+const chmodIf = (doIt, path, mode) => { if (doIt) chmodSync(path, mode); };
+
+/** A stale or malformed clients.json would 401 every daemon call with no hint: refuse, never rewrite (it may hold other clients). */
+function checkClientsMatch(clientsPath, tokenPath, hash) {
+  const fix = `delete ${clientsPath} and rerun, or set houge.tokenSha256 by hand (the gateway re-reads the file every 10 s)`;
+  let entry;
+  try { entry = JSON.parse(readFileSync(clientsPath, "utf8"))?.houge; } catch { throw new Error(`${clientsPath} is not valid JSON: ${fix}`); }
+  if (!entry || typeof entry !== "object") throw new Error(`${clientsPath} has no "houge" entry: ${fix}`);
+  if (entry.tokenSha256 !== hash) throw new Error(`${clientsPath} houge.tokenSha256 does not match ${tokenPath}: ${fix}`);
+}
+
+/** An explicit binary must be an absolute path to an existing file (a relative one would resolve against launchd's cwd). */
+function checkBin(flag, p) {
+  if (p !== null && (!isAbsolute(p) || !existsSync(p))) throw new Error(`${flag} must be an absolute path to an existing file: ${p}`);
+}
+
+/** The repo's plists no longer point into it, but a worktree has no .env, so the Kimi overrides would silently drop: refuse unless told. */
+function guardWorktree(o) {
+  if (PROJECT_DIR.split(sep).includes(".worktrees") && !o.allowWorktree) {
+    throw new Error(`${PROJECT_DIR} is under .worktrees/ (no .env of its own): run from the main checkout, or pass --allow-worktree with --env-file or HOUGE_ENV_FILE`);
+  }
+}
+
+function findTools(o) {
   const omp = o.omp ?? findTool("omp"), bun = o.bun ?? findTool("bun");
   let bad = false;
-  for (const [name, p] of [["omp", omp], ["bun", bun]]) { console.log(`${p ? "ok  " : "MISS"} ${name} ${p ?? "(not on PATH; pass --" + name + "-bin)"}`); bad ||= !p; }
-  if (omp && !o.omp) { const v = ompVersion(omp); console.log(v ? `ok   omp version ${v}` : "BAD  omp --version printed no x.y.z version"); bad ||= !v; }
+  for (const [name, p] of [["omp", omp], ["bun", bun]]) {
+    console.log(`${p ? "ok  " : "MISS"} ${name} ${p ?? `(not on PATH; pass --${name}-bin)`}`);
+    bad ||= !p;
+  }
+  if (omp && !o.omp) {
+    const v = ompVersion(omp);
+    console.log(v ? `ok   omp version ${v}` : "BAD  omp --version printed no x.y.z version");
+    bad ||= !v;
+  }
   if (bad) process.exit(1);
-  const binPath = [...new Set([dirname(bun), dirname(omp), ...SYSTEM_PATH])].join(":");
-  const kimi = kimiEnv(o.envFile);
-  console.log(`kimi overrides: ${Object.keys(kimi).join(", ") || "none"}`);
-  if (o.checkOnly) { console.log("check only: nothing written"); return; }
-  const dirs = { vault: join(root, "profiles", "houge-vault"), gateway: join(root, "profiles", "houge-gateway") };
-  for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
+  return { omp, bun };
+}
+
+function installAgents(o, v, dirs) {
   mkdirSync(o.agentsDir, { recursive: true });
-  console.log(`vault token link: ${ensureBrokerLink(dirs.gateway, true)}`);
-  console.log(`credentials created: ${ensureCredentials(dirs.gateway).join(", ") || "none (already present)"}`);
   const installed = [];
   for (const name of ["vault", "gateway"]) {
     const tpl = readFileSync(join(PROJECT_DIR, "deploy/launchd", `com.houge.omp-${name}.plist.template`), "utf8");
     const out = join(o.agentsDir, `com.houge.omp-${name}.plist`);
-    console.log(`${writeIfChanged(out, renderPlist(tpl, { omp, binPath, kimi, profileDir: dirs[name] }), 0o644) ? "wrote    " : "unchanged"} ${out}`);
+    const changed = writeIfChanged(out, renderPlist(tpl, { ...v, profileDir: dirs[name] }), 0o644);
+    console.log(`${changed ? "wrote    " : "unchanged"} ${out}`);
     installed.push(out);
   }
+  return installed;
+}
+
+function main() {
+  const o = parseArgs(process.argv.slice(2));
+  guardWorktree(o);
+  checkBin("--omp-bin", o.omp);
+  checkBin("--bun-bin", o.bun);
+  const root = process.env.HOUGE_OMP_ROOT || join(homedir(), ".omp");
+  if (process.env.HOUGE_OMP_ROOT) console.error(`WARNING: HOUGE_OMP_ROOT is set (${root}); the agents and omp use ~/.omp, so outside a test this setup would not match them`);
+  console.log(`project dir: ${PROJECT_DIR}\nenv file:    ${o.envFile}${existsSync(o.envFile) ? "" : " (missing: no Kimi overrides)"}`);
+  const { omp, bun } = findTools(o);
+  const kimi = kimiEnv(o.envFile);
+  console.log(`kimi overrides: ${Object.keys(kimi).join(", ") || "none"}`);
+  const create = !o.checkOnly;
+  const dirs = { vault: join(root, "profiles", "houge-vault"), gateway: join(root, "profiles", "houge-gateway") };
+  if (create) for (const d of Object.values(dirs)) { mkdirSync(d, { recursive: true }); chmodSync(d, 0o700); }
+  if (existsSync(dirs.gateway)) {
+    console.log(`vault token link: ${ensureBrokerLink(dirs.gateway, create)}`);
+    console.log(`credentials created: ${ensureCredentials(dirs.gateway, create).join(", ") || "none"}`);
+  }
+  if (!create) { console.log("check only: nothing written"); return; }
+  const binPath = [...new Set([dirname(bun), dirname(omp), ...SYSTEM_PATH])].join(":");
+  const installed = installAgents(o, { omp, binPath, kimi }, dirs);
   console.log("\nStart them yourself (vault first; log in four times under houge-vault before the daemon uses the gateway):");
   for (const p of installed) console.log(`  launchctl bootstrap gui/$(id -u) ${p}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try { main(); } catch (e) { console.error(`omp-gateway-setup: ${e.message}`); process.exit(1); }
 }
