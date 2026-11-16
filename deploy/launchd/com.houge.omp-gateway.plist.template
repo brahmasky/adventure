@@ -3,7 +3,7 @@
 <!--
   Houge omp gateway: the auth-gateway the daemon omp children call (profile houge-gateway, 127.0.0.1:18766).
   Rendered by scripts/omp-gateway-setup.mjs (it fills every __PLACEHOLDER__); see README.md.
-  Holds no secret: the broker token is read from its 0600 file by the process that needs it.
+  Holds no secret: omp reads the broker token from houge-gateway/auth-broker.token.
 -->
 <plist version="1.0">
 <dict>
@@ -12,7 +12,13 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>__PROJECT_DIR__/deploy/launchd/run-omp-gateway.sh</string>
+        <string>__OMP_BIN__</string>
+        <string>--profile</string>
+        <string>houge-gateway</string>
+        <string>auth-gateway</string>
+        <string>serve</string>
+        <string>--bind=127.0.0.1:18766</string>
+        <string>--clients=__CLIENTS_PATH__</string>
     </array>
 
     <key>WorkingDirectory</key>
@@ -23,8 +29,10 @@
         <!-- launchd has a minimal PATH; omp's launcher is #!/usr/bin/env bun, so the bun dir must be on it. -->
         <key>PATH</key>
         <string>__BIN_PATH__</string>
-        <key>OMP</key>
-        <string>__OMP_BIN__</string>
+        <!-- Not a secret. The vault token is the file houge-gateway/auth-broker.token (a link to the vault's), never an env value:
+             any same-user process can read another's env (sysctl kern.procargs2). -->
+        <key>OMP_AUTH_BROKER_URL</key>
+        <string>http://127.0.0.1:18765</string>
 __EXTRA_ENV__
     </dict>
 

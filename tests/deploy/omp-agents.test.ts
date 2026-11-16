@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,16 +36,19 @@ describe("omp-gateway-setup: rendered agents", () => {
     expect(strings(x).find((s) => s.includes("/fx/bun/bin"))).toBeDefined();
     expect(execFileSync("plutil", ["-lint", join(agents, "com.houge.omp-vault.plist")], { encoding: "utf8" })).toContain("OK");
   });
-  it("gateway runs the wrapper, is handed omp by the plist, and works from its own profile dir", () => {
+  it("gateway runs omp directly with the broker URL in its env and no token anywhere", () => {
     const root = tmp(), agents = tmp();
-    run(root, agents, "");
+    expect(run(root, agents, "").status).toBe(0);
     const x = plist(agents, "gateway");
-    expect(strings(x).some((s) => s.endsWith("/deploy/launchd/run-omp-gateway.sh"))).toBe(true);
-    expect(x).toMatch(/<key>OMP<\/key>\s*<string>\/fx\/omp\/bin\/omp<\/string>/);
+    const s = strings(x), i = s.indexOf("/fx/omp/bin/omp");
+    expect(s.slice(i, i + 7)).toEqual(["/fx/omp/bin/omp", "--profile", "houge-gateway", "auth-gateway", "serve", "--bind=127.0.0.1:18766",
+      `--clients=${join(root, "profiles", "houge-gateway", "clients.json")}`]);
+    expect(x).toMatch(/<key>OMP_AUTH_BROKER_URL<\/key>\s*<string>http:\/\/127\.0\.0\.1:18765<\/string>/);
+    expect(x).not.toContain("run-omp-gateway");
     expect(x).toMatch(/<key>KeepAlive<\/key>\s*<true\/>/);
     expect(x).toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
-    expect(strings(x)).toContain(join(root, "profiles", "houge-gateway"));
-    expect(strings(x).find((s) => s.includes("/fx/bun/bin"))).toBeDefined();
+    expect(s).toContain(join(root, "profiles", "houge-gateway"));
+    expect(s.find((v) => v.includes("/fx/bun/bin"))).toBeDefined();
   });
   it("carries the Kimi endpoint overrides on both agents when .env sets them, on neither otherwise", () => {
     const root = tmp(), agents = tmp();
@@ -59,31 +62,48 @@ describe("omp-gateway-setup: rendered agents", () => {
     run(root2, agents2, "OTHER=1\n");
     for (const n of ["vault", "gateway"]) expect(plist(agents2, n)).not.toContain("KIMI_CODE");
   });
-  it("never puts the broker token in a plist", () => {
+  it("never puts any token in a plist: not the name, not the vault token, not the client token", () => {
     const root = tmp(), agents = tmp();
-    run(root, agents, "");
-    for (const n of ["vault", "gateway"]) expect(plist(agents, n)).not.toContain("OMP_AUTH_BROKER_TOKEN");
+    mkdirSync(join(root, "profiles", "houge-vault"), { recursive: true });
+    writeFileSync(join(root, "profiles", "houge-vault", "auth-broker.token"), "vault-tok-fixture-9f8e7d\n");
+    expect(run(root, agents, "").status).toBe(0);
+    const client = readFileSync(join(root, "profiles", "houge-gateway", "houge-client.token"), "utf8").trim();
+    for (const n of ["vault", "gateway"]) {
+      const x = plist(agents, n);
+      expect(x).not.toContain("OMP_AUTH_BROKER_TOKEN");
+      expect(x).not.toContain("vault-tok-fixture-9f8e7d");
+      expect(x).not.toContain(client);
+    }
   });
 });
 
-describe("run-omp-gateway.sh", () => {
-  const sh = readFileSync("deploy/launchd/run-omp-gateway.sh", "utf8");
-  it("reads the broker token at start, exports it and the URL, and execs the gateway on loopback", () => {
-    expect(sh).toContain("set -euo pipefail");
-    expect(sh).toContain('OMP_AUTH_BROKER_TOKEN="$(cat "$HOME/.omp/profiles/houge-vault/auth-broker.token")"');
-    expect(sh).toMatch(/^export OMP_AUTH_BROKER_TOKEN$/m); // assigned alone is not inherited by the exec'd child
-    expect(sh).toContain("export OMP_AUTH_BROKER_URL=http://127.0.0.1:18765");
-    expect(sh).toContain('exec "$OMP" --profile houge-gateway auth-gateway serve --bind=127.0.0.1:18766 --clients="$HOME/.omp/profiles/houge-gateway/clients.json"');
+describe("omp-gateway-setup: the gateway reads the vault token from a file", () => {
+  const link = (root: string): string => join(root, "profiles", "houge-gateway", "auth-broker.token");
+  it("links it relatively to the vault's token, and a second run leaves it", () => {
+    const root = tmp(), agents = tmp();
+    expect(run(root, agents, "").status).toBe(0);
+    expect(lstatSync(link(root)).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(link(root))).toBe("../houge-vault/auth-broker.token");
+    const ino = lstatSync(link(root)).ino;
+    expect(run(root, agents, "").status).toBe(0);
+    expect(lstatSync(link(root)).ino).toBe(ino);
   });
-  it("hands the child the token and fails loud when OMP is unset", () => {
-    const home = tmp(), bin = tmp();
-    execFileSync("mkdir", ["-p", join(home, ".omp/profiles/houge-vault")]);
-    writeFileSync(join(home, ".omp/profiles/houge-vault/auth-broker.token"), "tok-fixture\n");
-    writeFileSync(join(bin, "omp"), '#!/bin/sh\necho "url=$OMP_AUTH_BROKER_URL tok=$OMP_AUTH_BROKER_TOKEN args=$*"\n', { mode: 0o755 });
-    const ok = spawnSync("bash", ["deploy/launchd/run-omp-gateway.sh"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home, OMP: join(bin, "omp") } });
-    expect(ok.stdout).toContain("url=http://127.0.0.1:18765 tok=tok-fixture args=--profile houge-gateway auth-gateway serve");
-    const bad = spawnSync("bash", ["deploy/launchd/run-omp-gateway.sh"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home } });
-    expect(bad.status).not.toBe(0);
+  it("refuses a different file already there, never overwrites it, and names paths not contents", () => {
+    const root = tmp(), agents = tmp();
+    mkdirSync(join(root, "profiles", "houge-gateway"), { recursive: true });
+    writeFileSync(link(root), "precious-secret-xyz");
+    const r = run(root, agents, "");
+    expect(r.status).toBe(1);
+    expect(readFileSync(link(root), "utf8")).toBe("precious-secret-xyz");
+    expect(r.stdout + r.stderr).toContain(link(root));
+    expect(r.stdout + r.stderr).not.toContain("precious-secret-xyz");
+  });
+  it("refuses a link pointing elsewhere", () => {
+    const root = tmp(), agents = tmp();
+    mkdirSync(join(root, "profiles", "houge-gateway"), { recursive: true });
+    symlinkSync("/etc/hosts", link(root));
+    expect(run(root, agents, "").status).toBe(1);
+    expect(readlinkSync(link(root))).toBe("/etc/hosts");
   });
 });
 

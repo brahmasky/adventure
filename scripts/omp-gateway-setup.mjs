@@ -7,7 +7,7 @@
 // Paths are recomputed here, identically to src/omp/omp-gateway.ts (ompRoot / gatewayTokenPath), so the script needs no dist/.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +59,7 @@ export function kimiEnv(envFile) {
 
 export function renderPlist(template, v) {
   const extra = Object.entries(v.kimi).map(([k, x]) => `        <key>${k}</key>\n        <string>${xmlEscape(x)}</string>\n`).join("");
-  const fill = { __OMP_BIN__: v.omp, __PROJECT_DIR__: PROJECT_DIR, __PROFILE_DIR__: v.profileDir, __BIN_PATH__: v.binPath };
+  const fill = { __OMP_BIN__: v.omp, __CLIENTS_PATH__: join(v.profileDir, "clients.json"), __PROFILE_DIR__: v.profileDir, __BIN_PATH__: v.binPath };
   let out = template.replace("__EXTRA_ENV__\n", () => extra);
   for (const [k, x] of Object.entries(fill)) out = out.split(k).join(xmlEscape(x));
   return out;
@@ -71,6 +71,17 @@ function writeIfChanged(path, text, mode) {
   writeFileSync(path, text, { mode });
   chmodSync(path, mode);
   return true;
+}
+
+/** The gateway's omp reads its broker token from <its profile>/auth-broker.token; that is a relative link to the vault's, so no env ever holds it. */
+const BROKER_LINK_TARGET = "../houge-vault/auth-broker.token";
+function ensureBrokerLink(gwDir, create) {
+  const link = join(gwDir, "auth-broker.token");
+  let st = null;
+  try { st = lstatSync(link); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (st === null) { if (create) symlinkSync(BROKER_LINK_TARGET, link); return create ? "created" : "would create"; }
+  if (st.isSymbolicLink() && readlinkSync(link) === BROKER_LINK_TARGET) return "present";
+  throw new Error(`${link} exists and is not a link to ${BROKER_LINK_TARGET}; move it aside (it was not touched) and rerun`);
 }
 
 /** Token created once with `wx` (never overwritten); clients.json created if absent from the token's hash. */
@@ -103,6 +114,7 @@ function main() {
   const dirs = { vault: join(root, "profiles", "houge-vault"), gateway: join(root, "profiles", "houge-gateway") };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true, mode: 0o700 });
   mkdirSync(o.agentsDir, { recursive: true });
+  console.log(`vault token link: ${ensureBrokerLink(dirs.gateway, true)}`);
   console.log(`credentials created: ${ensureCredentials(dirs.gateway).join(", ") || "none (already present)"}`);
   const installed = [];
   for (const name of ["vault", "gateway"]) {
