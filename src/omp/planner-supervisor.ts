@@ -159,7 +159,7 @@ export const KILLED_TEXT = "⏹ Stopped by /kill.";
 export const TIMEOUT_TEXT = "⏱ I ran out of time on this one. Here is what I had so far:";
 /** A turn whose model failure came from the auth gateway (ADR 0032 D11): the failure ref carries this suffix, the notice names the gateway. */
 export const GATEWAY_REF_SUFFIX = ":gateway";
-export const GATEWAY_FAILURE_TEXT = "⚠ My model gateway refused or failed the call. That turn could not run; send it again in a minute.";
+export const GATEWAY_FAILURE_TEXT = "⚠ My model gateway refused or failed the call. That turn did not finish.";
 export const PLANNER_EXIT_TEXT = "⚠ My runtime stopped unexpectedly. Nothing was retried; the ledger shows what ran.";
 export const MANIFEST_WAIT_MS = 15_000;
 export const START_WAIT_MS = 30_000;
@@ -936,9 +936,9 @@ export class PlannerSupervisor {
       if (how === "abort" && !turn.failure) turn.failure = { type: "planner_exit", ref: "agent_aborted" };
       // spec §3.5 (senior W6): a model error in pass 1 never enters retryNextLeg; the turn completes with pass 0's text
       // A8: only an error IN pass 1 (the continuation seen, pass 0 itself clean); else the ordinary retry-or-fail path
-      if (turn.sentBack && turn.continuationSeen && !turn.pass0Errored && turn.lastError !== undefined && !turn.failure && (turn.passes[0]?.final ?? "").trim().length > 0) { turn.continuationFailed = true; turn.lastError = undefined; break; }
+      if (turn.sentBack && turn.continuationSeen && !turn.pass0Errored && turn.lastError !== undefined && !turn.failure && (turn.passes[0]?.final ?? "").trim().length > 0) { this.noteGatewayFailure(turn, turn.lastError); turn.continuationFailed = true; turn.lastError = undefined; break; }
+      if (turn.lastError !== undefined) this.noteGatewayFailure(turn, turn.lastError); // also before a failure-set break (frame_idle after a gateway error)
       if (turn.failure || turn.lastError === undefined) break;
-      this.noteGatewayFailure(turn, turn.lastError);
       // an async-wait end is never omp's last word: no Houge retry may overlap the child's own work (codex final I2)
       if (turn.asyncWait) { turn.failure = { type: "model_error", ref: this.failRef(turn, classifyOmpError(turn.lastError)) }; break; }
       if (!(await this.retryNextLeg(turn, turn.lastError))) break;
@@ -1046,8 +1046,8 @@ export class PlannerSupervisor {
 
   /** A failed leg whose error text is the gateway's own: the turn's notice names the gateway, and the health check is asked once per leg. */
   private noteGatewayFailure(turn: Turn, error: string): void {
-    if (!isGatewayFailure(error, this.d.cfg)) return;
-    turn.gatewayFailed = true;
+    turn.gatewayFailed = isGatewayFailure(error, this.d.cfg); // follows the leg that ends the turn: a later provider failure clears it
+    if (!turn.gatewayFailed) return;
     try { this.d.onGatewayFailure?.(); } catch (e) { console.error(`planner supervisor: onGatewayFailure threw (${errorCode(e)})`); }
   }
 

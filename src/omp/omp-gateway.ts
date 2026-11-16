@@ -81,12 +81,12 @@ export function writeOneShotConfigFile(tmpDir: string): string {
 
 /**
  * True for the gateway's own failures, never a provider quota. False in `local`. Matches the host, the gateway's
- * `auth-gateway <status>:` reply, its `Unknown model:` reply, and ECONNREFUSED: outside `local` every provider routes
+ * `auth-gateway` replies (omp 18.19.0 bundle: `<status>[:]`, `returned empty body`, `stream failed`), `No credential available for provider`, its `Unknown model:` reply, and ECONNREFUSED: outside `local` every provider routes
  * to the gateway, so a refused connection on a model leg is the gateway (omp's real text names no host).
  */
 export function isGatewayFailure(text: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl">): boolean {
   if (cfg.logins === "local") return false;
   let host = "";
   try { host = new URL(cfg.gatewayUrl).host; } catch { /* unvalidated config: match the model reply only */ }
-  return (host.length > 0 && text.includes(host)) || /Unknown model:|auth-gateway \d{3}:|ECONNREFUSED/.test(text);
+  return (host.length > 0 && text.includes(host)) || /Unknown model:|auth-gateway\b|No credential available for provider|ECONNREFUSED/.test(text);
 }

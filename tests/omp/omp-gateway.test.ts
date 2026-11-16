@@ -87,6 +87,11 @@ describe("isGatewayFailure on the gateway's real error texts (captured 2026-11-1
     expect(isGatewayFailure(text, { ...cfg, logins: "staged" })).toBe(true);
     expect(isGatewayFailure(text, { ...cfg, logins: "local" })).toBe(false);
   });
+  // omp 18.19.0 bundle strings (pi-coding-agent dist/cli.js, the auth-gateway client), not captured live.
+  it.each(["auth-gateway returned empty body", "auth-gateway stream failed", "auth-gateway 502", "No credential available for provider kimi-code"])("names the bundle text %s in gateway, never in local", (text) => {
+    expect(isGatewayFailure(text, cfg)).toBe(true);
+    expect(isGatewayFailure(text, { ...cfg, logins: "local" })).toBe(false);
+  });
   it("does not claim a provider quota or a provider's own 401", () => {
     expect(isGatewayFailure("429 usage limit reached", cfg)).toBe(false);
     expect(isGatewayFailure("401 invalid_grant: please re-login", cfg)).toBe(false);
