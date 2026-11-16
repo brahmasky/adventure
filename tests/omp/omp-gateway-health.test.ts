@@ -125,14 +125,15 @@ const TOKEN = "test-gateway-token-0123456789";
 const gwCfg = () => resolveOmpConfig({ HOUGE_OMP_LOGINS: "gateway" });
 const model = (owned_by: string) => ({ id: `${owned_by}/m`, object: "model", owned_by, api: "x", display_name: "m", input_modalities: ["text"], context_length: 1, max_output_tokens: 1 });
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-interface Rig { providers: string[]; modelsStatus: number | "refused"; vaultStatus: number | "refused"; version: string; calls: string[]; auth: (string | null)[] }
+interface Rig { providers: string[]; modelsStatus: number | "refused"; vaultStatus: number | "refused"; version: string; calls: string[]; auth: (string | null)[]; vaultBody?: unknown; gwHealthzFails?: boolean; vaultVersion?: string; hang?: boolean }
 function rig(over: Partial<Rig> = {}): { r: Rig; fetchImpl: typeof fetch } {
   const r: Rig = { providers: ["anthropic", "openai-codex", "google-antigravity", "kimi-code"], modelsStatus: 200, vaultStatus: 200, version: "18.19.0", calls: [], auth: [], ...over };
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     const u = new URL(url); r.calls.push(`${u.port}${u.pathname}`);
     const h = new Headers(init?.headers); r.auth.push(h.get("authorization"));
-    if (u.port === "18765") { if (r.vaultStatus === "refused") throw new TypeError("fetch failed"); return r.vaultStatus === 200 ? json(200, { ok: true, version: r.version }) : json(r.vaultStatus, { error: "x" }); }
-    if (u.pathname === "/healthz") { if (r.modelsStatus === "refused") throw new TypeError("fetch failed"); return json(200, { ok: true, version: r.version }); }
+    if (r.hang) return new Promise<Response>((_res, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+    if (u.port === "18765") { if (r.vaultStatus === "refused") throw new TypeError("fetch failed"); return r.vaultStatus === 200 ? json(200, r.vaultBody ?? { ok: true, version: r.vaultVersion ?? r.version }) : json(r.vaultStatus, { error: "x" }); }
+    if (u.pathname === "/healthz") { if (r.modelsStatus === "refused") throw new TypeError("fetch failed"); return r.gwHealthzFails ? json(500, { error: "x" }) : json(200, { ok: true, version: r.version }); }
     if (r.modelsStatus === "refused") throw new TypeError("fetch failed");
     if (r.modelsStatus === 401) return json(401, { error: "unauthorized" });
     if (r.modelsStatus !== 200) return json(r.modelsStatus, { error: "boom" });
@@ -145,9 +146,9 @@ function writeToken(text = TOKEN): void {
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, `${text}\n`, { mode: 0o600 }); chmodSync(p, 0o600);
 }
-function monitor(fetchImpl: typeof fetch, over: { logins?: string; ompVersion?: () => string | null; now?: () => number; redact?: (v: string) => void } = {}): GatewayHealthMonitor {
+function monitor(fetchImpl: typeof fetch, over: { logins?: string; ompVersion?: () => string | null; now?: () => number; redact?: (v: string) => void; timeoutMs?: number } = {}): GatewayHealthMonitor {
   return new GatewayHealthMonitor({ store, cfg: resolveOmpConfig({ HOUGE_OMP_LOGINS: over.logins ?? "gateway" }), root, ompVersion: over.ompVersion ?? (() => "18.19.0"),
-    ...(over.redact ? { redact: over.redact } : {}), ...(over.now ? { now: over.now } : {}), fetchImpl });
+    ...(over.redact ? { redact: over.redact } : {}), ...(over.now ? { now: over.now } : {}), ...(over.timeoutMs !== undefined ? { timeoutMs: over.timeoutMs } : {}), fetchImpl });
 }
 const incident = (kind: string) => store.listOpenIncidents().find((i) => i.kind === kind);
 
@@ -273,6 +274,124 @@ describe("GatewayHealthMonitor", () => {
   });
 });
 
+describe("GatewayHealthMonitor edges (review round 1)", () => {
+  beforeEach(() => writeToken());
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([
+    ["a missing provider", { providers: ["anthropic", "openai-codex", "google-antigravity"] }],
+    ["a failing vault", { vaultStatus: 500 as const }]
+  ])("a degraded result (%s) is never reused: the next ensure checks again", async (_n, over) => {
+    const { r, fetchImpl } = rig(over); const m = monitor(fetchImpl);
+    await m.ensure(); const n = r.calls.length;
+    await m.ensure(); expect(r.calls.length).toBeGreaterThan(n);
+  });
+  it("a probe that never answers fails inside the timeout: unreachable, not a hung spawn", async () => {
+    const m = monitor(rig({ hang: true }).fetchImpl, { timeoutMs: 30 });
+    const h = await m.ensure();
+    expect(h).toMatchObject({ reachable: false, reason: "gateway unreachable" });
+    expect(m.refuses(h)).toBe(true);
+  });
+  it("a changed token invalidates a healthy cached result", async () => {
+    const { r, fetchImpl } = rig(); const m = monitor(fetchImpl);
+    await m.ensure(); const n = r.calls.length;
+    writeToken("test-gateway-token-ROTATED-9876543210");
+    await m.ensure(); expect(r.calls.length).toBeGreaterThan(n);
+    expect(r.auth.at(-1) === null || r.auth.includes("Bearer test-gateway-token-ROTATED-9876543210")).toBe(true);
+  });
+  it("a 403 is a rejected token", async () => {
+    expect(await checkGateway(gwCfg(), TOKEN, rig({ modelsStatus: 403 }).fetchImpl)).toMatchObject({ reachable: true, tokenAccepted: false, reason: "token rejected" });
+  });
+  it("a vault 200 whose body is not {ok:true} is not ok", async () => {
+    expect((await checkGateway(gwCfg(), TOKEN, rig({ vaultBody: { ok: false } }).fetchImpl)).vaultOk).toBe(false);
+    expect((await checkGateway(gwCfg(), TOKEN, rig({ vaultBody: {} }).fetchImpl)).vaultOk).toBe(false);
+  });
+  it("a vault body without a version is still ok (the vault's version is not the gateway's)", async () => {
+    expect((await checkGateway(gwCfg(), TOKEN, rig({ vaultBody: { ok: true } }).fetchImpl)).vaultOk).toBe(true);
+  });
+  it("the gateway's own /healthz version is the one compared: the vault's never stands in", async () => {
+    const { fetchImpl } = rig({ gwHealthzFails: true, vaultVersion: "18.99.0" });
+    const h = await checkGateway(gwCfg(), TOKEN, fetchImpl);
+    expect(h.version).toBeUndefined();
+    const m = monitor(fetchImpl, { ompVersion: () => "18.19.0" }); await m.ensure();
+    expect(kinds()).not.toContain("omp_gateway_version_skew");
+  });
+  it("skew is never evaluated for a gateway that cannot serve (unreachable or token rejected)", async () => {
+    const m = monitor(rig({ modelsStatus: 401, version: "18.99.0" }).fetchImpl, { ompVersion: () => "18.19.0" });
+    await m.ensure();
+    expect(kinds()).not.toContain("omp_gateway_version_skew");
+  });
+  it("skew is re-evaluated on a cache hit: omp upgraded after a healthy check", async () => {
+    let v: string | null = null;
+    const { r, fetchImpl } = rig(); const m = monitor(fetchImpl, { ompVersion: () => v });
+    await m.ensure(); expect(kinds()).toEqual([]);
+    v = "18.20.0"; const n = r.calls.length;
+    await m.ensure();
+    expect(r.calls.length).toBe(n); // still the cached result
+    expect(kinds()).toContain("omp_gateway_version_skew");
+  });
+  it("an open incident's reason follows the condition", async () => {
+    const { r, fetchImpl } = rig({ providers: ["anthropic", "openai-codex", "google-antigravity"] }); const m = monitor(fetchImpl);
+    await m.ensure(); expect(JSON.parse(incident("omp_gateway_down")!.detail_json!).reason).toBe("missing kimi-code");
+    r.modelsStatus = 401; await m.ensure(true);
+    expect(JSON.parse(incident("omp_gateway_down")!.detail_json!).reason).toBe("token rejected");
+    expect(store.listOpenIncidents().filter((i) => i.kind === "omp_gateway_down")).toHaveLength(1);
+  });
+  it("a missing token opens the token incident only, never omp_gateway_down", async () => {
+    rmSync(gatewayTokenPath(root, gwCfg()));
+    await monitor(rig().fetchImpl).ensure();
+    expect(kinds()).toEqual(["omp_gateway_token_missing"]);
+  });
+  it("a throwing redactor is not reported as a missing token", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try { await monitor(rig().fetchImpl, { redact: () => { throw new Error("boom"); } }).ensure(); } finally { spy.mockRestore(); }
+    expect(kinds()).not.toContain("omp_gateway_token_missing");
+  });
+  it("a rotated token is handed to redact once per distinct value", async () => {
+    const redact = vi.fn(); const m = monitor(rig().fetchImpl, { redact });
+    await m.ensure(); writeToken("test-gateway-token-ROTATED-9876543210"); await m.ensure(); await m.ensure(true);
+    expect(redact.mock.calls).toEqual([[TOKEN], ["test-gateway-token-ROTATED-9876543210"]]);
+  });
+  it("ensure fails closed when the check itself throws: an unreachable result, never null", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const m = monitor(rig().fetchImpl, { now: () => { throw new Error("clock"); } });
+      const h = await m.ensure();
+      expect(h).not.toBeNull(); expect(m.refuses(h)).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+  it("recovery: while not healthy a 60 s timer re-checks; healthy resolves the incident and stops it", async () => {
+    vi.useFakeTimers();
+    const { r, fetchImpl } = rig({ modelsStatus: "refused" }); const m = monitor(fetchImpl);
+    await m.ensure(); expect(kinds()).toContain("omp_gateway_down");
+    r.modelsStatus = 200;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(kinds()).toEqual([]); expect(m.last()?.reason).toBeUndefined();
+    const n = r.calls.length;
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(r.calls.length).toBe(n); // stopped
+  });
+  it("recovery: a still-down gateway is re-checked every 60 s, not faster", async () => {
+    vi.useFakeTimers();
+    const { r, fetchImpl } = rig({ modelsStatus: "refused" }); const m = monitor(fetchImpl);
+    await m.ensure(); const n = r.calls.length;
+    await vi.advanceTimersByTimeAsync(59_000); expect(r.calls.length).toBe(n);
+    await vi.advanceTimersByTimeAsync(2_000); expect(r.calls.length).toBeGreaterThan(n);
+    m.close();
+    const k = r.calls.length; await vi.advanceTimersByTimeAsync(180_000); expect(r.calls.length).toBe(k);
+  });
+  it("recovery: the timer is unref'd (it never keeps the daemon alive) and local never starts one", async () => {
+    const spy = vi.spyOn(globalThis, "setInterval");
+    try {
+      await monitor(rig({ modelsStatus: "refused" }).fetchImpl).ensure();
+      const t = spy.mock.results.at(-1)?.value as NodeJS.Timeout; expect(t.hasRef()).toBe(false);
+      const before = spy.mock.calls.length;
+      await monitor(rig({ modelsStatus: "refused" }).fetchImpl, { logins: "local" }).ensure();
+      expect(spy.mock.calls.length).toBe(before);
+    } finally { spy.mockRestore(); }
+  });
+});
+
 describe("gatewayLoginsLine (/status)", () => {
   const healthy = { reachable: true, tokenAccepted: true, providers: ["a", "b", "c", "d"], vaultOk: true, checkedAt: 1 };
   it("renders each mode", () => {
@@ -286,5 +405,13 @@ describe("gatewayLoginsLine (/status)", () => {
   it("the installed monitor is process-wide and replaceable", () => {
     const m = monitor(rig().fetchImpl); installGatewayMonitor(m);
     expect(gatewayMonitor()).toBe(m); installGatewayMonitor(null); expect(gatewayMonitor()).toBeNull();
+  });
+});
+
+describe("omp-turn-wiring comments (M-8)", () => {
+  it("STARTUP_CHECK_REF keeps its own doc comment", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../../src/core/omp-turn-wiring.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/\*\/\n\/\*\*[^\n]*\*\/\nconst GATEWAY_REFUSED_REF/);
   });
 });

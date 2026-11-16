@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterAll } from "vitest";
+import { afterAll, afterEach } from "vitest";
+import { gatewayGuardedFetch, resetGatewayFixture } from "./gateway-fixture.js";
 import { setDaemonDataDir } from "../../src/run/daemon-tmp.js";
 import { NO_OMP_BIN, STUB_MARKER } from "./omp-env.js";
 
@@ -76,21 +77,13 @@ afterAll(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-// The real auth gateway and vault live on fixed local ports (18766, 18765): no suite may reach them. A request to either gets a
-// healthy fixture, so the daemon's health monitor lets turns spawn; a suite that tests the monitor passes its own fetchImpl.
+// The real auth gateway and vault live on fixed local ports (18766, 18765): no suite may reach them, and the env overrides
+// that would move them are dropped so suite traffic cannot go to an operator's URL. A request to either port gets the
+// fixture (tests/helpers/gateway-fixture.ts): healthy by default, so the daemon's health monitor lets turns spawn; a suite
+// drives it down with setGatewayFixture, and one that tests the monitor itself passes its own fetchImpl.
+delete process.env.HOUGE_OMP_GATEWAY_URL;
+delete process.env.HOUGE_OMP_VAULT_URL;
 const realFetch = globalThis.fetch;
-if (!(realFetch as { hougeGatewayGuard?: boolean }).hougeGatewayGuard) {
-  const providers = ["anthropic", "openai-codex", "google-antigravity", "kimi-code"];
-  const guarded = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    let u: URL | null = null;
-    try { u = new URL(raw); } catch { /* relative or malformed: not ours */ }
-    if (u !== null && (u.hostname === "127.0.0.1" || u.hostname === "localhost") && (u.port === "18766" || u.port === "18765")) {
-      const body = u.pathname === "/v1/models" ? { object: "list", data: providers.map((p) => ({ id: `${p}/m`, owned_by: p })) } : { ok: true, version: "0.0.0-test" };
-      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
-    }
-    return realFetch(input, init);
-  }) as typeof fetch & { hougeGatewayGuard?: boolean };
-  guarded.hougeGatewayGuard = true;
-  globalThis.fetch = guarded;
-}
+globalThis.fetch = gatewayGuardedFetch(realFetch);
+afterEach(() => resetGatewayFixture());
+afterAll(() => { globalThis.fetch = realFetch; });

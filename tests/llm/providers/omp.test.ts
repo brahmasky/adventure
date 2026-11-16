@@ -7,6 +7,9 @@ import { OMP_ENV_VARS, resolveOmpConfig } from "../../../src/omp/omp-config.js";
 import { parseModelChain } from "../../../src/omp/model-string.js";
 import { LEG_EXIT_GRACE_MS, ompOneShotArgs, spawnOneShot } from "../../../src/llm/providers/omp.js";
 import { childTmpRoot } from "../../../src/run/daemon-tmp.js";
+import { GatewayHealthMonitor, installGatewayMonitor } from "../../../src/omp/omp-gateway-health.js";
+import { RunStore } from "../../../src/run/run-store.js";
+import { gatewayFixtureCalls, setGatewayFixture } from "../../helpers/gateway-fixture.js";
 import { recordingSink } from "../../helpers/llm-audit.js";
 import { maxLoopGap, slowVersionBin } from "../../helpers/event-loop.js";
 
@@ -399,5 +402,32 @@ describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
       expect(audit.attempts).toHaveLength(0);
       expect(existsSync(join(dir, "argv.log"))).toBe(false); // the fake omp never ran
     } finally { if (prev === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = prev; }
+  });
+
+  describe("with the daemon's gateway monitor installed (no hook passed)", () => {
+    let store: RunStore;
+    beforeEach(() => { store = RunStore.openInMemory(); });
+    afterEach(() => { installGatewayMonitor(null); store.close(); vi.unstubAllEnvs(); });
+    const install = (cfg: ReturnType<typeof setup>) => installGatewayMonitor(new GatewayHealthMonitor({ store, cfg, root: process.env.HOUGE_OMP_ROOT!, ompVersion: () => null }));
+
+    it("a missing client token opens omp_gateway_token_missing, and a present one resolves it", async () => {
+      const cfg = setup({ "*": { text: "ok" } }); install(cfg);
+      const empty = mkdtempSync(join(tmpdir(), "houge-omp-empty-root-"));
+      const real = process.env.HOUGE_OMP_ROOT!;
+      vi.stubEnv("HOUGE_OMP_ROOT", empty);
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      expect(store.listOpenIncidents().map((i) => i.kind)).toEqual(["omp_gateway_token_missing"]);
+      vi.stubEnv("HOUGE_OMP_ROOT", real);
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      expect(store.listOpenIncidents()).toEqual([]);
+    });
+
+    it("a leg that fails on the gateway runs the monitor's forced check; and a down gateway opens omp_gateway_down", async () => {
+      const cfg = setup({ "*": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" } }); install(cfg);
+      setGatewayFixture({ mode: "down" });
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks.slice(0, 1), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      await vi.waitFor(() => expect(store.listOpenIncidents().map((i) => i.kind)).toContain("omp_gateway_down"));
+      expect(gatewayFixtureCalls().some((c) => c.endsWith("/v1/models"))).toBe(true);
+    });
   });
 });

@@ -28,6 +28,8 @@ import { PLANNER_EXIT_TEXT } from "../../src/omp/planner-supervisor.js";
 import { RoleResolver } from "../../src/omp/role-resolver.js";
 import { NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
+import { gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
+import { setGatewayFixture } from "../helpers/gateway-fixture.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
 const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
@@ -132,6 +134,21 @@ async function stopWhen(controller: AbortController, done: () => boolean): Promi
 }
 
 describe("runTelegramDaemon", () => {
+  it("boots with a down gateway: omp_gateway_down is open before any turn, and the daemon still runs", async () => {
+    setGatewayFixture({ mode: "down" });
+    const store = RunStore.openInMemory();
+    const controller = new AbortController();
+    const root = projectRoot();
+    try {
+      const result = await runDaemon({ store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
+        llmAdapter: async (input) => okAnswer(input), telegramClient: { getUpdates: stopOnSecondPoll(controller), sendMessage: async () => ({ message_id: 1 }) } });
+      expect(result.cycles).toBeGreaterThanOrEqual(1);
+      expect(store.listOpenIncidents().map((i) => i.kind)).toContain("omp_gateway_down");
+      expect(gatewayMonitor()?.last()?.reachable).toBe(false); // the monitor the daemon built saw it down...
+      expect(gatewayMonitor()?.rechecking()).toBe(false);      // ...and its recovery timer was stopped at shutdown
+    } finally { store.close(); }
+  });
+
   it("loops over multiple poll batches, answering each turn, and records the heartbeat", async () => {
     const store = RunStore.openInMemory();
     const controller = new AbortController();
