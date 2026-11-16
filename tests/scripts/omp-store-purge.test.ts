@@ -198,7 +198,7 @@ describe("omp-store-purge", () => {
     });
     it("a marker that matches no pattern (kills: no markers, markers collected after the delete)", () => {
       const f = fixture();
-      const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[1], PLAIN) });
+      const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[1]!, PLAIN) });
       expect(r.code).toBe(1);
       noSecret(r.out);
     });
