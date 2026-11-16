@@ -92,6 +92,16 @@ describe("passes and the continuation (spec §3.5)", () => {
     h.emit({ type: "agent_end", aborted: true }); await sup.whenIdle();
     expect(outcome.failed).toHaveLength(0); expect(outcome.done[0]).toMatchObject({ text: "first answer" });
   });
+  it("a gateway error in pass 1 delivers pass 0 and still asks for the health check once (review M2)", async () => {
+    const onGatewayFailure = vi.fn();
+    const { session, h } = held(); const { store, sup, outcome } = harness(session, {}, { onGatewayFailure });
+    const run_id = createQueuedTurnRun(store); sup.submit(req(run_id)); await running(sup, h);
+    h.say("first answer"); sendBack(sup); h.emit({ type: "agent_start" });
+    h.say("", { stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" });
+    h.emit({ type: "agent_end" }); await sup.whenIdle();
+    expect(outcome.failed).toHaveLength(0); expect(outcome.done[0]).toMatchObject({ text: "first answer" });
+    expect(onGatewayFailure).toHaveBeenCalledTimes(1);
+  });
   it("A9: a turn_timeout in pass 1 delivers the complete pass 0 (never TIMEOUT_TEXT) and still records the halt", async () => {
     const { session, h } = held(); const { store, sup, outcome } = harness(session, { HOUGE_OMP_TURN_TIMEOUT_MS: "300" });
     const run_id = createQueuedTurnRun(store); sup.submit(req(run_id)); await running(sup, h);

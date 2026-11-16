@@ -860,9 +860,77 @@ describe("PlannerSupervisor — gateway failures are named and trigger the healt
     expect(onGatewayFailure).not.toHaveBeenCalled();
   });
 
-  it("a non-retryable model_error path names the gateway too (the other failure site)", () => {
+  it("the notice is the verbatim sentence plus 'That turn did not finish.'", () => {
+    expect(GATEWAY_FAILURE_TEXT).toBe("⚠ My model gateway refused or failed the call. That turn did not finish.");
     expect(plannerFailureText("model_error", "other:gateway")).toBe(GATEWAY_FAILURE_TEXT);
     expect(plannerFailureText("model_error", "other")).toBe("I hit an error on that one: other");
+  });
+
+  // Review I1: the mark follows the leg that ends the turn.
+  const three = () => fakeRoles({ default: ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-4-6", "kimi-code/k3"] });
+  const walking = (texts: string[]) => { let n = 0; return fakeSession({ onPrompt: (_t, e) => { e({ type: "turn_start" }); e({ type: "error", error: texts[Math.min(n++, texts.length - 1)]! }); e({ type: "agent_end" }); } }); };
+  it("a gateway leg then provider quota legs: the turn is quota, no gateway mark or notice, the hook fired once for the earlier leg", async () => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(walking([REFUSED, "429 usage limit reached"]), {}, { roles: three(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    const f = failedOf(outcome, run_id)!;
+    expect(f).toMatchObject({ error_type: "no_planner_leg", error_ref: "quota" });
+    expect(plannerFailureText(f.error_type as "no_planner_leg", f.error_ref)).not.toContain("gateway");
+    expect(onGatewayFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("provider quota legs then a gateway leg: the turn is named a gateway failure", async () => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(walking(["429 usage limit reached", "429 usage limit reached", REFUSED]), {}, { roles: three(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "no_planner_leg", error_ref: "transport:gateway" });
+    expect(onGatewayFailure).toHaveBeenCalledTimes(1);
+  });
+
+  // Review I2: the hook is per failed leg; each failure site carries the mark; a throwing hook never breaks the turn.
+  it("three refused legs call the hook three times (per leg, not per turn)", async () => {
+    const onGatewayFailure = vi.fn();
+    const { store, sup, outcome } = harness(walking([REFUSED]), {}, { roles: three(), onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_ref: "transport:gateway" });
+    expect(onGatewayFailure).toHaveBeenCalledTimes(3);
+  });
+
+  it("a non-retryable gateway error (auth-gateway 500) ends model_error with the mark", async () => {
+    const { store, sup, outcome } = harness(failing('auth-gateway 500: {"error":"internal error"}'), {}, { onGatewayFailure: vi.fn() }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "model_error", error_ref: "other:gateway" });
+  });
+
+  it("an async-wait end after a gateway error ends model_error with the mark", async () => {
+    const session = fakeSession({ onPrompt: (_t, e) => { e({ type: "turn_start" }); e({ type: "error", error: REFUSED }); e({ type: "agent_end", isTerminal: false, yielded: true, awaitingAsyncWork: true }); } });
+    const { store, sup, outcome } = harness(session, { HOUGE_OMP_FRAME_IDLE_MS: "60000" }, { onGatewayFailure: vi.fn() }); const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "model_error", error_ref: "transport:gateway" });
+  });
+
+  it("a throwing hook never breaks the turn: it still fails, named, with the throw logged", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const { store, sup, outcome } = harness(failing(REFUSED), {}, { roles: roles(), onGatewayFailure: () => { throw new Error("boom"); } }); const run_id = createQueuedTurnRun(store);
+      sup.submit(req(run_id)); await sup.whenIdle();
+      expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "no_planner_leg", error_ref: "transport:gateway" });
+      expect(err.mock.calls.some((c) => String(c[0]).includes("onGatewayFailure threw"))).toBe(true);
+    } finally { err.mockRestore(); }
+  });
+
+  // Review M2: a gateway error that ends the turn some other way still asks for the health check.
+  it("a gateway error followed by silence (frame_idle) calls the hook once", async () => {
+    const onGatewayFailure = vi.fn();
+    const session = fakeSession({ onPrompt: (_t, e) => { e({ type: "turn_start" }); e({ type: "error", error: REFUSED }); } });
+    const { store, sup, outcome } = harness(session, { HOUGE_OMP_FRAME_IDLE_MS: "1000" }, { onGatewayFailure }); const run_id = createQueuedTurnRun(store);
+    vi.useFakeTimers(FAKE_CLOCK);
+    try {
+      sup.submit(req(run_id)); await untilState(sup, "RUNNING"); await vi.advanceTimersByTimeAsync(1500);
+    } finally { vi.useRealTimers(); }
+    await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "frame_idle" });
+    expect(onGatewayFailure).toHaveBeenCalledTimes(1);
   });
 });
 

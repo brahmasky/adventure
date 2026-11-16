@@ -77,6 +77,15 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     expect(calls).toBe(1);
   });
 
+  it("two refused legs call onGatewayFailure twice (per leg, not per call)", async () => {
+    const errorMessage = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
+    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "", stopReason: "error", errorMessage }, "*": { text: "third leg" } });
+    let calls = 0;
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    expect(r).toMatchObject({ ok: true, answer: "third leg" });
+    expect(calls).toBe(2);
+  });
+
   it("a provider quota failure never calls onGatewayFailure", async () => {
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" }, "kimi-code/k3": { text: "from kimi" } });
     let calls = 0;
@@ -85,7 +94,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   });
 
   it("a throwing onGatewayFailure never changes the call's outcome", async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect." }, "kimi-code/k3": { text: "from kimi" } });
+    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" }, "kimi-code/k3": { text: "from kimi" } });
     const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
   });
