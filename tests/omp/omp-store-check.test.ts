@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -79,18 +79,31 @@ describe("checkPlannerStore", () => {
     writeFileSync(join(root, "profiles", "houge", ".env"), "X=1");
     expect(checkPlannerStore(staged, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } });
   });
-  it("a chmod-000 agent dir is unreadable, not ok 0/0 (fail closed)", () => {
+  // A self-referencing symlink makes stat fail with ELOOP at exactly one path, so each test reaches one stat site only.
+  it("an unstatable agent.db is unreadable (DB stat site alone)", () => {
+    mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
+    symlinkSync(dbPath(), dbPath());
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+  });
+  it.each(["", "agent"])("an unstatable %j/.env is unreadable (.env stat site alone, DB absent)", (sub) => {
+    const dir = join(root, "profiles", "houge", sub);
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(join(dir, ".env"), join(dir, ".env"));
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+  });
+  it("a chmod-000 agent dir is unreadable, not ok 0/0", () => {
     makeDb([["a", "anthropic", null]]);
     const dir = join(root, "profiles", "houge", "agent");
     chmodSync(dir, 0o000);
     try { expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" }); }
     finally { chmodSync(dir, 0o755); }
   });
-  it("a chmod-000 profile dir (the .env probe) is unreadable", () => {
-    makeDb();
-    const dir = join(root, "profiles", "houge");
+  it("staged with an unreadable store is unreadable, not ok", () => {
+    makeDb([], null);
+    expect(checkPlannerStore(staged, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+    const dir = join(root, "profiles", "houge", "agent");
     chmodSync(dir, 0o000);
-    try { expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" }); }
+    try { expect(checkPlannerStore(staged, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" }); }
     finally { chmodSync(dir, 0o755); }
   });
   it("counts mcp_oauth: exactly and case-sensitively", () => {
