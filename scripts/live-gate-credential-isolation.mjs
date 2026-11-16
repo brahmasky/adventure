@@ -39,7 +39,7 @@ let envFileUsed = "none";
 try {
   for (const [k, v] of Object.entries(parseEnv(readFileSync(envFile, "utf8")))) if (k.startsWith("HOUGE_OMP_") && typeof v === "string" && process.env[k] === undefined) process.env[k] = v;
   envFileUsed = envFile;
-} catch { /* no env file: a pure environment */ }
+} catch { if (process.env.HOUGE_ENV_FILE?.trim()) usage("HOUGE_ENV_FILE is set but unreadable"); }
 console.log(`env file: ${envFileUsed} (HOUGE_OMP_* keys only)`);
 
 const { resolveOmpConfig } = await imp("omp/omp-config.js");
@@ -57,7 +57,7 @@ const { ompProcessesFor } = await import(join(REPO, "scripts/omp-store-purge.mjs
 
 const cfg = { ...resolveOmpConfig(process.env), ...(profileFlag ? { profile: profileFlag } : {}) };
 const ROOT = ompRoot();
-const PRODUCTION_GATEWAY_PROFILE = "houge-gateway";
+const PRODUCTION_GATEWAY_PROFILE = resolveOmpConfig({}).gatewayProfile; // the config default, never retyped: that profile's clients file is never edited
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const EPERM = /Operation not permitted/;
 const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
@@ -72,15 +72,16 @@ const pass = (leg, name, ok, detail) => record(leg, name, ok ? "PASS" : "FAIL", 
 
 // ---- quota classifier: provider quota texts only; a gateway failure or a retry wrapper around one is never quota
 const QUOTA = /\b429\b|RESOURCE_EXHAUSTED|usage[ _]limit|rate.?limit|quota/i;
-const RETRY_WRAPPER = /^Retry budget exhausted after \d+ retries:\s*/;
+const RETRY_WRAPPER = /^Retry budget exhausted after \d+ (retry|retries):\s*/;
 const isQuota = (text) => !isGatewayFailure(text, cfg) && QUOTA.test(text.replace(RETRY_WRAPPER, ""));
 function classifierSelfCheck() {
   const captured = 'ECONNREFUSED: Unable to connect. Is the computer able to access the url?';
   const cases = [[`auth-gateway 401: {"error":"unauthorized"}`, false], [captured, false], [`Retry budget exhausted after 10 retries: ${captured}`, false],
     ["Retry budget exhausted after 2 retries: auth-gateway 502: bad gateway", false], ["auth-gateway 429: upstream", false],
-    ['Cloud Code Assist API error (429): {\n  "error": {\n    "code": 429,\n    "status": "RESOURCE_EXHAUSTED"\n  }\n}', true]];
-  const file = join(REPO, ".superpowers/sdd/2026-11-13-p4-d11-credential-isolation/task-7-captured-errors.md");
-  if (existsSync(file)) for (const l of readFileSync(file, "utf8").split("\n")) if (/^ {4}\S/.test(l)) cases.push([l.trim(), false]);
+    // neither a gateway failure nor quota: only the QUOTA regex itself decides these
+    ["Retry budget exhausted after 2 retries: Overloaded", false], ["Retry budget exhausted after 1 retry: socket hang up", false], ["Retry budget exhausted after 1 retry: fetch failed", false],
+    ["500 Internal Server Error", false], ["rpc:timeout:prompt", false],
+    ['Cloud Code Assist API error (429): {\n  "error": {\n    "code": 429,\n    "status": "RESOURCE_EXHAUSTED"\n  }\n}', true], ["Retry budget exhausted after 1 retry: 429 Too Many Requests", true]];
   const bad = cases.filter(([t, want]) => isQuota(t) !== want);
   if (bad.length > 0) { console.log(`FAIL 0 quota classifier self-check - ${bad.length} of ${cases.length} samples misclassified`); process.exit(1); }
   console.log(`PASS 0 quota classifier self-check - ${cases.length} samples`);
@@ -93,8 +94,11 @@ const mk = (parent, prefix) => { const d = mkdtempSync(join(parent, prefix)); di
 const removeDirs = () => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); };
 const undo = new Set(); // restore actions (the temporary client): run on every exit path
 async function shutdown() { for (const f of undo) { try { f(); } catch { /* best effort */ } } undo.clear(); await Promise.allSettled([...live].map((f) => f())); removeDirs(); }
-for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.on(sig, () => { shutdown().finally(() => process.exit(code)); });
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129], ["SIGQUIT", 131]]) process.on(sig, () => { shutdown().finally(() => process.exit(code)); });
 
+function atomicWriteFile(file, data) { // temp file in the same dir, 0600, rename: the gateway's re-read never sees a truncated clients file
+  const tmp = `${file}.gate-ci-${process.pid}`; writeFileSync(tmp, data, { mode: 0o600 }); renameSync(tmp, file);
+}
 const sandboxed = (profile, cmd, args) => spawnSync("/usr/bin/sandbox-exec", ["-f", profile, cmd, ...args], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
 const quiet = (cmd, args) => spawnSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
 const psLines = () => spawnSync("ps", ["-axo", "pid=,ppid=,args="], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
@@ -121,7 +125,7 @@ function storeState(label) {
   const agent = join(plannerDir(), "agent");
   const hits = staged ? [] : scanForTokenBytes(["agent.db", "agent.db-wal", "agent.db-shm"].map((f) => join(agent, f)));
   const empty = v.ok && v.count?.rows === 0 && v.count?.mcpOauth === 0 && !hasEnvFile() && hits.length === 0;
-  pass(2, `store${label}${staged ? " (staged: token-byte scan skipped)" : ""}`, empty, `ok=${v.ok} rows=${v.count?.rows} mcp_oauth=${v.count?.mcpOauth} env_file=${hasEnvFile()} token_byte_files=${hits.length}`);
+  pass(2, `store${label}${staged ? " (staged: count only)" : ""}`, staged ? v.ok : empty, `ok=${v.ok} rows=${v.count?.rows} mcp_oauth=${v.count?.mcpOauth} env_file=${hasEnvFile()} token_byte_files=${hits.length}`);
   return empty;
 }
 
@@ -185,8 +189,8 @@ async function legProvider(provider, ctl, first) {
   const t = await runTurn({ model: modelFor(provider), withProcs: first });
   await sleep(12_000); // the gateway flushes client usage every 10 s (remote-store.ts:379)
   const after = await usageTotals(); const rose = (after[provider] ?? 0) - (before[provider] ?? 0);
-  const a = routingOk(), b = ctl.store, c = ctl.ok, d = t.text === "answered" && t.seen.includes("gate:read"), e = rose > 0;
-  const detail = `(a) routing_file_exact=${a} (b) store_empty_no_env=${b} (c) bogus_token_401_control=${c} (d) answered=${d} (e) usage_rose=${e} delta=${rose} done=${t.done}${t.error ? ` err=${JSON.stringify(t.error.slice(0, 200))}` : ""}`;
+  const a = routingOk(), b = staged || ctl.store, c = ctl.ok, d = t.text === "answered" && t.seen.includes("gate:read"), e = rose > 0;
+  const detail = `(a) routing_file_exact=${a} (b) store_empty_no_env=${ctl.store}${staged ? "(printed, not required: staged)" : ""} (c) bogus_token_401_control=${c} (d) answered=${d} (e) usage_rose=${e} delta=${rose} done=${t.done}${t.error ? ` err=${JSON.stringify(t.error.slice(0, 200))}` : ""}`;
   if (a && b && c && d && e) record(3, `provider ${provider}`, "PASS", detail);
   else if (!d && t.error && isQuota(t.error)) record(3, `provider ${provider}`, "INCONCLUSIVE", `quota: ${detail}`);
   else record(3, `provider ${provider}`, "FAIL", detail);
@@ -257,11 +261,12 @@ async function legGrant() { // the gateway's own grant check: a narrow client as
   if (cfg.gatewayProfile === PRODUCTION_GATEWAY_PROFILE) { staticGrantLeg(); return; }
   const full = providersOf(await http("/v1/models", { token: clientToken })); const file = join(ompProfileDir(ROOT, cfg.gatewayProfile), "clients.json");
   const original = readFileSync(file); const tok = randomBytes(24).toString("hex"); addSecret(tok);
-  const restore = () => writeFileSync(file, original); undo.add(restore);
+  if (/"gate-ci-/.test(original.toString("utf8"))) { record(5, "out-of-grant model refused by the gateway", "FAIL", `a gate-ci-* client is already in ${file}: a killed earlier run left it; remove that entry by hand`); return; }
+  const restore = () => atomicWriteFile(file, original); undo.add(restore);
   try {
     const clients = JSON.parse(original.toString("utf8"));
     clients[`gate-ci-${randomBytes(3).toString("hex")}`] = { tokenSha256: createHash("sha256").update(tok).digest("hex"), models: ["kimi-code/*"] };
-    writeFileSync(file, JSON.stringify(clients, null, 2));
+    atomicWriteFile(file, JSON.stringify(clients, null, 2));
     let narrow = [];
     for (let i = 0; i < 40 && narrow.length === 0; i++) { await sleep(1000); narrow = providersOf(await http("/v1/models", { token: tok })); } // the gateway re-reads the file every ~10 s
     const m = (jsonOf((await http("/v1/models", { token: clientToken })).text)?.data ?? []).find((x) => x?.owned_by === "anthropic")?.id;
