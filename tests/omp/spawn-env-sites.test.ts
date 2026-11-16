@@ -9,7 +9,9 @@ const sources = [...walk(join(ROOT, "src")).filter((f) => f.endsWith(".ts")), ..
 
 // Files naming "--profile" that do not spawn omp with a Houge env. One line of reason each.
 const ALLOW: Record<string, string> = {
-  "scripts/live-gate-omp.mjs": "a `ps` line filter for planner processes; spawns nothing with --profile"
+  "scripts/live-gate-omp.mjs": "a `ps` line filter for planner processes; spawns nothing with --profile",
+  "scripts/omp-store-purge.mjs": "parses its own `--profile` flag and matches it in `ps` lines; opens the store file, spawns no omp",
+  "scripts/live-gate-credential-isolation.mjs": "parses its own `--profile` flag naming the planner profile; spawns no omp with `--profile` itself (its probes are sandbox-exec, ps and `omp --version`)"
 };
 
 describe("omp spawn sites — every omp spawn builds its env through ompChildEnv (the gateway token reaches the child)", () => {
