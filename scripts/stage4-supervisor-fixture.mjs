@@ -100,6 +100,10 @@ export function mkSupervisor(d, store, opts = {}) {
   store.claimSessionSeed("42"); store.promotePlannerSession("42");
   const data = mkdtempSync(join(tmpdir(), "hsv-")); // short: the bridge socket path must fit sun_path (104 bytes)
   dataDirs.add(data);
+  // The supervisor pins ctx.ompRoot to ompRoot() (one root for the store check and the child): point ompRoot() at this fixture's dir, never the real ~/.omp.
+  const savedRoot = process.env.HOUGE_OMP_ROOT;
+  process.env.HOUGE_OMP_ROOT = join(data, ".omp");
+  cleanups.push(() => { if (savedRoot === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = savedRoot; }); // cleanup() runs these last-in first-out
   let sup;
   cleanups.push(async () => { try { await sup?.shutdown(); } finally { rmSync(data, { recursive: true, force: true }); dataDirs.delete(data); } }); // registered before construction: a constructor throw still removes the dir
   const outcome = opts.outcome ?? sink(store);
