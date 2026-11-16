@@ -15,8 +15,9 @@ const TOKEN_B = "ya29." + "Zz9Yy8Xx7W".repeat(3);
 const PLAIN = "plainsecretvalue-0123456789"; // matches no TOKEN_PATTERN: only a marker can catch it
 const SECRETS = [TOKEN_A, TOKEN_B, "refresh-secret-value-0123456789", "codex-refresh-secret-abcdefghij", PLAIN];
 const MARKERS = SECRETS.map((s) => s.slice(0, 16));
-const probes = (over: Record<string, unknown> = {}) => ({ psLines: () => [], lsofPids: () => [], daemonRunning: () => false, ...over });
-const OMP_LINE = "77 1 /Users/p/.bun/bin/omp --profile houge --mode rpc";
+const SELF = `${process.pid} ${process.ppid} node /w/scripts/omp-store-purge.mjs --profile houge --yes`;
+const probes = (over: Record<string, unknown> = {}) => ({ psLines: () => [SELF], lsofPids: () => [], daemonRunning: () => false, ...over });
+const OMP_LINE = "77 1 bun /Users/p/.bun/bin/omp --profile houge --mode rpc";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -48,21 +49,34 @@ const run = (f: { root: string }, args: string[], over: Record<string, unknown> 
 const noSecret = (out: string) => { for (const s of [...SECRETS, ...MARKERS, "sk-ant", "ya29"]) expect(out).not.toContain(s); };
 
 describe("ompProcessesFor", () => {
-  it("matches only omp commands with the whole-word profile: vault, gateway, the script itself and its parents never match", () => {
-    const lines = [
-      "1 0 /Users/p/.bun/bin/omp --profile houge-vault auth-broker serve",
-      "2 0 omp --profile houge-gateway auth-gateway serve",
-      "3 0 omp --profile houge --mode rpc",
-      "4 0 /x/node_modules/@oh-my-pi/pi-coding-agent/cli.js --profile=houge",
-      `${process.pid} ${process.ppid} node scripts/omp-store-purge.mjs --profile houge --yes`,
-      `${process.ppid} 1 /bin/zsh -c node /w/scripts/omp-store-purge.mjs --profile houge`,
-      "9 1 aws s3 ls --profile houge"
+  const self = `${process.pid} ${process.ppid} node /w/scripts/omp-store-purge.mjs --profile houge --yes`;
+  it("matches the command position of real omp shapes; vault, gateway, the script, its wrappers and look-alikes never match", () => {
+    const hit = [
+      "3 1 /Users/p/.bun/bin/omp --profile houge --mode rpc",
+      "4 1 bun /Users/p/.bun/bin/omp --profile houge --mode rpc --config /x",
+      "5 1 bun /Users/p/.bun/bin/omp --profile=houge",
+      "6 1 /usr/bin/sandbox-exec -f /x/planner.sb /Users/p/.bun/bin/omp --profile houge --mode rpc",
+      "7 1 /usr/bin/sandbox-exec -f /x/planner.sb bun /Users/p/.bun/bin/omp --profile houge --mode rpc",
+      "8 1 node /usr/local/bin/omp --profile houge",
+      "9 1 env FOO=bar -i /Users/p/.bun/bin/omp --profile houge",
+      "10 1 bun /x/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js --profile houge"
     ];
-    expect(ompProcessesFor("houge", lines)).toEqual([lines[2], lines[3]]);
+    const miss = [
+      "23083 1 bun /Users/p/.bun/bin/omp --profile houge-vault auth-broker serve --bind=127.0.0.1:18765",
+      "49570 1 bun /Users/p/.bun/bin/omp --profile houge-gateway auth-gateway serve",
+      `100 1 /bin/zsh -c pgrep -fl omp && node /w/scripts/omp-store-purge.mjs --profile houge --yes`,
+      "101 1 node /w/scripts/omp-store-purge.mjs --profile houge",
+      "102 1 aws s3 ls --profile houge",
+      "103 1 vim omp --profile houge"
+    ];
+    expect(ompProcessesFor("houge", [self, ...hit, ...miss])).toEqual(hit);
   });
-  it("drops the script's own pid and its ancestors even when they look like omp", () => {
-    const lines = [`50 40 omp --profile houge`, `40 1 omp --profile houge`, `30 1 omp --profile houge`];
-    expect(ompProcessesFor("houge", lines, 50)).toEqual([lines[2]]);
+  it("skips only the script's own pid: an omp ancestor on the profile still refuses", () => {
+    const lines = [`${process.pid} 40 node purge.mjs --profile houge`, `40 1 bun /u/.bun/bin/omp --profile houge`, `30 1 bun /u/.bun/bin/omp --profile houge`];
+    expect(ompProcessesFor("houge", lines, process.pid)).toEqual([lines[1], lines[2]]);
+  });
+  it("throws when the ps output does not contain the script's own pid (empty, unparseable, truncated)", () => {
+    for (const lines of [[], ["garbage"], ["3 1 omp --profile houge-vault"]]) expect(() => ompProcessesFor("houge", lines, process.pid)).toThrow(/own pid/);
   });
 });
 
@@ -89,6 +103,9 @@ describe("probes fail closed (recorded exec outputs)", () => {
     expect(() => p(ex(0, "")).lsofPids(f.files)).toThrow();
     expect(() => p(ex(2, "", "boom")).lsofPids(f.files)).toThrow();
     expect(() => p(ex(null, "", "", Object.assign(new Error("t"), { code: "ETIMEDOUT" }))).lsofPids(f.files)).toThrow();
+    const seen: string[] = [];
+    makeProbes(((file: string) => { seen.push(file); return { status: 1, stdout: "", stderr: "" }; }) as never).lsofPids(f.files);
+    expect(seen).toEqual(["/usr/sbin/lsof"]);
   });
   it("ps: any failure throws; absolute binaries and a 10 s timeout on every call", () => {
     const calls: Array<[string, string[], { timeout: number }]> = [];
@@ -154,7 +171,7 @@ describe("omp-store-purge", () => {
     const f = fixture();
     const before = readFileSync(f.db);
     const cases: Array<[Record<string, unknown>, RegExp]> = [
-      [{ psLines: () => [OMP_LINE] }, /process.*\b77\b/],
+      [{ psLines: () => [SELF, OMP_LINE] }, /process.*\b77\b/],
       [{ lsofPids: () => ["4242"] }, /4242/],
       [{ daemonRunning: () => true }, /daemon/]
     ];
@@ -215,10 +232,17 @@ describe("omp-store-purge", () => {
     });
   });
 
-  it("an unexpected error after the refusals exits 4, distinct from a leftover (1) and a refusal (3)", () => {
+  it("an unexpected error exits 4 and says whether it failed before or after the DELETE", () => {
     const f = fixture();
-    const r = run(f, ["--yes"], {}, { afterPurge: () => { throw new Error("hook broke"); } });
-    expect(r.code).toBe(4);
+    const after = run(f, ["--yes"], {}, { afterPurge: () => { throw new Error("hook broke"); } });
+    expect(after.code).toBe(4);
+    expect(after.out).toMatch(/after the DELETE/);
+    expect(rowCount(f.db)).toBe(0);
+    const g = fixture();
+    const d = new DatabaseSync(g.db); d.exec("DROP TABLE auth_credentials; CREATE TABLE other (x)"); d.close();
+    const before = run(g, ["--yes"]);
+    expect(before.code).toBe(4);
+    expect(before.out).toMatch(/before the DELETE/);
   });
 
   it("an already-empty store says verification was pattern-only", () => {

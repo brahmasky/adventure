@@ -18,22 +18,31 @@ import { ompRoot } from "../dist/omp/omp-gateway.js";
 const PROFILE_RE = /^[a-z][a-z0-9-]*$/;
 
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(.*)$/;
-const isOmp = (args) => {
-  const argv0 = args.split(/\s+/)[0] ?? "";
-  return basename(argv0) === "omp" || args.includes("@oh-my-pi/");
-};
+const INTERPRETERS = new Set(["bun", "node", "env"]);
+/** The command a ps line runs, by position only: argv[0], unwrapping `sandbox-exec -f|-p|-D <x>` and an interpreter
+ *  (`bun`, `node`, `env` plus its VAR=value and flag arguments). `omp` elsewhere in the line (a `zsh -c` wrapper) is not the command. */
+function commandOf(args) {
+  const t = args.trim().split(/\s+/);
+  let i = 0;
+  for (let hops = 0; hops < 6 && i < t.length; hops++) {
+    const b = basename(t[i]);
+    if (b === "sandbox-exec") { i++; while (/^-[fpD]$/.test(t[i] ?? "")) i += 2; } else if (INTERPRETERS.has(b)) {
+      i++; while (i < t.length && (t[i].startsWith("-") || (b === "env" && /^\w+=/.test(t[i])))) i++;
+    } else break;
+  }
+  return t[i] ?? "";
+}
+const isOmp = (args) => { const c = commandOf(args); return basename(c) === "omp" || c.includes("/@oh-my-pi/"); };
 
-/** ps `pid ppid args` lines for an omp command (basename argv0 `omp`, or a path under @oh-my-pi/) carrying the whole-word
- *  `--profile <profile>` / `--profile=<profile>`. The script's own pid and its ancestors are never returned; houge-vault
- *  and houge-gateway never match houge. */
+/** ps `pid ppid args` lines whose command (see commandOf) is omp and which carry the whole-word `--profile <profile>` /
+ *  `--profile=<profile>`. Only the script's own pid is skipped (an omp ancestor on the profile refuses). Throws unless the
+ *  script's own pid is in the listing: a ps output that cannot see us cannot be trusted. houge-vault / houge-gateway never match. */
 export function ompProcessesFor(profile, psLines, selfPid = process.pid) {
   if (!PROFILE_RE.test(profile)) throw new Error(`invalid profile: ${JSON.stringify(profile)}`);
   const re = new RegExp(String.raw`--profile[= ]${profile}(\s|$)`);
   const rows = psLines.map((line) => ({ line, m: PS_LINE.exec(line) })).filter((r) => r.m);
-  const ppidOf = new Map(rows.map((r) => [Number(r.m[1]), Number(r.m[2])]));
-  const skip = new Set();
-  for (let pid = selfPid; pid && !skip.has(pid); pid = ppidOf.get(pid)) skip.add(pid);
-  return rows.filter((r) => !skip.has(Number(r.m[1])) && isOmp(r.m[3]) && re.test(r.m[3])).map((r) => r.line);
+  if (!rows.some((r) => Number(r.m[1]) === selfPid)) throw new Error("ps output does not list the script's own pid");
+  return rows.filter((r) => Number(r.m[1]) !== selfPid && isOmp(r.m[3]) && re.test(r.m[3])).map((r) => r.line);
 }
 
 export function parseArgs(argv) {
@@ -125,11 +134,12 @@ function collectMarkers(db) {
   return [...markers];
 }
 
-function purge(path) {
+function purge(path, state) {
   const db = new DatabaseSync(path);
   try {
     db.exec("PRAGMA busy_timeout = 3000");
     const markers = collectMarkers(db);
+    state.deleteStarted = true;
     db.exec("DELETE FROM auth_credentials");
     db.exec("VACUUM");
     const cp = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
@@ -148,9 +158,9 @@ function verify(path, markers, checkpointBusy) {
   return left;
 }
 
-function execute(o, path, counts, hooks) {
+function execute(path, counts, hooks, state) {
   const out = [];
-  const { markers, checkpointBusy } = purge(path);
+  const { markers, checkpointBusy } = purge(path, state);
   hooks.afterPurge?.();
   const left = verify(path, markers, checkpointBusy);
   if (left.length) return { code: 1, out: left.map((l) => `LEFTOVER: ${l}`) };
@@ -168,14 +178,18 @@ export function runPurgeWith(argv, env, probes, hooks) {
   if (!existsSync(path)) return { code: 3, out: `REFUSED: no store at ${path} (check --profile and HOUGE_OMP_ROOT)` };
   const why = refusal(o.profile, agentFiles(path), probes);
   if (why) return { code: 3, out: [...out, `REFUSED: ${why}`].join("\n") };
+  const state = { deleteStarted: false };
   try {
     const counts = providerCounts(path);
     for (const c of counts) out.push(`  ${c.provider}: ${c.n}`);
     out.push(`total rows: ${counts.reduce((a, c) => a + Number(c.n), 0)}`);
     if (!o.yes) return { code: 0, out: [...out, "dry run: no rows changed (pass --yes to hard-delete)"].join("\n") };
-    const r = execute(o, path, counts, hooks);
+    const r = execute(path, counts, hooks, state);
     return { code: r.code, out: [...out, ...r.out].join("\n") };
-  } catch (e) { return { code: 4, out: [...out, `ERROR: ${e.message}`].join("\n") }; }
+  } catch (e) {
+    const when = state.deleteStarted ? "after the DELETE started: re-run --yes to finish and verify" : "before the DELETE: nothing was changed";
+    return { code: 4, out: [...out, `ERROR ${when}: ${e.message}`].join("\n") };
+  }
 }
 export const runPurge = (argv, env = process.env, probes = defaultProbes) => runPurgeWith(argv, env, probes, {});
 
