@@ -66,16 +66,16 @@ reach a real omp. The defaults below are copied from `src/omp/omp-config.ts`.
 | Variable | Default | Purpose | Pinned in tests |
 |----------|---------|---------|-----------------|
 | `HOUGE_OMP_BIN` | `omp` | The omp binary. Give the daemon an absolute path, because launchd runs it on a restricted PATH. | yes |
-| `HOUGE_OMP_PROFILE` | `houge` | `--profile` for every spawn; never the default profile. The OAuth store lives at `~/.omp/profiles/houge`, which is a secret path ([ADR 0015 amendment](../decisions/0015-secrets-firewall.md)). | yes |
+| `HOUGE_OMP_PROFILE` | `houge` | `--profile` for every spawn; never the default profile. The planner's own store at `~/.omp/profiles/houge` holds no model login since 2026-11-13 (D11 closed, [ADR 0032](../decisions/0032-omp-runtime-consolidated.md) 5.1 m): the logins live in the vault profile, and all of `~/.omp` is a secret path ([ADR 0015 amendment](../decisions/0015-secrets-firewall.md)). | yes |
 | `HOUGE_OMP_SANDBOX` | `1` | `0` runs the planner without `sandbox-exec` (tests only). With `1`, a missing `sandbox-exec` or a profile that fails to render stops the planner and opens incident `sandbox_unavailable`. | yes |
 | `HOUGE_MODEL_ROLES` | `resolved` | `resolved` \| `static`. `resolved` resolves each role's code list against omp's live catalog, applies `/models` overrides and clamps effort. `static` is the **model-list rollback**: the re-pinned `STATIC_ROLE_LISTS` as written (the seeded tier heads; judge seat 2 is **empty** until Paco's tap and a code re-pin), with no catalog check, no override, no probe, no daily tick and no clamp. Resolved mode checks each static selector against the catalog daily and opens `static_list_stale` for a missing one. Read per call from `process.env`; `.env` is parsed once at boot, so a change needs a kickstart. Pinned in tests: yes. |
-| `HOUGE_OMP_ENV_PASSTHROUGH` | — | Extra env var **names** passed to every omp child, on top of `PATH HOME TERM LANG USER`. Never list a secret here. `PI_CONFIG_DIR` and `HOUGE_OMP_GATEWAY_TOKEN` are never passed, even if listed. | yes |
-| `HOUGE_OMP_LOGINS` | `gateway` | Where the omp model logins live (ADR 0032 D11): `gateway`, `staged` or `local` (the Tier C rollback). Any other value reads as `gateway`. Placeholder row; Task 12 completes it. | yes |
-| `HOUGE_OMP_GATEWAY_URL` | `http://127.0.0.1:18766` | The omp auth gateway the planner's routing file points at. | yes |
+| `HOUGE_OMP_ENV_PASSTHROUGH` | — (empty since 2026-11-13) | Extra env var **names** passed to every omp child, on top of `PATH HOME TERM LANG USER`. The old default `KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL` is dropped: the Kimi overrides are needed only where tokens refresh, which is the vault's launchd env; a rollback to `local` (Tier C) must set them back here. Never list a secret here. `PI_CONFIG_DIR` and `HOUGE_OMP_GATEWAY_TOKEN` are never passed, even if listed. | yes |
+| `HOUGE_OMP_LOGINS` | `gateway` | Where the omp model logins live (ADR 0032 D11, 5.1 m). `gateway`: the four providers route to the auth gateway with the scoped client token; the store check refuses a spawn when the `houge` profile holds any credential row. `staged`: routing and token on, the store check reports without refusing (cutover only; standing incident `omp_logins_not_gateway`, shown in `/status`). `local`: no routing, the planner uses its own logins (the Tier C rollback, Paco's decision; same standing incident). Any other value reads as `gateway`. | yes |
+| `HOUGE_OMP_GATEWAY_URL` | `http://127.0.0.1:18766` | The omp auth gateway every omp child's routing file (`agent/models.yml`, written by the daemon) points at. A health check runs at boot and re-checks every 60 s while down (incidents `omp_gateway_down`, `omp_gateway_version_skew`). | yes |
 | `HOUGE_OMP_GATEWAY_PROFILE` | `houge-gateway` | The gateway's omp profile; its dir holds the `houge-client.token` file (0600). | yes |
-| `HOUGE_OMP_VAULT_URL` | `http://127.0.0.1:18765` | The vault's address. | yes |
-| `HOUGE_OMP_VAULT_PROFILE` | `houge-vault` | The vault's omp profile. | yes |
-| `HOUGE_OMP_GATEWAY_TOKEN` | — | Not configuration: the client token env name omp reads, injected per spawn from the token file. Never set it in `.env`. | no |
+| `HOUGE_OMP_VAULT_URL` | `http://127.0.0.1:18765` | The vault's address (the broker the gateway uses; health-checked with the gateway). | yes |
+| `HOUGE_OMP_VAULT_PROFILE` | `houge-vault` | The vault's omp profile: where `omp --profile houge-vault auth-broker login <provider>` stores the four logins. | yes |
+| `HOUGE_OMP_GATEWAY_TOKEN` | — | Not configuration: the client token env name omp reads, injected per spawn from the token file. Never set it in `.env`. It is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or another CLI; the secret broker redacts it. | no |
 | `HOUGE_OMP_ROOT` | `~/.omp` | Tests only: relocates omp's config root. Production never sets it. | no |
 | `HOUGE_OMP_TURN_TIMEOUT_MS` | `600000` | The turn deadline, paused while a card awaits `/approve`. Expiry writes `loop_halted{turn_timeout}` and sends the partial answer. | yes |
 | `HOUGE_OMP_FRAME_IDLE_MS` | `180000` | Watchdog: no omp frame and no bridge activity for this long while a turn runs → abort (`frame_idle`). Keep it above 90 s: Houge's omp config caps omp's own retry waits at 60 s (decision ladder 2a, S2b), and a lower watchdog would abort a turn during one. | yes |
@@ -97,9 +97,16 @@ is the directory holding `houge.sqlite`, gitignored, write-denied to every sandb
 `<data>/omp/houge-config.yml` (`tools.xdev: false`, `startup.checkUpdate: false`,
 `marketplace.autoUpdate: false`, `telemetry.otlpExportEnabled: false`). There is nothing to set.
 
-**Subscriptions.** Four OAuth logins live in the `houge` profile. Run each once on the mini with
-`omp --profile houge login <provider>`, for `anthropic` (Claude Max), `google-antigravity`, `kimi-code`
+**Subscriptions.** Four OAuth logins live in the vault profile `houge-vault` (since 2026-11-13; the `houge` profile holds none, and a login there is refused by the store check). Run each once on the mini with
+`omp --profile houge-vault auth-broker login <provider>`, for `anthropic` (Claude Max), `google-antigravity`, `kimi-code`
 and `openai-codex`. Every omp row has `cost_usd` 0 (shown as "sub" in `/usage`).
+
+**Gateway, vault and the `:gateway` suffix.** Every omp child (planner, one-shot seats, the catalog read) reaches the four
+providers through the auth gateway; both it and the vault are launchd agents (`deploy/launchd/README.md`). A model-call
+failure whose text names the gateway (`isGatewayFailure`) ends the run with `run_failed.error_ref` `model_error:gateway`
+or `no_planner_leg:gateway` instead of the bare kind, so a dead gateway reads differently from a provider quota. The store
+check (`omp_planner_store_has_credentials`, `omp_planner_store_unreadable`) and the missing-token refusal
+(`omp_gateway_token_missing`) refuse the spawn and alert.
 
 **No version pin (2026-10-07).** Any version `omp --version` reports runs; only an omp that cannot be run or prints no
 version refuses a spawn (incident `omp_unavailable`, resolved by the next passing check). `houge_status` reports the
@@ -287,7 +294,7 @@ explicit allowlisted env regardless of this flag. See
 > **After the omp cutover (2026-10):** `KIMI_API_KEY`, `GEMINI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`
 > have no consumer. The broker still lifts, strips and redacts them if they are present, so remove
 > them from `.env`. omp children never receive a broker secret; their env is the allowlist plus
-> `HOUGE_OMP_ENV_PASSTHROUGH` ([ADR 0015 amendment](../decisions/0015-secrets-firewall.md)).
+> `HOUGE_OMP_ENV_PASSTHROUGH`, plus the one scoped gateway client token (`HOUGE_OMP_GATEWAY_TOKEN`, read per spawn from a denied file; [ADR 0015 amendment](../decisions/0015-secrets-firewall.md)).
 
 ## Dual-LLM privilege separation (ADR 0014)
 

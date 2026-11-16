@@ -57,8 +57,8 @@ knowledge · D5 yolo under `$HOME` except external writes and destructive delete
 secret and protected paths denied by Seatbelt plus the policy hook, (B) external effects wait for
 `/approve` · D7 subscription OAuth only, Claude inside omp from the role lists · D8 12 tools ported as bridge tools plus
 `bash`; `llm_answer` and the money track deleted · D9 Gmail ported with an `account` key · D10 a
-planner/reader family collapse proceeds, audited · D11 the planner can read its own OAuth store
-(accepted until SP3) · D12 `bash` is a bridge tool in Claude Code posture (network on, raw output,
+planner/reader family collapse proceeds, audited · D11 closed for the model logins (built 2026-11-16; the cutover, with its irreversible store purge, waits for Paco): the planner's profile holds none, the logins sit in a vault behind an auth gateway
+(P4, ADR 0032 5.1 m); before that the planner could read its own OAuth store · D12 `bash` is a bridge tool in Claude Code posture (network on, raw output,
 matcher → `/approve`).
 
 **Governance:** Paco is the sole decision-maker on scope and sequencing. Every build waits for
@@ -316,8 +316,8 @@ trivial/routine → Kimi → Gemini, hard → Opus; Paco's quota ruling) → **J
 tick and a `wrong urgency` label; re-scoped 2026-11-09 to SP2's first slice, `mail.triage` — the digest is gone and Houge's own
 notifications are code-routed, see the 2026-11-09 delta) → **SP2** (Paco's own Gmail with `account: paco` and sends
 gated, Calendar, reminders, files) → **Jev lane 3** (injection flag on wall output, plain-command risk; shadow
-first, egress needs Paco's approval) → **SP3** (`omp auth-broker` under launchd so no tokens sit on disk, a
-dedicated macOS user for the planner — closes D11 and the dotfile denylist gap — **and for the self-write test gate**
+first, egress needs Paco's approval) → **SP3** (the `omp auth-broker` item is built: P4, vault + gateway under launchd, D11 closed for the model logins once Paco runs the cutover; a
+dedicated macOS user for the planner — closes the process-env residual and the dotfile denylist gap — **and for the self-write test gate**
 (Paco 2026-10-28, option B: `npm run typecheck/test/build` on codex-written code runs as Paco today; a Seatbelt profile
 cannot hold it because `/bin/ps` and nested `sandbox-exec` are refused inside any sandbox and the suite's own wrapper and
 sealed-room tests need both — measured 2026-10-28), a flat-rate quota invariant that lane 2 v2 reads, optional egress allowlist) → **SP4 self-evolution v2, scope widened 2026-10-04** (see below) →

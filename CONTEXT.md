@@ -162,7 +162,7 @@ This file defines domain language for Houge architecture reviews and implementat
 
 ## Runtime terms (omp, ADR 0032)
 
-**omp**: The agent runtime (`@oh-my-pi/pi-coding-agent`, an oh-my-pi fork), with no version pin and always run under its own profile `houge`, on subscription OAuth only. Any version `omp --version` reports runs; only an omp that will not run or prints no version is refused (`omp_unavailable`).
+**omp**: The agent runtime (`@oh-my-pi/pi-coding-agent`, an oh-my-pi fork), with no version pin and always run under its own profile `houge`, on subscription OAuth only: the logins live in a separate vault profile and every omp child reaches the providers through a local auth gateway with a scoped token, so the `houge` profile holds none (D11). Any version `omp --version` reports runs; only an omp that will not run or prints no version is refused (`omp_unavailable`).
 
 **Planner**: The one supervised omp RPC process per Telegram chat that runs every chat turn. It has omp's `read`, `edit` and `write` built-ins plus Houge's tools, runs under `sandbox-exec`, and keeps the chat's transcript in its omp session. It spawns on the Default role and each turn is pinned to its routed role (Fast, Default or Thinking); a role is a code-owned list of tier legs resolved against omp's catalog, never a pinned model.
 

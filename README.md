@@ -309,7 +309,7 @@ twice-daily cadence it asserts invariants over his own flight recorder (`runs`, 
 `notification_outbox`, `daemon_heartbeat`, `llm_attempt` rows): duplicate schedules, stuck runs,
 undelivered notifications, overdue or failed schedules, an LLM leg that keeps failing, heartbeat gaps
 and low disk. The omp runtime adds code-raised incidents of its own (`omp_unavailable`, planner start
-failure or crash loop, sandbox unavailable, wall collapse).
+failure or crash loop, sandbox unavailable, wall collapse, `omp_gateway_down`, `omp_planner_store_has_credentials`).
 
 A violation opens a durable **incident** (fingerprint `kind:subject`), emits a ledger event and then
 routes by kind ([ADR 0031](docs/decisions/0031-chat-carries-what-needs-paco.md)): it pages Paco, sends him a card, or writes a
@@ -378,20 +378,21 @@ contract on its own and logs `omp_contract_drift` to the change log if it change
 arrives in a text shape the secret mask was never tested against; `live-gate-omp.mjs --smoke` after an upgrade stays
 the deeper manual check), with its
 absolute path given to the daemon, because launchd runs on a restricted PATH; `agy` for voice notes;
-`codex` for self-diagnose and self-write. Then log omp in four times under the `houge` profile, never
-the default one:
+`codex` for self-diagnose and self-write. Then run the vault and gateway (`deploy/launchd/README.md`) and log omp in four times on the vault profile, never
+the `houge` or default one:
 
 ```bash
-omp --profile houge login anthropic            # Claude Max: planner and chair
-omp --profile houge login google-antigravity   # Gemini reader and photos; Claude fallback
-omp --profile houge login kimi-code            # Kimi: Tiny role, judge, reviewer, photo fallback, last planner fallback
-omp --profile houge login openai-codex         # GPT judge and reader fallback
+omp --profile houge-vault auth-broker login anthropic            # Claude Max: planner and chair
+omp --profile houge-vault auth-broker login google-antigravity   # Gemini reader and photos; Claude fallback
+omp --profile houge-vault auth-broker login kimi-code            # Kimi: Tiny role, judge, reviewer, photo fallback, last planner fallback
+omp --profile houge-vault auth-broker login openai-codex         # GPT judge and reader fallback
 ```
 
 `/models` in Telegram shows which model each role resolves to today, and `/models set` overrides one. `/fresh` starts a new planner conversation at the next message and clears a carried trust level; `/status` shows the carry while one stands.
 
-The grants live in `~/.omp/profiles/houge`, a secret path the sandbox and the policy hook keep from
-the planner's tools.
+The grants live in `~/.omp/profiles/houge-vault`; the planner's own `houge` profile holds none (a startup store check
+refuses planner turns if one appears). `~/.omp` is a secret path the sandbox and the policy hook keep from the planner's
+tools, and every omp child calls models through a local auth gateway with a scoped token.
 
 **Build.** `npm run build` runs `tsc` and then `scripts/copy-omp-assets.mjs`, which copies the files
 `tsc` does not emit. The daemon needs all of these in `dist/`:

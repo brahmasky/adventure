@@ -16,9 +16,9 @@ steps work on any macOS machine (e.g. this laptop, for verification).
   [docs/reference/configuration.md](../../docs/reference/configuration.md)).
 - Node + npm installed. Find the bin dir: `dirname "$(which node)"`
   (e.g. `/opt/homebrew/bin` on Apple Silicon, `/usr/local/bin` on Intel).
-- **omp** (`@oh-my-pi/pi-coding-agent`, any current version; there is no pin) installed, and logged in four times under
-  the `houge` profile, never the default one:
-  `omp --profile houge login anthropic`, `… google-antigravity`, `… kimi-code`,
+- **omp** (`@oh-my-pi/pi-coding-agent`, any current version; there is no pin) installed, and logged in four times on the
+  vault profile (not `houge`, not the default one; see [omp vault and gateway](#omp-vault-and-gateway-adr-0032-51-m)):
+  `omp --profile houge-vault auth-broker login anthropic`, `… google-antigravity`, `… kimi-code`,
   `… openai-codex`. launchd runs the daemon on the restricted PATH below, which usually
   does not include omp's bin dir (`~/.bun/bin`, for a bun install), so give the daemon
   omp's absolute path in `.env` ([LLM runtime — omp](../../docs/reference/configuration.md#llm-runtime--omp-adr-0032)).
@@ -30,6 +30,31 @@ steps work on any macOS machine (e.g. this laptop, for verification).
   to a temp file.
   Every spawn checks that omp runs and prints a version; one that does not is refused with an incident (`omp_unavailable`).
 - `agy` (voice notes) and `codex` (self-diagnose, self-write), also by absolute path in `.env`.
+
+## omp vault and gateway (ADR 0032 5.1 m)
+
+The model logins live in a vault (`omp --profile houge-vault auth-broker serve`, 127.0.0.1:18765) and every omp child
+calls models through a gateway (`omp --profile houge-gateway auth-gateway serve`, 127.0.0.1:18766) with one scoped
+client token. Both are launchd agents; the `houge` profile holds no login, and the daemon refuses planner turns if one
+appears (incident `omp_planner_store_has_credentials`). Neither agent's env holds a secret (the gateway reads the vault
+bearer from a file link; any same-user process can read another's env).
+
+```bash
+node scripts/omp-gateway-setup.mjs --check-only   # what it would do; changes nothing
+node scripts/omp-gateway-setup.mjs                # token + clients.json + the two agents; idempotent; prints two launchctl lines
+omp --profile houge-vault auth-broker login anthropic   # then google-antigravity, kimi-code, openai-codex
+```
+
+The script runs nothing under launchd. Paco runs the two lines it prints, vault first:
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist` and the same for
+`com.houge.omp-gateway.plist`. Cutover is staged (`HOUGE_OMP_LOGINS=staged`, then the irreversible store purge
+`scripts/omp-store-purge.mjs`, then the default `gateway`); the plan names each step.
+
+- A vault token rotation needs a gateway restart (the gateway resolves the token once at serve start).
+- An omp upgrade restarts both agents (the gateway's `/healthz` version must equal `omp --version`, else `omp_gateway_version_skew`).
+- Regenerating the client token means deleting `clients.json` too: the script refuses a stale hash.
+- Rollback to `local` (`HOUGE_OMP_LOGINS=local`) is Tier C, Paco's decision: it reopens D11, and `HOUGE_OMP_ENV_PASSTHROUGH` must be
+  set back to include `KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL` (the default no longer carries them).
 
 ## Install
 
