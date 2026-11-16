@@ -244,6 +244,9 @@ export async function runTelegramDaemon(
   );
   // Model roles (spec 2026-10-06 §4): one catalog read before the first turn, bounded by CATALOG_TIMEOUT_MS. A failed
   // read leaves one ledger note and the roles on their lists (Decision 4); the poll loop retries it hourly (F14).
+  // D11 first (ADR 0032): the planner store check, the gateway routing and the mode incident, so that read (an omp child
+  // under the planner profile) and every later spawn see the routing. It needs only fields that cannot be invalid.
+  worker.bootOmpLogins();
   await worker.modelRoles().refreshCatalog();
   await startOmpProbe(options, worker);
   const recovery = bootPlanners(worker, options, now);
@@ -544,7 +547,7 @@ function bootPlanners(worker: CoreWorker, options: RunTelegramDaemonOptions, now
   warnRetiredDigestAt(process.env);
   bootJevAnchor(options.store, join(options.projectRoot, ANCHOR_DIR)); // Jev version check §2.2: import the reference when the anchor is empty; a failure is logged, boot continues
   try { resolveLegacyGoldenModelIncidents(options.store, now()); } catch (e) { console.error(`[telegram-daemon] golden incident cleanup failed: ${errorCode(e)}`); } // final fix D2
-  if (worker.validateOmpConfig()) worker.bootOmpLogins(); // D11: before the first catalog read
+  worker.validateOmpConfig();
   worker.checkDaemonTmp(); // N1: a temp root inside a git repo pages and disables voice ingest
   recoverPlannerRuns(worker, now(), true);
   const timer = setInterval(() => recoverPlannerRuns(worker, now(), false), options.leaseRecoveryMs ?? leaseRecoveryIntervalMs());

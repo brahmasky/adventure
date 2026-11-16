@@ -1815,7 +1815,7 @@ export class CoreWorker {
 
   /** Daemon boot, once: the planner-store check, the gateway routing and the mode incident (ADR 0032 D11). Never throws. */
   bootOmpLogins(): void {
-    try { ompLoginsBoot({ store: this.runStore, cfg: this.ompConfig(), root: ompRoot(), tmpDir: resolveDaemonTmpDir() }); } catch (e) {
+    try { ompLoginsBoot({ store: this.runStore, cfg: resolveOmpCatalogConfig(process.env), root: ompRoot(), tmpDir: resolveDaemonTmpDir() }); } catch (e) {
       console.error(`[core-worker] omp logins boot failed: ${errorCode(e)}`);
     }
   }
@@ -2214,6 +2214,7 @@ export class CoreWorker {
     // an omp check condition has one subject on every path (N5): the one-shot seats see the same omp
     const subject = OMP_CHECK_INCIDENT_KINDS.has(kind) ? ompCheckSubject({ kind: String(detail.check ?? kind) })
       : STORE_INCIDENT_KINDS.has(kind) ? STORE_INCIDENT_SUBJECT : `chat:${chatId}`; // the planner store is one condition, whoever sees it
+    if (STORE_INCIDENT_KINDS.has(kind)) resolveOpenIncidents(this.runStore, new Set([...STORE_INCIDENT_KINDS].filter((k) => k !== kind))); // the newer condition replaces the other
     if (!isSupervisorAlertKind(kind)) { this.runStore.openIncident({ kind, subject, detail }); return; }
     openAlertedIncident(this.runStore, { kind, subject, detail, chat_id: chatId });
   }
