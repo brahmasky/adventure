@@ -39,7 +39,7 @@ function fixture() {
   const db = join(agent, "agent.db");
   for (const s of ["", "-wal", "-shm"]) if (existsSync(join(src, `agent.db${s}`))) copyFileSync(join(src, `agent.db${s}`), `${db}${s}`);
   live.close();
-  return { root, agent, db, files: [db, `${db}-wal`, `${db}-shm`] };
+  return { root, agent, db, files: [db, `${db}-wal`, `${db}-shm`] as [string, string, string] };
 }
 const has = (p: string, s: string) => existsSync(p) && readFileSync(p, "latin1").includes(s);
 const rowCount = (db: string) => new DatabaseSync(db, { readOnly: true }).prepare("SELECT COUNT(*) AS n FROM auth_credentials").get().n;
@@ -96,8 +96,8 @@ describe("probes fail closed (recorded exec outputs)", () => {
     const p = makeProbes(rec as never);
     expect(p.psLines()).toEqual(["  1 0 launchd", "  2 1 omp"]);
     p.daemonRunning();
-    expect(calls[0].slice(0, 2)).toEqual(["/bin/ps", ["-axo", "pid=,ppid=,args="]]);
-    expect(calls[1][0]).toBe("/bin/launchctl");
+    expect(calls[0]!.slice(0, 2)).toEqual(["/bin/ps", ["-axo", "pid=,ppid=,args="]]);
+    expect(calls[1]![0]).toBe("/bin/launchctl");
     expect(calls.every((c) => c[2].timeout === 10_000)).toBe(true);
     expect(() => makeProbes(ex(1, "", "ps failed") as never).psLines()).toThrow();
   });
@@ -116,8 +116,8 @@ describe("omp-store-purge", () => {
     expect(r.out).toMatch(/anthropic\D+1/);
     expect(r.out).toMatch(/openai-codex\D+1/);
     noSecret(r.out);
-    expect(readFileSync(f.db).equals(before[0])).toBe(true);
-    expect(readFileSync(f.files[1]).equals(before[1])).toBe(true);
+    expect(readFileSync(f.db).equals(before[0]!)).toBe(true);
+    expect(readFileSync(f.files[1]).equals(before[1]!)).toBe(true);
     expect(rowCount(f.db)).toBe(3);
   });
 
@@ -190,7 +190,7 @@ describe("omp-store-purge", () => {
     it("a token pattern in -wal, in agent.db and in -shm (the -shm leg is scanned before the re-count rewrites it)", () => {
       for (const i of [1, 0, 2]) {
         const f = fixture();
-        const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[i]!, TOKEN_A) });
+        const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[i as 0 | 1 | 2], TOKEN_A) });
         expect(r.code, f.files[i]).toBe(1);
         expect(r.out).toMatch(/LEFTOVER/);
         noSecret(r.out);
@@ -198,7 +198,7 @@ describe("omp-store-purge", () => {
     });
     it("a marker that matches no pattern (kills: no markers, markers collected after the delete)", () => {
       const f = fixture();
-      const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[1]!, PLAIN) });
+      const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[1], PLAIN) });
       expect(r.code).toBe(1);
       noSecret(r.out);
     });
