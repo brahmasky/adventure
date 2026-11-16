@@ -148,6 +148,16 @@ export const PLANNER_EXIT_TEXT = "⚠ My runtime stopped unexpectedly. Nothing w
 export const MANIFEST_WAIT_MS = 15_000;
 export const START_WAIT_MS = 30_000;
 const ABORT_GRACE_MS = 5_000;
+/**
+ * omp 18.19 wedges its agent_end maintenance in the quota bookkeeping after a 429 with a long retry-after (live
+ * 2026-11-14/15): the errored message_end and turn_end arrive, the public agent_end never does. Silence this long after a
+ * quota or auth error, with no frame showing omp moved on, ends the leg on a fresh child (onErrorStall).
+ */
+export const ERROR_STALL_MS = 20_000;
+/** The kinds whose bookkeeping wedges omp; transport and timeout are omp's own to retry (up to its 60 s backoff). */
+const STALL_KINDS: ReadonlySet<LlmErrorKind> = new Set<LlmErrorKind>(["quota", "auth"]);
+/** Frames that prove omp moved past an errored message (its own retry, a new request, the end): they disarm the stall. */
+const STALL_PROGRESS: ReadonlySet<string> = new Set(["agent_start", "turn_start", "message_start", "auto_retry_start", "agent_end", "tool_execution_start"]);
 /** A trust card never outlives a timer it cannot pause (senior W3): its wait stops this long before the watchdog or deadline. */
 export const TRUST_WAIT_MARGIN_MS = 15_000;
 /** Node timers fire up to a few ms off Date.now(): a bounded pause measured this close to its span counts as the whole span. */
@@ -252,6 +262,8 @@ interface Turn {
   /** Spec R5 §4.0: true from the tick `ended` resolves (done called) until a retried leg re-arms it; `finished` lags it across settle. */
   endSignalled: boolean;
   deadlineLeft: number; deadlineAt: number; deadline: ReturnType<typeof setTimeout> | undefined; idle: ReturnType<typeof setTimeout> | undefined;
+  /** The error-stall timer (ERROR_STALL_MS) and whether it fired: the retry then runs on a respawned child. */
+  stall?: ReturnType<typeof setTimeout> | undefined; stalled?: boolean;
   /** When the frame watchdog was last armed (the child's last frame): a trust card's wait is bounded from here (senior W3). */
   idleAt: number;
   failure?: { type: PlannerFailure; ref: string };
@@ -989,15 +1001,33 @@ export class PlannerSupervisor {
     const kind = classifyOmpError(error);
     if (kind !== "other") turn.failed.add(selectorKey(this.model));
     if (!this.mayRetry(turn, kind)) { turn.failure = { type: "model_error", ref: kind }; return false; }
-    const s = this.session;
-    if (!s) { turn.failure = { type: "planner_exit", ref: "planner not running" }; return false; }
+    if (!turn.stalled && !this.session) { turn.failure = { type: "planner_exit", ref: "planner not running" }; return false; }
     if (kind === "other") turn.retriedOther = true;
     turn.legIndex++;
     turn.lastError = undefined;
     // senior plan W: the retried leg's session_stop is decided afresh, never answered from the failed leg's memo
     for (const k of [...turn.active.cache.keys()]) if (k.startsWith("settle:")) turn.active.cache.delete(k);
-    armEnd(turn);
+    armEnd(turn); // before a respawn: its start steps race this leg's end signal (an abort or /kill), never the last leg's
+    const s = turn.stalled ? await this.respawnStalled(turn) : this.session;
+    if (!s) { turn.failure ??= { type: "planner_exit", ref: "planner not running" }; return false; }
     return this.promptRetry(turn, s, kind);
+  }
+
+  /**
+   * After an error stall (onErrorStall stopped the wedged child): a fresh child resumes the transcript, which holds
+   * Paco's message, and the retried leg is bound to it (childGen, RUNNING, watchdog) as promptTop binds the first leg.
+   * A respawn that reset the transcript (a lesson change or /fresh landed meanwhile) has no message to continue: fail loud.
+   */
+  private async respawnStalled(turn: Turn): Promise<PlannerSessionLike | undefined> {
+    turn.stalled = false;
+    const r = await this.startSession(turn);
+    if (r === ENDED) return undefined;
+    if (r !== null) { turn.failure ??= { type: "planner_exit", ref: `stall_respawn_failed: ${r}` }; return undefined; }
+    if (this.resetGen !== 0 && this.resetGen === this.gen) { turn.failure ??= { type: "planner_exit", ref: "stall_respawn_reset" }; return undefined; }
+    turn.childGen = this.gen;
+    this.st = "RUNNING";
+    this.armFrameIdle(turn);
+    return this.session;
   }
 
   /** turn.retry (spec R4 §4.2): recorded on every consult (Decision 1-A); mayRetryOf, the same predicate as the rule, drives. */
@@ -1444,6 +1474,7 @@ export class PlannerSupervisor {
     const t = this.turn;
     if (gen !== this.gen || !t) return;
     if (this.st === "RUNNING") this.armFrameIdle(t);
+    if (STALL_PROGRESS.has(f.type)) { clearTimeout(t.stall); t.stall = undefined; }
     // only a prompt in flight owns frames: one arriving after its agent_end (or once the turn finished, or between a
     // failed leg and the retry's prompt) is ignored and can never fail or end a completed turn (round 2 N6)
     if (!t.live || t.finished) return;
@@ -1499,6 +1530,7 @@ export class PlannerSupervisor {
    */
   private onErrorFrame(t: Turn, text: string): void {
     t.lastError = text;
+    this.armErrorStall(t, classifyOmpError(text));
     if (t.n > 0 && t.recorded === t.n) return;
     const model = this.model.model;
     this.audit(t, {
@@ -1542,6 +1574,28 @@ export class PlannerSupervisor {
     if (t.sentBack && s.stopReason === "aborted") return; // spec §3.5: an aborted message after a send-back is not stored
     if (s.text.trim().length > 0) { const pass = t.passes[t.passes.length - 1]!; pass.texts.push(s.text); pass.final = s.text; t.lastText = s.text; }
     t.lastError = error;
+    if (error) this.armErrorStall(t, classifyOmpError(error));
+  }
+
+  private armErrorStall(t: Turn, kind: LlmErrorKind): void {
+    if (!STALL_KINDS.has(kind) || !t.live) return;
+    clearTimeout(t.stall);
+    t.stall = setTimeout(() => void this.onErrorStall(t), ERROR_STALL_MS);
+  }
+
+  /**
+   * The child is wedged after a quota/auth error (ERROR_STALL_MS): stop it and end the leg with its error kept, so
+   * settle() runs the ordinary turn.retry walk; retryNextLeg respawns the child first (stalled), resuming the transcript.
+   */
+  private async onErrorStall(t: Turn): Promise<void> {
+    t.stall = undefined;
+    if (this.turn !== t || !t.live || t.finished || t.aborting || t.lastError === undefined) return;
+    console.error(`planner supervisor: planner_error_stall ${t.req.run_id}: no agent_end ${ERROR_STALL_MS} ms after ${classifyOmpError(t.lastError)}`);
+    this.incident("planner_error_stall", { run_id: t.req.run_id, error_kind: classifyOmpError(t.lastError) });
+    t.stalled = true;
+    t.live = false;
+    await this.stopSession(); // fully stopped before any respawn: two omp children never share one session dir
+    t.done("end");
   }
 
   private armDeadline(t: Turn): void {
@@ -1557,8 +1611,8 @@ export class PlannerSupervisor {
   }
 
   private clearTimers(t: Turn): void {
-    clearTimeout(t.deadline); clearTimeout(t.idle); clearTimeout(t.trustResume);
-    t.deadline = undefined; t.idle = undefined; t.trustResume = undefined;
+    clearTimeout(t.deadline); clearTimeout(t.idle); clearTimeout(t.trustResume); clearTimeout(t.stall);
+    t.deadline = undefined; t.idle = undefined; t.trustResume = undefined; t.stall = undefined;
   }
 
   /** The deadline and the watchdog pause while Paco is asked, for the policy's span (spec §7.2); the deadline resumes with what was left. */
