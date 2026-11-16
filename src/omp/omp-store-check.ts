@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { OmpConfig } from "./omp-config.js";
 import { ompProfileDir } from "./omp-gateway.js";
@@ -30,28 +30,41 @@ const memo = new Map<string, { at: number; verdict: StoreVerdict & { ok: true } 
 
 export const plannerStorePath = (root: string, profile: string): string => join(ompProfileDir(root, profile), "agent", "agent.db");
 
+/** True if the path exists, false only on ENOENT/ENOTDIR; any other stat error (EACCES, ...) throws: fail closed. */
+function present(path: string): boolean {
+  try { statSync(path); return true; } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw err;
+  }
+}
+
 export function countStoreCredentials(path: string): StoreCount {
-  if (!existsSync(path)) return { rows: 0, mcpOauth: 0 };
+  if (!present(path)) return { rows: 0, mcpOauth: 0 };
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 2000");
-    const row = db.prepare("SELECT COUNT(*) AS rows, COALESCE(SUM(provider LIKE 'mcp_oauth:%'), 0) AS mcp FROM auth_credentials").get();
-    return { rows: Number(row?.rows ?? 0), mcpOauth: Number(row?.mcp ?? 0) };
+    const row = db.prepare("SELECT COUNT(*) AS rows, COALESCE(SUM(substr(provider, 1, 10) = 'mcp_oauth:'), 0) AS mcp FROM auth_credentials").get();
+    const rows = Number(row?.rows), mcpOauth = Number(row?.mcp);
+    if (typeof row?.rows !== "number" && typeof row?.rows !== "bigint" || !Number.isFinite(rows) || !Number.isFinite(mcpOauth)) {
+      throw new Error("auth_credentials count query returned a non-number");
+    }
+    return { rows, mcpOauth };
   } finally { db.close(); }
 }
 
 function findEnvFile(root: string, profile: string): string | null {
   const dir = ompProfileDir(root, profile);
-  return [join(dir, ".env"), join(dir, "agent", ".env")].find((p) => existsSync(p)) ?? null;
+  return [join(dir, ".env"), join(dir, "agent", ".env")].find(present) ?? null;
 }
 
 function computeVerdict(cfg: Pick<OmpConfig, "logins" | "profile">, root: string): StoreVerdict {
   if (cfg.logins === "local") return { ok: true, count: null };
   try {
-    const envFile = findEnvFile(root, cfg.profile);
     const count = countStoreCredentials(plannerStorePath(root, cfg.profile));
-    if (envFile) return { ok: false, reason: "omp_planner_store_has_credentials", count, envFile };
     if (cfg.logins === "staged") return { ok: true, count };
+    const envFile = findEnvFile(root, cfg.profile);
+    if (envFile) return { ok: false, reason: "omp_planner_store_has_credentials", count, envFile };
     return count.rows > 0 ? { ok: false, reason: "omp_planner_store_has_credentials", count } : { ok: true, count };
   } catch (err) {
     return { ok: false, reason: "omp_planner_store_unreadable", error: err instanceof Error ? err.message : String(err) };
@@ -75,12 +88,15 @@ export const TOKEN_PATTERNS: readonly RegExp[] = [
   /"refresh(_token|Token)?"\s*:\s*"[^"]{16,}"/
 ];
 
-/** Files whose bytes (read as latin1) match a token pattern or contain a marker. Unreadable paths are skipped. */
+/** Files whose bytes (read as latin1) match a token pattern or contain a marker. A missing path is skipped; any other read error flags the path (fail closed). */
 export function scanForTokenBytes(paths: string[], markers: string[] = []): string[] {
   const hits: string[] = [];
   for (const p of paths) {
     let text: string;
-    try { text = readFileSync(p, "latin1"); } catch { continue; }
+    try { text = readFileSync(p, "latin1"); } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") hits.push(p);
+      continue;
+    }
     if (TOKEN_PATTERNS.some((re) => re.test(text)) || markers.some((m) => m !== "" && text.includes(m))) hits.push(p);
   }
   return hits;

@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -72,7 +72,30 @@ describe("checkPlannerStore", () => {
     const dir = join(root, "profiles", "houge", sub);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, ".env"), "X=1");
-    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_has_credentials" });
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_has_credentials", envFile: join(dir, ".env") });
+  });
+  it("staged mode never refuses, a profile .env included", () => {
+    mkdirSync(join(root, "profiles", "houge"), { recursive: true });
+    writeFileSync(join(root, "profiles", "houge", ".env"), "X=1");
+    expect(checkPlannerStore(staged, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } });
+  });
+  it("a chmod-000 agent dir is unreadable, not ok 0/0 (fail closed)", () => {
+    makeDb([["a", "anthropic", null]]);
+    const dir = join(root, "profiles", "houge", "agent");
+    chmodSync(dir, 0o000);
+    try { expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" }); }
+    finally { chmodSync(dir, 0o755); }
+  });
+  it("a chmod-000 profile dir (the .env probe) is unreadable", () => {
+    makeDb();
+    const dir = join(root, "profiles", "houge");
+    chmodSync(dir, 0o000);
+    try { expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" }); }
+    finally { chmodSync(dir, 0o755); }
+  });
+  it("counts mcp_oauth: exactly and case-sensitively", () => {
+    makeDb([["a", "mcpXoauth:x", null], ["b", "MCP_OAUTH:x", null], ["c", "mcp_oauth:y", null]]);
+    expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, count: { rows: 3, mcpOauth: 1 } });
   });
   it("reuses an ok for 60 s, recomputes a not-ok every call, and force bypasses the memo", () => {
     const r = mkdtempSync(join(tmpdir(), "houge-store-memo-"));
@@ -86,6 +109,8 @@ describe("checkPlannerStore", () => {
       expect(checkPlannerStore(gateway, r, { now: 31_000 }).ok).toBe(false);
       expect(checkPlannerStore(gateway, r, { now: 32_000 }).ok).toBe(false);
       expect(checkPlannerStore(gateway, r, { now: 100_000 }).ok).toBe(false);
+      const clear = new DatabaseSync(p); clear.exec("DELETE FROM auth_credentials"); clear.close();
+      expect(checkPlannerStore(gateway, r, { now: 100_500 }).ok).toBe(true);
     } finally { rmSync(r, { recursive: true, force: true }); }
   });
   it("an ok older than 60 s is recomputed", () => {
@@ -106,6 +131,9 @@ describe("scanForTokenBytes", () => {
     writeFileSync(mark, "hello FIXTURE-MARKER-123 world");
     writeFileSync(clean, "nothing to see");
     expect(scanForTokenBytes([tok, mark, clean], ["FIXTURE-MARKER-123"])).toEqual([tok, mark]);
+  });
+  it("flags a path it cannot read (fail closed), skips only a missing one", () => {
+    expect(scanForTokenBytes([root, join(root, "nope")])).toEqual([root]);
   });
   it("skips a missing path rather than throwing", () => { expect(scanForTokenBytes([join(root, "nope")])).toEqual([]); });
 });
