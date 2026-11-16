@@ -729,3 +729,8 @@ The clean-room merge rebuilt `dist/` (new `omp/shell-wrapper.sh`) and the kickst
 - **Check the real frame tail before writing the stall test.** omp sends `turn_end` after an errored `message_end`; a design that disarmed on "any frame" would have done nothing live while the fake (error, then silence) passed.
 - **Stopping a child loses what was queued in it.** The respawn first dropped messages steered into the wedged child, then dropped them again on a second stall. Anything delivered to a process you may kill needs a copy on your side until the turn ends.
 - **Build a branch in its worktree, never the main checkout.** I built the hotfix in the main checkout (the daemon's `dist/`) and had to rebuild main's; AGENTS.md already says so.
+
+## 2026-11-16 — P4 D11 credential isolation
+- **Process env is not a secret boundary under Seatbelt on macOS.** Any same-user process, even inside `planner.sb` or `shell.sb`, reads another process's env through `sysctl kern.procargs2`; four deny rules did not block it. Never put a secret in a long-lived process's env or launchd plist: read it from a denied file per use. The gateway's vault bearer moved to a link file for this reason; the planner child's client token still sits in env (the Tier C residual).
+- **Test a narrowed matcher against the real argv on the host.** The purge script's omp matcher was tightened on synthetic lines and missed `bun …/omp`, how omp really appears in `ps` (Task 10, N-1). A narrower regex needs one real `ps` line in its test.
+- **A live gate's self-checks must be shown to bite.** The first draft passed with no turns run (exit 0) and its quota regex matched a dead gateway's text. Run each leg against a deliberately broken rig and watch it FAIL before trusting a PASS.
