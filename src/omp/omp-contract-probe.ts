@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { readOmpCatalogResult, type CatalogRead } from "./model-catalog.js";
 import { formatModelString, type ModelString, type OmpEffort } from "./model-string.js";
 import type { OmpConfig } from "./omp-config.js";
+import { checkPlannerStore } from "./omp-store-check.js";
 import { classifyOmpError, frameErrorText, type OmpFrame } from "./omp-frames.js";
 import { PlannerRpcError, PlannerSession, type PlannerSessionOptions } from "./planner-session.js";
 import { isModelRefusal, writeHougeConfigFile } from "./planner-supervisor.js";
@@ -282,11 +283,19 @@ function abortWatch(signal: AbortSignal | undefined, liveChild: () => ProbeSessi
   return { aborted, isAborted: () => signal?.aborted === true, detach: () => signal?.removeEventListener("abort", fire) };
 }
 
+function storeRefused(input: ProbeInput, reason: string, started_at: string, finished_at: string): ProbeResult {
+  const checks = Object.fromEntries(CHECK_NAMES.map((n) => [n, "skipped"])) as Record<ProbeCheckName, ProbeCheckOutcome>;
+  checks.catalog = `inconclusive:${reason}` as ProbeCheckOutcome;
+  return { version: input.version, result: "inconclusive", model: input.model ? formatModelString(input.model) : null, checks, usage: null, started_at, finished_at };
+}
+
 /** Run the seven checks in throwaway dirs under `<data>/omp`, removed afterwards; every child is stopped. */
 export async function runOmpContractProbe(input: ProbeInput): Promise<ProbeResult> {
   const now = input.now ?? (() => new Date().toISOString());
   const started_at = now();
   const t: Timeouts = { startMs: 30_000, commandMs: 15_000, frameMs: 5_000, promptMs: 60_000, ...input.timeouts };
+  const stored = checkPlannerStore(input.cfg, input.ctx.ompRoot); // no child, no catalog read while the planner store holds a login
+  if (!stored.ok) return storeRefused(input, stored.reason, started_at, now());
   const id = randomUUID();
   const cwd = join(input.ctx.data, "omp", "workspace", `probe-${id}`);
   const sessionDir = join(input.ctx.data, "omp", "sessions", `probe-${id}`);

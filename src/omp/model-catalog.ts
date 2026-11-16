@@ -1,3 +1,4 @@
+import { checkPlannerStore } from "./omp-store-check.js";
 import { execFileAsync } from "../run/exec-file-async.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../run/daemon-tmp.js";
 import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "./omp-gateway.js";
@@ -57,6 +58,8 @@ export type CatalogRead = { kind: "ok"; models: CatalogModel[] } | { kind: "unpa
 export async function readOmpCatalogResult(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile">, exec: ExecFileAsync = execFileAsync,
   signal?: AbortSignal): Promise<CatalogRead> {
   let stdout: string;
+  const stored = checkPlannerStore(cfg, ompRoot()); // an omp child under the planner profile: no read while the store holds a login (spec §4.3)
+  if (!stored.ok) return { kind: "unavailable", code: stored.reason };
   try {
     const env = { ...ompChildEnv(cfg, ompRoot()), TMPDIR: childTmpRoot() };
     const configFile = writeOneShotConfigFile(resolveDaemonTmpDir());
