@@ -723,3 +723,9 @@ The clean-room merge rebuilt `dist/` (new `omp/shell-wrapper.sh`) and the kickst
 - **Render the rules and read them before shipping a deny.** The ancestor loop ran past `$HOME` and would have denied `~/.omp`, the planner's own store; the unit tests passed. Printing the live rule set caught it.
 - **A finding goes into the public repo only after its fix.** The probe's floor finding was pushed to the public todo before it was fixed. Write security findings to a private note first; publish with the fix.
 - **A review that says "planner-writable" names the write path.** Codex's blocker conflated what the sandboxed process may write with what the model's tools may write; the gate and the `bash` profile answered it in one command.
+
+## 2026-11-16 — planner error stall hotfix
+- **A watchdog that only fails is not a fallback.** `frame_idle` caught the wedged child but ended the turn, so a quota window took out every question and report for two days while two other models were free. When a timeout guards a call that has a retry path, ask whether the timeout should feed that path.
+- **Check the real frame tail before writing the stall test.** omp sends `turn_end` after an errored `message_end`; a design that disarmed on "any frame" would have done nothing live while the fake (error, then silence) passed.
+- **Stopping a child loses what was queued in it.** The respawn first dropped messages steered into the wedged child, then dropped them again on a second stall. Anything delivered to a process you may kill needs a copy on your side until the turn ends.
+- **Build a branch in its worktree, never the main checkout.** I built the hotfix in the main checkout (the daemon's `dist/`) and had to rebuild main's; AGENTS.md already says so.
