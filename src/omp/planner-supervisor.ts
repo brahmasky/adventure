@@ -268,7 +268,7 @@ interface Turn {
   deadlineLeft: number; deadlineAt: number; deadline: ReturnType<typeof setTimeout> | undefined; idle: ReturnType<typeof setTimeout> | undefined;
   /** The error-stall timer (ERROR_STALL_MS) and whether it fired: the retry then runs on a respawned child. */
   stall?: ReturnType<typeof setTimeout> | undefined; stalled?: boolean;
-  /** Texts steered into this turn's child; a stall respawn re-sends them (resteer), since the stopped child took its queue along. */
+  /** Texts steered into this turn (kept for the whole turn); each stall respawn re-sends them all (resteer): a stopped child takes its queue along. */
   steered?: string[]; resteer?: string[] | undefined;
   /** When the frame watchdog was last armed (the child's last frame): a trust card's wait is bounded from here (senior W3). */
   idleAt: number;
@@ -1027,7 +1027,9 @@ export class PlannerSupervisor {
    */
   private async respawnStalled(turn: Turn): Promise<PlannerSessionLike | undefined> {
     turn.stalled = false;
-    turn.resteer = turn.steered?.splice(0); // the stopped child's queue went with it; the transcript may or may not hold them
+    // the stopped child's queue went with it and the transcript may or may not hold them: every respawn re-sends them all
+    // (a second stall included); a message seen twice costs nothing, one never seen is lost
+    turn.resteer = turn.steered ? [...turn.steered] : undefined;
     const r = await this.startSession(turn);
     if (r === ENDED) return undefined;
     if (r !== null) { turn.failure ??= { type: "planner_exit", ref: `stall_respawn_failed: ${r}` }; return undefined; }

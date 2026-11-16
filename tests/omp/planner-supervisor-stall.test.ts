@@ -158,4 +158,29 @@ describe("PlannerSupervisor — a child wedged after a quota error (omp agent_en
     expect(session.prompts[1]).toContain("and also this"); // the stopped child took the steer with it: the retry re-sends it
     expect(outcome.done.map((d) => (d as { run_id: string }).run_id).sort()).toEqual([a, b].sort());
   });
+
+  it("a steer survives a second stall: every respawn re-sends it", async () => {
+    let calls = 0;
+    const session: Fake = fakeSession({ onPrompt: (_t, e) => {
+      e({ type: "turn_start" });
+      if (calls++ < 2) { session.assistant("", { stopReason: "error", errorMessage: "429 usage limit reached" }); e({ type: "turn_end" }); return; }
+      session.assistant("answered both"); e({ type: "agent_end" });
+    } });
+    const { store, sup, outcome } = harness(session); const a = createQueuedTurnRun(store); const b = createQueuedTurnRun(store);
+    vi.useFakeTimers(FAKE_CLOCK);
+    try {
+      sup.submit(req(a, "first question")); await untilState(sup, "RUNNING"); await advance(10);
+      await advance(5_000);
+      sup.submit(req(b, "and also this")); await advance(10);
+      await advance(ERROR_STALL_MS - 5_000 + 100);
+      await untilState(sup, "RUNNING"); await advance(10); // the first retry is out on child 2, which wedges too
+      expect(session.options).toHaveLength(2);
+      await advance(ERROR_STALL_MS - 100);
+      await untilOutcome(outcome);
+    } finally { vi.useRealTimers(); }
+    await sup.whenIdle();
+    expect(session.options).toHaveLength(3);
+    expect(session.prompts[2]).toContain("and also this");
+    expect(outcome.done.map((d) => (d as { run_id: string }).run_id).sort()).toEqual([a, b].sort());
+  });
 });
