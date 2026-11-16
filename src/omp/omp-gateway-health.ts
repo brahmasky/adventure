@@ -44,7 +44,7 @@ function reportMode(store: RunStore, cfg: Pick<OmpConfig, "logins">, root: strin
   const detail: Record<string, unknown> = cfg.logins === "gateway" ? { reason: "omp_root_override" } : { mode: cfg.logins };
   if (cfg.logins !== "gateway" && overridden) detail.reason = "omp_root_override";
   const open = store.findOpenIncident(store.incidentFingerprint("omp_logins_not_gateway", LOGINS_INCIDENT_SUBJECT));
-  if (open && open.detail_json !== JSON.stringify(detail)) resolveOpenIncidents(store, LOGINS_INCIDENT_KINDS); // a changed mode pages again
+  if (open && open.detail_json !== JSON.stringify(detail)) resolveOpenIncidents(store, LOGINS_INCIDENT_KINDS); // a changed mode refreshes the detail; the reopen is flap-damped, so no second page
   openAlertedIncident(store, { kind: "omp_logins_not_gateway", subject: LOGINS_INCIDENT_SUBJECT, detail });
 }
 

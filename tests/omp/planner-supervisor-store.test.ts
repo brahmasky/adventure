@@ -120,6 +120,13 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
     expect(session.options).toHaveLength(0);
   });
 
+  it("two harnesses restore HOUGE_OMP_ROOT to its original value, last-in first-out", async () => {
+    const before = process.env.HOUGE_OMP_ROOT;
+    harness(); harness();
+    for (const c of cleanups.splice(0)) await c();
+    expect(process.env.HOUGE_OMP_ROOT).toBe(before);
+  });
+
   it("creates omp's pinned state dirs on the planner profile so the Seatbelt pins have something to pin", async () => {
     const { store, sup, data } = harness(fakeSession(), {}, { skipPreflightForTest: true });
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
