@@ -245,12 +245,40 @@ describe("omp-store-purge", () => {
     expect(before.out).toMatch(/before the DELETE/);
   });
 
-  it("an already-empty store says verification was pattern-only", () => {
+  it("an already-empty store says loudly that the marker check was not possible; exit 0 only when the pattern scan is clean", () => {
     const f = fixture();
     run(f, ["--yes"]);
     const r = run(f, ["--yes"]);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/pattern-only/);
+    expect(r.out).toMatch(/marker check not possible \(no rows\); pattern scan only/);
+    writeFileSync(join(f.agent, "agent.db.bak"), TOKEN_A); // a credential-shaped copy left behind: the pattern scan still fails the re-run
+    expect(run(f, ["--yes"]).code).toBe(1);
+  });
+
+  // omp writes the account's email and id into usage_history of the same agent.db (final review C1). They are identity,
+  // not secrets: the purge neither takes them as markers nor reports their survival as a leftover.
+  it("identity strings (email, account id) that outlive auth_credentials in usage_history are not markers: exit 0", () => {
+    const f = fixture();
+    const email = "paco.the.owner@example-long-domain.com", accountId = "acct_0123456789abcdefghij";
+    const d = new DatabaseSync(f.db);
+    d.prepare("INSERT INTO auth_credentials (provider, credential_type, data, disabled_cause) VALUES (?,?,?,?)")
+      .run("openai-codex", "oauth", JSON.stringify({ access: TOKEN_B, refresh: SECRETS[3], email, accountId }), null);
+    d.exec("CREATE TABLE usage_history (id INTEGER PRIMARY KEY, email TEXT, account_id TEXT)");
+    d.prepare("INSERT INTO usage_history (email, account_id) VALUES (?,?)").run(email, accountId);
+    d.close();
+    const r = run(f, ["--yes"]);
+    expect(r.out).not.toMatch(/LEFTOVER/);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/5 marker\(s\) checked/); // only secret-field values (access, refresh, key) count
+    expect(r.out).not.toContain(email);
+    expect(has(f.db, email)).toBe(true); // it really survived: the fixture proves something
+  });
+
+  it("a code-1 exit says what to do next", () => {
+    const f = fixture();
+    const r = run(f, ["--yes"], {}, { afterPurge: () => appendFileSync(f.files[1], TOKEN_A) });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/cannot re-check markers/i);
   });
 
   it("rejects a profile that is not a plain lowercase name, so it cannot inject into the process regex", () => {

@@ -121,15 +121,22 @@ function providerCounts(path) {
   } finally { db.close(); }
 }
 
-/** First 16 chars of every string value >= 20 chars in each row's data (a non-JSON row: the data itself). Never printed. */
+/** A key that holds a secret in an omp credential's JSON (the access/refresh pair, an api key, an id token). Email, account and org ids are identity: omp copies those into usage_history, so they are never markers. */
+const SECRET_KEY = /^(access|refresh|token|accessToken|refreshToken|apiKey|api_key|key|secret|idToken|id_token)$/i;
+
+/** 16 chars from inside the value (past the first 8, which tokens of one issuer share), so a shared prefix is no marker. */
+const markerOf = (v) => v.slice(Math.min(8, v.length - 16), Math.min(8, v.length - 16) + 16);
+
+/** Markers: a slice of every string under a secret-named key, recursively, in each row's data (a non-JSON row: the data itself). Never printed. */
 function collectMarkers(db) {
   const markers = new Set();
-  const walk = (v) => {
-    if (typeof v === "string") { if (v.length >= 20) markers.add(v.slice(0, 16)); } else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  const walk = (v, secret) => {
+    if (typeof v === "string") { if (secret && v.length >= 20) markers.add(markerOf(v)); } else if (Array.isArray(v)) v.forEach((x) => walk(x, secret));
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, secret || SECRET_KEY.test(k));
   };
   for (const row of db.prepare("SELECT data FROM auth_credentials").all()) {
     const raw = typeof row.data === "string" ? row.data : Buffer.from(row.data ?? "").toString("latin1");
-    try { walk(JSON.parse(raw)); } catch { walk(raw); }
+    try { walk(JSON.parse(raw), false); } catch { walk(raw, true); }
   }
   return [...markers];
 }
@@ -163,8 +170,8 @@ function execute(path, counts, hooks, state) {
   const { markers, checkpointBusy } = purge(path, state);
   hooks.afterPurge?.();
   const left = verify(path, markers, checkpointBusy);
-  if (left.length) return { code: 1, out: left.map((l) => `LEFTOVER: ${l}`) };
-  if (markers.length === 0) out.push("note: the store held no rows, so verification was pattern-only (no markers)");
+  if (left.length) return { code: 1, out: [...left.map((l) => `LEFTOVER: ${l}`), "Inspect the file(s) named above by hand and remove the copy. Re-running --yes re-deletes rows but cannot re-check markers (none remain), so a clean re-run does not prove the earlier leftover is gone."] };
+  if (markers.length === 0) out.push("WARNING: marker check not possible (no rows); pattern scan only. A copy of an opaque token outside a credential-shaped field is not detectable now.");
   out.push(`purged ${counts.length} provider(s); ${markers.length} marker(s) checked; ${agentFiles(path).length} files scanned clean`);
   return { code: 0, out };
 }
