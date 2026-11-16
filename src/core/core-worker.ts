@@ -129,7 +129,7 @@ import {
 } from "../capabilities/memory-correct.js";
 import type { ActiveTurn, GateHold } from "../omp/bridge-handler.js";
 import type { ExternalReadResult } from "../omp/external-read.js";
-import { ompRoot, readGatewayToken, setGatewayTokenObserver } from "../omp/omp-gateway.js";
+import { ompRoot, readGatewayToken, registerGatewayTokenWithBroker } from "../omp/omp-gateway.js";
 import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
 import { GatewayHealthMonitor, installGatewayMonitor, ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
@@ -1829,8 +1829,7 @@ export class CoreWorker {
   private buildGatewayMonitor(): void {
     try {
       const cfg = resolveOmpCatalogConfig(process.env);
-      const broker = this.broker;
-      setGatewayTokenObserver(broker ? (token) => broker.addRedactable(token) : null);
+      registerGatewayTokenWithBroker(this.broker);
       try { readGatewayToken(ompRoot(), cfg); } catch { /* a missing token is the boot check's incident */ }
       this.gatewayMonitor = new GatewayHealthMonitor({ store: this.runStore, cfg, root: ompRoot(), ompVersion: () => sharedOmpVersionCache(cfg).lastVersion() });
       installGatewayMonitor(this.gatewayMonitor);

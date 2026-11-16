@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +7,8 @@ import { type CoreWorker } from "../../src/core/core-worker.js";
 import { buildTypedTaskEvent } from "../../src/domain/types.js";
 import { Gateway } from "../../src/gateway/gateway.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
-import { gatewayTokenPath, ompChildEnv, ompRoot, setGatewayTokenObserver } from "../../src/omp/omp-gateway.js";
-import { installGatewayMonitor } from "../../src/omp/omp-gateway-health.js";
+import { gatewayTokenPath, ompChildEnv, ompRoot, registerGatewayTokenWithBroker, setGatewayTokenObserver } from "../../src/omp/omp-gateway.js";
+import { gatewayMonitor, installGatewayMonitor } from "../../src/omp/omp-gateway-health.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { collectHougeStatus, renderHougeStatus } from "../../src/status/houge-status.js";
 import { FIXTURE_GATEWAY_TOKEN, setGatewayFixture } from "../helpers/gateway-fixture.js";
@@ -47,10 +47,35 @@ describe("CoreWorker gateway monitor wiring (ADR 0032 D11)", () => {
     worker.bootOmpLogins();
     expect(broker.redact(`k ${FIXTURE_GATEWAY_TOKEN}`)).toBe(`k ${REDACTED_PLACEHOLDER}`);
     const rotated = "test-gateway-token-ROTATED-9876543210";
-    writeFileSync(gatewayTokenPath(ompRoot(), resolveOmpConfig({})), rotated, { mode: 0o600 });
-    ompChildEnv(resolveOmpConfig({}), ompRoot()); // a one-shot's env read, no monitor involved
-    expect(broker.redact(`k ${rotated}`)).toBe(`k ${REDACTED_PLACEHOLDER}`);
-    writeFileSync(gatewayTokenPath(ompRoot(), resolveOmpConfig({})), FIXTURE_GATEWAY_TOKEN, { mode: 0o600 });
+    try {
+      writeFileSync(gatewayTokenPath(ompRoot(), resolveOmpConfig({})), rotated, { mode: 0o600 });
+      ompChildEnv(resolveOmpConfig({}), ompRoot()); // a one-shot's env read, no monitor involved
+      expect(broker.redact(`k ${rotated}`)).toBe(`k ${REDACTED_PLACEHOLDER}`);
+    } finally { writeFileSync(gatewayTokenPath(ompRoot(), resolveOmpConfig({})), FIXTURE_GATEWAY_TOKEN, { mode: 0o600 }); }
+  });
+
+  it("a throwing ompLoginsBoot still leaves the daemon a monitor (it is built in its own try)", () => {
+    worker = ompWorker(store, tmp.dir);
+    const boom = vi.spyOn(store, "listOpenIncidents").mockImplementation(() => { throw new Error("db"); });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try { worker.bootOmpLogins(); } finally { boom.mockRestore(); spy.mockRestore(); }
+    expect(gatewayMonitor()).not.toBeNull();
+  });
+
+  it("the CLI's broker registration: a token read after it reaches the broker's redaction; no broker clears the observer", () => {
+    const broker = createSecretBroker({});
+    registerGatewayTokenWithBroker(broker);
+    ompChildEnv(resolveOmpConfig({}), ompRoot());
+    expect(broker.redact(`k ${FIXTURE_GATEWAY_TOKEN}`)).toBe(`k ${REDACTED_PLACEHOLDER}`);
+    registerGatewayTokenWithBroker(undefined);
+    const other = createSecretBroker({});
+    ompChildEnv(resolveOmpConfig({}), ompRoot());
+    expect(other.redact(`k ${FIXTURE_GATEWAY_TOKEN}`)).toBe(`k ${FIXTURE_GATEWAY_TOKEN}`);
+  });
+
+  it("every CLI entry that creates the broker registers it (cli.ts)", () => {
+    const src = readFileSync(new URL("../../src/cli.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/registerGatewayTokenWithBroker\(broker\)/);
   });
 
   it("the boot check opens omp_gateway_down before any turn when the gateway is down", async () => {

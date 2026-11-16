@@ -15,6 +15,7 @@ import { Gateway } from "./gateway/gateway.js";
 import { runEvalSuite } from "./eval/eval-runner.js";
 import { getHougeVersion } from "./index.js";
 import { RunStore } from "./run/run-store.js";
+import { registerGatewayTokenWithBroker } from "./omp/omp-gateway.js";
 import { storeOptionsFor } from "./run/store-options.js";
 import {
   formatTombstoneParkedMessage,
@@ -35,6 +36,7 @@ const broker = resolveSecretsFirewallEnabled(process.env)
   ? createSecretBroker(process.env)
   : undefined;
 if (broker) stripSecretsFromEnv(process.env);
+registerGatewayTokenWithBroker(broker); // every omp spawn or catalog read in this process registers the gateway token with the broker (D11)
 // The store redactor masks secret VALUES at every write seam; omitted (no-op) when the firewall is OFF. The redactor and
 // the decision recorder travel together (Stage 4B spec §5), so the store can record what it redacted.
 const storeOptions = storeOptionsFor(broker);

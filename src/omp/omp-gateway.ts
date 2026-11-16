@@ -26,6 +26,11 @@ let lastObserved: string | null = null;
 /** The daemon's one listener for a token value (the broker's addRedactable): told once per distinct value, from every read path. Null clears it. */
 export function setGatewayTokenObserver(fn: ((token: string) => void) | null): void { tokenObserver = fn; lastObserved = null; }
 
+/** Wherever a process creates its secret broker (the daemon, every CLI command): the gateway token joins its redaction on every read. No broker clears the observer. */
+export function registerGatewayTokenWithBroker(broker: { addRedactable(value: string): void } | undefined): void {
+  setGatewayTokenObserver(broker ? (token) => broker.addRedactable(token) : null);
+}
+
 function observeToken(token: string): void {
   if (tokenObserver === null || token === lastObserved) return;
   try { tokenObserver(token); lastObserved = token; } catch { console.error("[omp-gateway] token observer failed"); } // a failing observer must never fail the read
