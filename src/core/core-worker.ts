@@ -130,7 +130,8 @@ import {
 import type { ActiveTurn, GateHold } from "../omp/bridge-handler.js";
 import type { ExternalReadResult } from "../omp/external-read.js";
 import { ompRoot } from "../omp/omp-gateway.js";
-import { ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
+import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
+import { GatewayHealthMonitor, installGatewayMonitor, ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
 import { readOmpCatalog } from "../omp/model-catalog.js";
 import { RoleResolver } from "../omp/role-resolver.js";
@@ -1815,10 +1816,21 @@ export class CoreWorker {
 
   /** Daemon boot, once: the planner-store check, the gateway routing and the mode incident (ADR 0032 D11). Never throws. */
   bootOmpLogins(): void {
-    try { ompLoginsBoot({ store: this.runStore, cfg: resolveOmpCatalogConfig(process.env), root: ompRoot(), tmpDir: resolveDaemonTmpDir() }); } catch (e) {
+    try {
+      const cfg = resolveOmpCatalogConfig(process.env);
+      ompLoginsBoot({ store: this.runStore, cfg, root: ompRoot(), tmpDir: resolveDaemonTmpDir() });
+      this.gatewayMonitor = new GatewayHealthMonitor({
+        store: this.runStore, cfg, root: ompRoot(), ompVersion: () => sharedOmpVersionCache(cfg).lastVersion(),
+        ...(this.broker ? { redact: (v: string) => this.broker!.addRedactable(v) } : {})
+      });
+      installGatewayMonitor(this.gatewayMonitor);
+    } catch (e) {
       console.error(`[core-worker] omp logins boot failed: ${errorCode(e)}`);
     }
   }
+
+  /** The gateway health monitor, built at boot (D11); `ensure` never rejects, so the hook needs no catch. */
+  private gatewayMonitor: GatewayHealthMonitor | null = null;
 
   /**
    * Boot check (round 2 N1): the daemon temp root must not sit inside a git repo, or agy's voice workdir would.
@@ -1947,6 +1959,7 @@ export class CoreWorker {
       posture: () => (readTombstone() ? "killed" : null),
       outcome: this.ompOutcomeSink(chatId),
       resolveMessage: (claim) => this.resolveOmpMessage(claim),
+      ...(this.gatewayMonitor ? { gatewayMonitor: this.gatewayMonitor, onGatewayFailure: () => { void this.gatewayMonitor?.ensure(true); } } : {}),
       triage: (i) => this.triageTurn(i),
       roles: this.roles,
       settleClient: (run_id) => this.settleClient(run_id),

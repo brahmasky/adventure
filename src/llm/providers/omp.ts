@@ -7,6 +7,7 @@ import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
 import type { OmpCheckResult } from "../../omp/omp-version.js";
 import { sharedOmpVersionCache } from "../../omp/omp-version-cache.js";
+import { gatewayMonitor } from "../../omp/omp-gateway-health.js";
 import { classifyOmpError, parseFrameLine, RETRYABLE_ERROR_KINDS, summarizeAssistantMessage, type AssistantSummary } from "../../omp/omp-frames.js";
 import { familyOf, formatModelString, type ModelFamily, type ModelString } from "../../omp/model-string.js";
 import { resolveModelRolesMode } from "../../omp/model-roles.js";
@@ -152,7 +153,15 @@ function notifyGatewayFailure(deps: OneShotDeps): void {
   try { deps.onGatewayFailure?.(); } catch (e) { console.error(`[omp-oneshot] onGatewayFailure threw (${e instanceof Error ? e.name : "error"})`); }
 }
 
-export async function spawnOneShot(input: OneShotInput, deps: OneShotDeps): Promise<LlmResult> {
+/** The daemon's gateway monitor answers the hooks a caller left unset: every one-shot, whoever calls it, reports a missing token and a gateway failure. */
+function withGatewayHooks(deps: OneShotDeps): OneShotDeps {
+  const m = gatewayMonitor();
+  if (m === null) return deps;
+  return { ...deps, onGatewayToken: deps.onGatewayToken ?? ((missing) => m.tokenSeen(missing)), onGatewayFailure: deps.onGatewayFailure ?? (() => { void m.ensure(true); }) };
+}
+
+export async function spawnOneShot(input: OneShotInput, rawDeps: OneShotDeps): Promise<LlmResult> {
+  const deps = withGatewayHooks(rawDeps);
   if ((input.files ?? []).some((f) => AUDIO_FILE.test(f))) return { ok: false, provider: "omp", error: OMP_AUDIO_REFUSED };
   if (input.signal?.aborted) return ABORTED;
   const version = await (deps.versionCheck ?? (() => sharedOmpVersionCache(deps.cfg).current()))(); // one exec per omp binary (spec §3); never blocks the loop

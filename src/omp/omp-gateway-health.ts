@@ -1,7 +1,7 @@
 import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
 import type { OmpConfig } from "./omp-config.js";
-import { ompRoot, writePlannerRouting } from "./omp-gateway.js";
+import { GATEWAY_PROVIDERS, OmpGatewayTokenMissing, ompRoot, readGatewayToken, writePlannerRouting } from "./omp-gateway.js";
 import { checkPlannerStore, type StoreVerdict } from "./omp-store-check.js";
 
 /** One subject per condition, whoever sees it (a planner spawn, a one-shot leg, the boot check): one fingerprint, one page. */
@@ -59,4 +59,165 @@ export function ompLoginsBoot(d: { store: RunStore; cfg: Pick<OmpConfig, "logins
     console.error(`[omp-logins] routing write failed: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);
   }
   reportMode(d.store, d.cfg, d.root);
+}
+
+/** One subject for the gateway condition, whoever sees it (the monitor, a one-shot leg, a planner spawn): one fingerprint, one page. */
+export const GATEWAY_INCIDENT_SUBJECT = "omp:gateway";
+const GATEWAY_DOWN_KINDS: ReadonlySet<string> = new Set(["omp_gateway_down"]);
+const GATEWAY_TOKEN_KINDS: ReadonlySet<string> = new Set(["omp_gateway_token_missing"]);
+const GATEWAY_SKEW_KINDS: ReadonlySet<string> = new Set(["omp_gateway_version_skew"]);
+const CHECK_TIMEOUT_MS = 5_000;
+/** A healthy result is reused this long; a not-ok one never. */
+export const GATEWAY_HEALTH_TTL_MS = 5 * 60_000;
+
+export interface GatewayHealth {
+  reachable: boolean; tokenAccepted: boolean; providers: string[]; vaultOk: boolean; version?: string; reason?: string; checkedAt: number;
+}
+
+type HealthCfg = Pick<OmpConfig, "gatewayUrl" | "vaultUrl">;
+type Probe = { ok: boolean; status: number | null; body: unknown };
+
+/** One GET; never throws, never carries a message (a transport error is `status: null`). The body is parsed and left for the caller to validate. */
+async function probe(fetchImpl: typeof fetch, url: string, token?: string): Promise<Probe> {
+  try {
+    const res = await fetchImpl(url, { method: "GET", signal: AbortSignal.timeout(CHECK_TIMEOUT_MS), ...(token !== undefined ? { headers: { authorization: `Bearer ${token}` } } : {}) });
+    let body: unknown = null;
+    try { body = await res.json(); } catch { /* not JSON: validated away below */ }
+    return { ok: res.ok, status: res.status, body };
+  } catch { return { ok: false, status: null, body: null }; }
+}
+
+const record = (v: unknown): Record<string, unknown> | null => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : null);
+
+/** The distinct `owned_by` of the /v1/models items, or null when the body is not the models list shape. */
+function providersOf(body: unknown): string[] | null {
+  const data = record(body)?.data;
+  if (!Array.isArray(data)) return null;
+  return [...new Set(data.map((m) => record(m)?.owned_by).filter((p): p is string => typeof p === "string"))];
+}
+
+const okVersion = (p: Probe): string | undefined => {
+  const b = record(p.body);
+  return p.ok && b?.ok === true && typeof b.version === "string" ? b.version : undefined;
+};
+
+function modelsVerdict(models: Probe): { reachable: boolean; tokenAccepted: boolean; providers: string[]; reason?: string } {
+  if (models.status === 401 || models.status === 403) return { reachable: true, tokenAccepted: false, providers: [], reason: "token rejected" };
+  const providers = models.ok ? providersOf(models.body) : null;
+  if (providers === null) return { reachable: false, tokenAccepted: false, providers: [], reason: models.status === null ? "gateway unreachable" : "gateway answered badly" };
+  return { reachable: true, tokenAccepted: true, providers };
+}
+
+/** GET `{gatewayUrl}/v1/models` with the bearer, `{vaultUrl}/v1/healthz`, `{gatewayUrl}/healthz` (the version), 5 s each. Never throws. */
+export async function checkGateway(cfg: HealthCfg, token: string, fetchImpl: typeof fetch = fetch, now: () => number = Date.now): Promise<GatewayHealth> {
+  const [models, vault, gw] = await Promise.all([
+    probe(fetchImpl, `${cfg.gatewayUrl}/v1/models`, token), probe(fetchImpl, `${cfg.vaultUrl}/v1/healthz`), probe(fetchImpl, `${cfg.gatewayUrl}/healthz`)
+  ]);
+  const v = modelsVerdict(models);
+  const vaultOk = okVersion(vault) !== undefined;
+  const missing = GATEWAY_PROVIDERS.filter((p) => !v.providers.includes(p));
+  const reason = v.reason ?? (missing.length > 0 ? `missing ${missing.join(", ")}` : !vaultOk ? "vault down" : undefined);
+  const version = okVersion(gw) ?? okVersion(vault);
+  return { reachable: v.reachable, tokenAccepted: v.tokenAccepted, providers: v.providers, vaultOk, ...(version !== undefined ? { version } : {}),
+    ...(reason !== undefined ? { reason } : {}), checkedAt: now() };
+}
+
+export interface GatewayMonitorDeps {
+  store: RunStore; cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "vaultUrl" | "gatewayProfile">; root: string; ompVersion: () => string | null; redact?: (v: string) => void; now?: () => number; fetchImpl?: typeof fetch;
+}
+
+const failCode = (e: unknown): string => (e as NodeJS.ErrnoException | null)?.code ?? (e instanceof Error ? e.name : "error");
+
+/** The gateway and vault watcher (ADR 0032 D11). `ensure` never rejects; incident writes never throw out of it. */
+export class GatewayHealthMonitor {
+  private lastHealth: GatewayHealth | null = null;
+  private lastToken: string | null = null;
+  private redacted: string | null = null;
+  private inflight: Promise<GatewayHealth | null> | null = null;
+  constructor(private readonly d: GatewayMonitorDeps) {}
+
+  last(): GatewayHealth | null { return this.lastHealth; }
+
+  /** True only for a gateway that cannot serve (down, or it rejects the token); a missing provider or a vault fault pages without refusing. */
+  refuses(h: GatewayHealth | null): boolean { return h !== null && (!h.reachable || !h.tokenAccepted); }
+
+  /** The one-shot leg's token read (`onGatewayToken`): missing opens the token incident, present resolves it. */
+  tokenSeen(missing: boolean): void {
+    this.guarded(() => {
+      if (missing) openAlertedIncident(this.d.store, { kind: "omp_gateway_token_missing", subject: GATEWAY_INCIDENT_SUBJECT, detail: {} });
+      else resolveOpenIncidents(this.d.store, GATEWAY_TOKEN_KINDS);
+    });
+  }
+
+  /** The health now: null in `local`; the cached healthy result under 5 minutes old unless forced; one in-flight check shared by every caller. */
+  ensure(force = false): Promise<GatewayHealth | null> {
+    if (this.d.cfg.logins === "local") return Promise.resolve(null);
+    if (this.inflight) return this.inflight;
+    const p = this.run(force).catch((e: unknown) => {
+      console.error(`[omp-gateway] health check failed (${failCode(e)})`);
+      return this.lastHealth;
+    }).finally(() => { this.inflight = null; });
+    this.inflight = p;
+    return p;
+  }
+
+  private async run(force: boolean): Promise<GatewayHealth> {
+    const now = this.d.now ?? Date.now;
+    const token = this.readToken();
+    if (token === null) return this.settle({ reachable: false, tokenAccepted: false, providers: [], vaultOk: false, reason: "token missing", checkedAt: now() });
+    const cached = this.lastHealth;
+    if (!force && cached && token === this.lastToken && cached.reason === undefined && cached.vaultOk && now() - cached.checkedAt < GATEWAY_HEALTH_TTL_MS) return cached;
+    this.lastToken = token;
+    return this.settle(await checkGateway(this.d.cfg, token, this.d.fetchImpl ?? fetch, now));
+  }
+
+  /** The token, read every call; null when missing (the incident is opened here). A new value is handed to `redact` once. */
+  private readToken(): string | null {
+    try {
+      const token = readGatewayToken(this.d.root, this.d.cfg);
+      if (token !== this.redacted) { this.d.redact?.(token); this.redacted = token; }
+      this.tokenSeen(false);
+      return token;
+    } catch (e) {
+      if (!(e instanceof OmpGatewayTokenMissing)) console.error(`[omp-gateway] token read failed (${failCode(e)})`);
+      this.tokenSeen(true);
+      this.lastToken = null;
+      return null;
+    }
+  }
+
+  private settle(h: GatewayHealth): GatewayHealth {
+    this.lastHealth = h;
+    this.guarded(() => this.report(h));
+    return h;
+  }
+
+  private report(h: GatewayHealth): void {
+    const { store } = this.d;
+    if (h.reason === undefined && h.vaultOk) resolveOpenIncidents(store, GATEWAY_DOWN_KINDS);
+    else if (h.reason !== "token missing") openAlertedIncident(store, { kind: "omp_gateway_down", subject: GATEWAY_INCIDENT_SUBJECT, detail: { reason: h.reason ?? "vault down" } });
+    const mine = this.d.ompVersion();
+    if (!h.reachable || !h.tokenAccepted || h.version === undefined || mine === null) return;
+    if (h.version === mine) resolveOpenIncidents(store, GATEWAY_SKEW_KINDS);
+    else openAlertedIncident(store, { kind: "omp_gateway_version_skew", subject: GATEWAY_INCIDENT_SUBJECT, detail: { gateway: h.version, planner: mine } });
+  }
+
+  /** The hook can fire during /kill or shutdown, when the store is closing: an incident write that fails is logged by code only. */
+  private guarded(fn: () => void): void {
+    try { fn(); } catch (e) { console.error(`[omp-gateway] incident not recorded (${failCode(e)})`); }
+  }
+}
+
+let installed: GatewayHealthMonitor | null = null;
+/** The daemon's one monitor, so a one-shot leg and `/status` reach it without a dependency chain. Null clears it. */
+export function installGatewayMonitor(m: GatewayHealthMonitor | null): void { installed = m; }
+export const gatewayMonitor = (): GatewayHealthMonitor | null => installed;
+
+/** `/status`: one line for the logins mode and the monitor's last result. */
+export function gatewayLoginsLine(mode: OmpConfig["logins"], h: GatewayHealth | null): string {
+  if (mode === "local") return "🔐 Logins: local (D11 reopened)";
+  if (mode === "staged") return "🔐 Logins: STAGED (store check not enforced)";
+  if (h === null) return "🔐 Logins: gateway not checked yet";
+  if (!h.reachable || !h.tokenAccepted) return `🔐 Logins: gateway DOWN (${h.reason ?? "unreachable"})`;
+  return `🔐 Logins: gateway ok · ${h.providers.length} providers · vault ${h.vaultOk ? "ok" : "DOWN"}`;
 }

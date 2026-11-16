@@ -133,3 +133,28 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
     for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) expect(statSync(join(data, ".omp", "profiles", "houge", d)).isDirectory()).toBe(true);
   });
 });
+
+describe("PlannerSupervisor preflight — gateway health (ADR 0032 D11)", () => {
+  const monitorOf = (refuse: boolean, calls: string[] = []) => ({
+    ensure: async (force?: boolean) => { calls.push(force ? "forced" : "ensure"); return refuse ? ({ reachable: false, tokenAccepted: false, providers: [], vaultOk: false, checkedAt: 1 }) : null; },
+    refuses: (h: unknown) => h !== null
+  });
+
+  it("a refusing monitor ends the turn omp_gateway_down and spawns no child", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome } = harness(session, {}, { ...PREFLIGHT, gatewayMonitor: monitorOf(true) });
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "planner_exit", error_ref: "omp_gateway_down" });
+    expect(session.options).toHaveLength(0);
+  });
+
+  it("a monitor that does not refuse lets the turn spawn", async () => {
+    const calls: string[] = [];
+    const { store, sup, outcome } = harness(fakeSession(), {}, { gatewayMonitor: monitorOf(false, calls), skipPreflightForTest: true });
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toBeUndefined();
+    expect(calls).toEqual(["ensure"]);
+  });
+});

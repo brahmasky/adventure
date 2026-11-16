@@ -115,3 +115,176 @@ describe("boot fixes (review round 1)", () => {
     expect(INCIDENT_ROUTE.omp_logins_not_gateway.says).toBe("My model logins are not behind the gateway.");
   });
 });
+
+// ---- Task 8: gateway and vault health monitor (ADR 0032 D11). Fixtures are the shapes captured from omp 18.19.0. ----
+import { chmodSync } from "node:fs";
+import { gatewayTokenPath } from "../../src/omp/omp-gateway.js";
+import { GatewayHealthMonitor, checkGateway, gatewayLoginsLine, installGatewayMonitor, gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
+
+const TOKEN = "test-gateway-token-0123456789";
+const gwCfg = () => resolveOmpConfig({ HOUGE_OMP_LOGINS: "gateway" });
+const model = (owned_by: string) => ({ id: `${owned_by}/m`, object: "model", owned_by, api: "x", display_name: "m", input_modalities: ["text"], context_length: 1, max_output_tokens: 1 });
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+interface Rig { providers: string[]; modelsStatus: number | "refused"; vaultStatus: number | "refused"; version: string; calls: string[]; auth: (string | null)[] }
+function rig(over: Partial<Rig> = {}): { r: Rig; fetchImpl: typeof fetch } {
+  const r: Rig = { providers: ["anthropic", "openai-codex", "google-antigravity", "kimi-code"], modelsStatus: 200, vaultStatus: 200, version: "18.19.0", calls: [], auth: [], ...over };
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    const u = new URL(url); r.calls.push(`${u.port}${u.pathname}`);
+    const h = new Headers(init?.headers); r.auth.push(h.get("authorization"));
+    if (u.port === "18765") { if (r.vaultStatus === "refused") throw new TypeError("fetch failed"); return r.vaultStatus === 200 ? json(200, { ok: true, version: r.version }) : json(r.vaultStatus, { error: "x" }); }
+    if (u.pathname === "/healthz") { if (r.modelsStatus === "refused") throw new TypeError("fetch failed"); return json(200, { ok: true, version: r.version }); }
+    if (r.modelsStatus === "refused") throw new TypeError("fetch failed");
+    if (r.modelsStatus === 401) return json(401, { error: "unauthorized" });
+    if (r.modelsStatus !== 200) return json(r.modelsStatus, { error: "boom" });
+    return json(200, { object: "list", data: r.providers.flatMap((p) => [model(p), model(p)]) });
+  }) as unknown as typeof fetch;
+  return { r, fetchImpl };
+}
+function writeToken(text = TOKEN): void {
+  const p = gatewayTokenPath(root, gwCfg());
+  mkdirSync(join(p, ".."), { recursive: true });
+  writeFileSync(p, `${text}\n`, { mode: 0o600 }); chmodSync(p, 0o600);
+}
+function monitor(fetchImpl: typeof fetch, over: { logins?: string; ompVersion?: () => string | null; now?: () => number; redact?: (v: string) => void } = {}): GatewayHealthMonitor {
+  return new GatewayHealthMonitor({ store, cfg: resolveOmpConfig({ HOUGE_OMP_LOGINS: over.logins ?? "gateway" }), root, ompVersion: over.ompVersion ?? (() => "18.19.0"),
+    ...(over.redact ? { redact: over.redact } : {}), ...(over.now ? { now: over.now } : {}), fetchImpl });
+}
+const incident = (kind: string) => store.listOpenIncidents().find((i) => i.kind === kind);
+
+describe("checkGateway", () => {
+  it("reads providers from owned_by, the vault, and the version", async () => {
+    const { r, fetchImpl } = rig();
+    const h = await checkGateway(gwCfg(), TOKEN, fetchImpl);
+    expect(h).toMatchObject({ reachable: true, tokenAccepted: true, vaultOk: true, version: "18.19.0" });
+    expect([...h.providers].sort()).toEqual(["anthropic", "google-antigravity", "kimi-code", "openai-codex"]);
+    expect(h.reason).toBeUndefined();
+    expect(r.auth[r.calls.indexOf("18766/v1/models")]).toBe(`Bearer ${TOKEN}`);
+  });
+  it("a refused connection is unreachable; a 401 is reachable with a rejected token", async () => {
+    expect(await checkGateway(gwCfg(), TOKEN, rig({ modelsStatus: "refused" }).fetchImpl)).toMatchObject({ reachable: false, tokenAccepted: false });
+    expect(await checkGateway(gwCfg(), TOKEN, rig({ modelsStatus: 401 }).fetchImpl)).toMatchObject({ reachable: true, tokenAccepted: false });
+  });
+  it("a gateway 500 on /v1/models is not reachable-and-fine", async () => {
+    expect(await checkGateway(gwCfg(), TOKEN, rig({ modelsStatus: 500 }).fetchImpl)).toMatchObject({ reachable: false });
+  });
+  it("a missing provider names it; a vault 500 is vaultOk false", async () => {
+    const h = await checkGateway(gwCfg(), TOKEN, rig({ providers: ["anthropic", "openai-codex", "google-antigravity"] }).fetchImpl);
+    expect(h.reason).toBe("missing kimi-code");
+    expect((await checkGateway(gwCfg(), TOKEN, rig({ vaultStatus: 500 }).fetchImpl)).vaultOk).toBe(false);
+  });
+  it("an unparseable /v1/models body is not trusted", async () => {
+    const f = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
+    expect(await checkGateway(gwCfg(), TOKEN, f)).toMatchObject({ reachable: false });
+  });
+});
+
+describe("GatewayHealthMonitor", () => {
+  beforeEach(() => writeToken());
+
+  it("healthy: no refusal, incidents resolved, redact gets the token exactly once", async () => {
+    store.openIncident({ kind: "omp_gateway_down", subject: "omp:gateway", detail: {} });
+    const redact = vi.fn(); const m = monitor(rig().fetchImpl, { redact });
+    const h = await m.ensure(); await m.ensure(true);
+    expect(m.refuses(h)).toBe(false);
+    expect(kinds()).toEqual([]);
+    expect(redact.mock.calls).toEqual([[TOKEN]]);
+  });
+  it("connection refused: refuses and opens omp_gateway_down", async () => {
+    const m = monitor(rig({ modelsStatus: "refused" }).fetchImpl);
+    expect(m.refuses(await m.ensure())).toBe(true);
+    expect(kinds()).toContain("omp_gateway_down");
+  });
+  it("a 401 refuses", async () => {
+    const m = monitor(rig({ modelsStatus: 401 }).fetchImpl);
+    expect(m.refuses(await m.ensure())).toBe(true);
+    expect(kinds()).toContain("omp_gateway_down");
+  });
+  it("a missing provider opens the incident without refusing, naming it", async () => {
+    const m = monitor(rig({ providers: ["anthropic", "openai-codex", "google-antigravity"] }).fetchImpl);
+    expect(m.refuses(await m.ensure())).toBe(false);
+    expect(JSON.parse(incident("omp_gateway_down")!.detail_json!)).toMatchObject({ reason: "missing kimi-code" });
+  });
+  it("a vault 500 opens the incident without refusing", async () => {
+    const m = monitor(rig({ vaultStatus: 500 }).fetchImpl);
+    expect(m.refuses(await m.ensure())).toBe(false);
+    expect(kinds()).toContain("omp_gateway_down");
+  });
+  it("not ok then healthy resolves the incident", async () => {
+    const { r, fetchImpl } = rig({ modelsStatus: "refused" });
+    const m = monitor(fetchImpl);
+    await m.ensure(); expect(kinds()).toContain("omp_gateway_down");
+    r.modelsStatus = 200;
+    await m.ensure(); expect(kinds()).toEqual([]);
+  });
+  it("a healthy result is reused for 5 minutes; a not-ok one never", async () => {
+    let t = 1_000_000; const { r, fetchImpl } = rig();
+    const m = monitor(fetchImpl, { now: () => t });
+    await m.ensure(); const n = r.calls.length;
+    t += 4 * 60_000; await m.ensure(); expect(r.calls.length).toBe(n);
+    t += 2 * 60_000; await m.ensure(); expect(r.calls.length).toBeGreaterThan(n);
+    r.modelsStatus = "refused"; await m.ensure(true); const k = r.calls.length;
+    await m.ensure(); expect(r.calls.length).toBeGreaterThan(k);
+  });
+  it("version skew opens and clears, and never refuses", async () => {
+    let v: string | null = "18.20.0";
+    const m = monitor(rig().fetchImpl, { ompVersion: () => v });
+    expect(m.refuses(await m.ensure())).toBe(false);
+    expect(kinds()).toContain("omp_gateway_version_skew");
+    v = "18.19.0"; await m.ensure(true);
+    expect(kinds()).toEqual([]);
+  });
+  it("no token file: opens omp_gateway_token_missing and refuses; the token returning resolves it", async () => {
+    rmSync(gatewayTokenPath(root, gwCfg()));
+    const m = monitor(rig().fetchImpl);
+    expect(m.refuses(await m.ensure())).toBe(true);
+    expect(kinds()).toContain("omp_gateway_token_missing");
+    writeToken(); expect(m.refuses(await m.ensure())).toBe(false);
+    expect(kinds()).toEqual([]);
+  });
+  it("local: returns null, checks nothing, never refuses", async () => {
+    const { r, fetchImpl } = rig();
+    const m = monitor(fetchImpl, { logins: "local" });
+    const h = await m.ensure(true);
+    expect(h).toBeNull(); expect(m.refuses(h)).toBe(false); expect(r.calls).toEqual([]);
+  });
+  it("concurrent forced checks share one in-flight check", async () => {
+    const { r, fetchImpl } = rig(); const m = monitor(fetchImpl);
+    await Promise.all([m.ensure(true), m.ensure(true), m.ensure(true)]);
+    expect(r.calls.filter((c) => c === "18766/v1/models")).toHaveLength(1);
+  });
+  it("never rejects, even on a closed store", async () => {
+    const m = monitor(rig({ modelsStatus: "refused" }).fetchImpl);
+    store.close();
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try { expect(m.refuses(await m.ensure(true))).toBe(true); } finally { spy.mockRestore(); }
+    store = RunStore.openInMemory(); // afterEach closes it
+  });
+  it("tokenSeen(missing) opens and resolves the token incident (the one-shot hook)", () => {
+    const m = monitor(rig().fetchImpl);
+    m.tokenSeen(true); expect(kinds()).toContain("omp_gateway_token_missing");
+    m.tokenSeen(false); expect(kinds()).toEqual([]);
+  });
+  it("the token never reaches an incident detail or a log line", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const m = monitor(rig({ modelsStatus: 401 }).fetchImpl); await m.ensure();
+    const all = JSON.stringify(store.listOpenIncidents()) + JSON.stringify(spy.mock.calls);
+    spy.mockRestore();
+    expect(all).not.toContain(TOKEN);
+  });
+});
+
+describe("gatewayLoginsLine (/status)", () => {
+  const healthy = { reachable: true, tokenAccepted: true, providers: ["a", "b", "c", "d"], vaultOk: true, checkedAt: 1 };
+  it("renders each mode", () => {
+    expect(gatewayLoginsLine("gateway", healthy)).toBe("🔐 Logins: gateway ok · 4 providers · vault ok");
+    expect(gatewayLoginsLine("gateway", { ...healthy, reachable: false, tokenAccepted: false, reason: "gateway unreachable" })).toBe("🔐 Logins: gateway DOWN (gateway unreachable)");
+    expect(gatewayLoginsLine("gateway", { ...healthy, vaultOk: false })).toBe("🔐 Logins: gateway ok · 4 providers · vault DOWN");
+    expect(gatewayLoginsLine("gateway", null)).toBe("🔐 Logins: gateway not checked yet");
+    expect(gatewayLoginsLine("staged", healthy)).toBe("🔐 Logins: STAGED (store check not enforced)");
+    expect(gatewayLoginsLine("local", null)).toBe("🔐 Logins: local (D11 reopened)");
+  });
+  it("the installed monitor is process-wide and replaceable", () => {
+    const m = monitor(rig().fetchImpl); installGatewayMonitor(m);
+    expect(gatewayMonitor()).toBe(m); installGatewayMonitor(null); expect(gatewayMonitor()).toBeNull();
+  });
+});

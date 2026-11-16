@@ -43,6 +43,7 @@ import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 import { classifyOmpError, frameErrorText, mayRetryOf, summarizeAssistantMessage, type AssistantSummary, type OmpFrame } from "./omp-frames.js";
 import type { OmpCheckResult } from "./omp-version.js";
 import { sharedOmpVersionCache } from "./omp-version-cache.js";
+import type { GatewayHealth } from "./omp-gateway-health.js";
 import { PlannerRpcError, PlannerSession, type ExitInfo, type PlannerSessionOptions } from "./planner-session.js";
 import type { PathContext } from "./protected-paths.js";
 import { parseAttachments } from "./attachments.js";
@@ -113,6 +114,8 @@ export interface SupervisorDeps {
   roles: Pick<RoleResolver, "candidates" | "requestRefresh">;
   /** A turn's model error matched isGatewayFailure (Task 8 wires the gateway health check here); never throws into the turn. */
   onGatewayFailure?: () => void;
+  /** The gateway health monitor (absent in tests and when no daemon built one): a refusing result ends the spawn `omp_gateway_down`. */
+  gatewayMonitor?: { ensure(force?: boolean): Promise<GatewayHealth | null>; refuses(h: GatewayHealth | null): boolean };
   /**
    * Runs after the claim, before the child starts or is prompted (voice/photo ingest). A failure fails the run `media_failed`.
    * `text` is what the planner is prompted with; `userText`, when present, is what is stored as Paco's chat turn (a photo's
@@ -1211,6 +1214,8 @@ export class PlannerSupervisor {
     this.d.outcome.versionOk?.();
     const refused = this.preflightLogins();
     if (refused !== null) return refused;
+    const monitor = this.d.gatewayMonitor;
+    if (monitor && monitor.refuses(await monitor.ensure())) return "omp_gateway_down"; // the monitor has opened the incident
     if (this.d.skipPreflightForTest) return null;
     const w = verifyInstalledWrapper(distDir);
     if (!w.ok) { this.incident("wrapper_mismatch", { reason: w.reason }); return "wrapper_mismatch"; }

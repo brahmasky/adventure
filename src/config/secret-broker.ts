@@ -77,6 +77,8 @@ export interface SecretBroker {
    * {@link MIN_REDACTABLE_SECRET_LENGTH}). A pure closure — safe to pass unbound.
    */
   redact(text: string): string;
+  /** Adds a value learned after boot (the omp gateway token) to the redaction list. A value shorter than {@link MIN_REDACTABLE_SECRET_LENGTH} is ignored. */
+  addRedactable(value: string): void;
 }
 
 /**
@@ -97,7 +99,7 @@ export function createSecretBroker(env: NodeJS.ProcessEnv): SecretBroker {
   const claudeOauth = env.CLAUDE_CODE_OAUTH_TOKEN;
   const typesafe = env.TYPESAFE_API_KEY;
 
-  const redactable = [
+  const redactable: string[] = [
     kimi,
     gemini,
     tavily,
@@ -123,6 +125,11 @@ export function createSecretBroker(env: NodeJS.ProcessEnv): SecretBroker {
     pacoGmailRefreshToken: () => pacoGmailRefreshToken,
     claudeOauthToken: () => claudeOauth ?? null,
     typesafeKey: () => typesafe,
+    addRedactable: (value: string): void => {
+      if (typeof value !== "string" || value.length < MIN_REDACTABLE_SECRET_LENGTH || redactable.includes(value)) return;
+      redactable.push(value);
+      redactable.sort((a, b) => b.length - a.length);
+    },
     redact: (text: string): string => {
       if (typeof text !== "string" || text.length === 0) return text;
       let out = text;

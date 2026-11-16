@@ -417,3 +417,11 @@ describe("planner RPC failures carry fixed codes, never omp's error text (fix ro
     log.mockRestore();
   });
 });
+
+describe("gateway preflight refusal reads as a gateway failure (ADR 0032 D11)", () => {
+  it.each(["omp_gateway_down", "stall_respawn_failed: omp_gateway_down"])("%s is the gateway notice, not a crash", async (ref) => {
+    const { plannerFailureText } = await import("../../src/core/omp-turn-wiring.js");
+    const { GATEWAY_FAILURE_TEXT } = await import("../../src/omp/planner-supervisor.js");
+    expect(plannerFailureText("planner_exit", ref)).toBe(GATEWAY_FAILURE_TEXT);
+  });
+});

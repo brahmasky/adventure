@@ -201,3 +201,16 @@ describe("resolveSecretsFirewallEnabled — default OFF", () => {
     }
   });
 });
+
+describe("broker.addRedactable (the omp gateway token, learned after boot)", () => {
+  const TOKEN = "test-gateway-token-0123456789";
+  it("masks the added value, longest first, and ignores a too-short one", () => {
+    const b = createSecretBroker({});
+    b.addRedactable(TOKEN);
+    expect(b.redact(`x ${TOKEN} y`)).toBe(`x ${REDACTED_PLACEHOLDER} y`);
+    b.addRedactable("abc");
+    expect(b.redact("abc")).toBe("abc");
+    b.addRedactable(`${TOKEN}-longer`);
+    expect(b.redact(`${TOKEN}-longer`)).toBe(REDACTED_PLACEHOLDER);
+  });
+});

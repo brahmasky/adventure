@@ -5,7 +5,8 @@ import { resolveGlobalBudgetCaps, type GlobalBudgetHeadroom } from "../budget/gl
 import { disarmPosturePresent } from "../config/disarm-posture.js";
 import { frontDoorLine } from "../jev/jev-flags.js";
 import { formatModelString } from "../omp/model-string.js";
-import { resolveOmpConfig } from "../omp/omp-config.js";
+import { resolveOmpCatalogConfig, resolveOmpConfig } from "../omp/omp-config.js";
+import { gatewayLoginsLine, gatewayMonitor } from "../omp/omp-gateway-health.js";
 import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
 import type { RoleChains } from "../omp/model-roles.js";
 import { resolveLocalTimeZone } from "../prompt/tz-convert.js";
@@ -113,6 +114,8 @@ export interface HougeStatusInput {
   incidentKinds: string[]; budget: GlobalBudgetHeadroom[]; posture: string[]; lastPoll: string | null;
   /** The Jev front-door line (armed, or off and why). */
   frontDoor: string;
+  /** The D11 logins line: the mode and the gateway monitor's last result. */
+  loginsLine: string;
 }
 
 function chainTops(env: NodeJS.ProcessEnv, chains?: RoleChains): { planner: string; reader: string } {
@@ -135,6 +138,11 @@ function cachedOmpVersion(env: NodeJS.ProcessEnv): string | null {
   try { return sharedOmpVersionCache(resolveOmpConfig(env)).lastVersion(); } catch { return null; }
 }
 
+/** `/status` and houge_status share one line; an invalid config says so rather than guessing a mode. */
+export function loginsLineOf(env: NodeJS.ProcessEnv): string {
+  try { return gatewayLoginsLine(resolveOmpCatalogConfig(env).logins, gatewayMonitor()?.last() ?? null); } catch { return "🔐 Logins: unknown (config invalid)"; }
+}
+
 export function collectHougeStatus(d: {
   store: RunStore; env: NodeJS.ProcessEnv; dataDir: string; chatId: string; pid: number; now?: Date; supervisor?: StatusSupervisor; chains?: RoleChains;
 }): HougeStatusInput {
@@ -149,7 +157,7 @@ export function collectHougeStatus(d: {
     incidentKinds: d.store.listOpenIncidents().map((i) => i.kind),
     budget: d.store.globalBudgetUsage(resolveGlobalBudgetCaps(d.env), now),
     posture: postureOf(d.env), lastPoll: d.store.getPollHeartbeat()?.last_success_at ?? null,
-    frontDoor: frontDoorLine(d.env, d.dataDir)
+    frontDoor: frontDoorLine(d.env, d.dataDir), loginsLine: loginsLineOf(d.env)
   };
 }
 
@@ -213,7 +221,7 @@ export function renderHougeStatus(i: HougeStatusInput): string {
   const text = [
     daemonLine(i), `Boot reason: ${reason}`, codeLine(i), mergeLine(i),
     `Runtime: omp ${i.omp ?? "unknown"}; planner top ${i.plannerTop}; last answered by ${i.answeredBy ?? "unknown"}; reader top ${i.readerTop}`,
-    i.frontDoor, healthLine(i)
+    i.frontDoor, i.loginsLine, healthLine(i)
   ].join("\n");
   return text.length <= HOUGE_STATUS_MAX_CHARS ? text : `${text.slice(0, HOUGE_STATUS_MAX_CHARS - 1)}…`;
 }

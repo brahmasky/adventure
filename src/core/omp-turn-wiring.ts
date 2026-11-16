@@ -56,6 +56,8 @@ export const PLANNER_CRASH_LOOP_TEXT = "⚠ My runtime keeps crashing, so I stop
 /** abortAll("guard"): the telegram --once runner's bound ran out (there is no /guard command); not Paco's /kill. */
 export const GUARD_STOPPED_TEXT = "⏹ Stopped: this one-shot poll ran out of time before the turn finished.";
 /** Supervisor preflight refs: a startup check failed, the runtime did not crash. */
+/** The gateway monitor refused the spawn (the preflight, or a stall respawn's): the gateway failed, not the runtime. */
+const GATEWAY_REFUSED_REF = /^(stall_respawn_failed: )?omp_gateway_down$/;
 const STARTUP_CHECK_REF = /^(omp_unavailable|wrapper_mismatch|sandbox_unavailable)\b/;
 
 /** The terminal failure notice for a failed run (the same text the old turn path sent). */
@@ -77,6 +79,7 @@ export function plannerFailureText(type: PlannerFailure, ref: string, partial?: 
       return PLANNER_EXIT_TEXT;
     case "planner_exit":
       if (ref === "crash_loop") return PLANNER_CRASH_LOOP_TEXT;
+      if (GATEWAY_REFUSED_REF.test(ref)) return GATEWAY_FAILURE_TEXT;
       return STARTUP_CHECK_REF.test(ref) ? TURN_UNAVAILABLE_TEXT : PLANNER_EXIT_TEXT;
     case "model_error":
     case "no_planner_leg":

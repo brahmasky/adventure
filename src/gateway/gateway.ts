@@ -37,6 +37,7 @@ import { evolutionLaneSnapshot } from "../core/evolution-lane.js";
 import { changesText } from "../notifications/change-log-view.js";
 import { INCIDENT_ROUTE, isRoutedKind } from "../run/incident-route.js";
 import { frontDoorLine } from "../jev/jev-flags.js";
+import { loginsLineOf } from "../status/houge-status.js";
 import { queryStatus } from "../status/status-query.js";
 import { formatUsageTable } from "../status/usage-report.js";
 import { resolveRadarAt, resolveRadarEnabled, resolveRadarTz } from "../capabilities/idea-radar.js";
@@ -1340,6 +1341,7 @@ export class Gateway {
       `Daemon: ${daemonText}`,
       `Self-check: swept ${sweptText} · ${this.changesLine(now)}`,
       frontDoorLine(process.env, this.options.dataDir ?? this.projectRoot),
+      loginsLineOf(process.env),
       ...this.carryLine(chatId, localOf),
       ...growStatusLines(this.runStore, now),
       ...this.radarStatusLines(now),
