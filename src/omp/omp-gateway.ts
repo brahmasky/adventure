@@ -21,6 +21,16 @@ export class OmpGatewayTokenMissing extends Error {
   constructor(message: string) { super(message); this.name = "OmpGatewayTokenMissing"; }
 }
 
+let tokenObserver: ((token: string) => void) | null = null;
+let lastObserved: string | null = null;
+/** The daemon's one listener for a token value (the broker's addRedactable): told once per distinct value, from every read path. Null clears it. */
+export function setGatewayTokenObserver(fn: ((token: string) => void) | null): void { tokenObserver = fn; lastObserved = null; }
+
+function observeToken(token: string): void {
+  if (tokenObserver === null || token === lastObserved) return;
+  try { tokenObserver(token); lastObserved = token; } catch { console.error("[omp-gateway] token observer failed"); } // a failing observer must never fail the read
+}
+
 /** The client token, read per spawn. Absent, empty or not owner-only fails closed: omp would otherwise send the variable's name as the key. */
 export function readGatewayToken(root: string, cfg: Pick<OmpConfig, "gatewayProfile">): string {
   const p = gatewayTokenPath(root, cfg);
@@ -33,6 +43,7 @@ export function readGatewayToken(root: string, cfg: Pick<OmpConfig, "gatewayProf
     throw new OmpGatewayTokenMissing(`gateway token file unreadable: ${p}`);
   }
   if (text.length === 0) throw new OmpGatewayTokenMissing(`gateway token file empty: ${p}`);
+  observeToken(text);
   return text;
 }
 

@@ -81,6 +81,25 @@ export interface SecretBroker {
   addRedactable(value: string): void;
 }
 
+/** The redaction list: values of at least {@link MIN_REDACTABLE_SECRET_LENGTH}, longest first; `add` takes a value learned after boot. */
+function createRedactor(initial: Array<string | undefined>): { add(value: string): void; redact(text: string): string } {
+  const list: string[] = [];
+  const add = (value: string): void => {
+    if (typeof value !== "string" || value.length < MIN_REDACTABLE_SECRET_LENGTH || list.includes(value)) return;
+    list.push(value);
+    list.sort((x, y) => y.length - x.length);
+  };
+  for (const v of initial) if (v !== undefined) add(v);
+  const redact = (text: string): string => {
+    if (typeof text !== "string" || text.length === 0) return text;
+    let out = text;
+    // split/join (not RegExp) so secret values with regex-special chars are matched literally.
+    for (const value of list) out = out.split(value).join(REDACTED_PLACEHOLDER);
+    return out;
+  };
+  return { add, redact };
+}
+
 /**
  * Build the broker from a snapshot of the loaded env. The ten values are captured into a private
  * closure at construction; the getters return those captured values, so the broker keeps working
@@ -99,20 +118,9 @@ export function createSecretBroker(env: NodeJS.ProcessEnv): SecretBroker {
   const claudeOauth = env.CLAUDE_CODE_OAUTH_TOKEN;
   const typesafe = env.TYPESAFE_API_KEY;
 
-  const redactable: string[] = [
-    kimi,
-    gemini,
-    tavily,
-    firecrawl,
-    telegram,
-    gmailClientSecret,
-    gmailRefreshToken,
-    pacoGmailRefreshToken,
-    claudeOauth,
-    typesafe
-  ]
-    .filter((v): v is string => typeof v === "string" && v.length >= MIN_REDACTABLE_SECRET_LENGTH)
-    .sort((a, b) => b.length - a.length);
+  const { add, redact } = createRedactor([
+    kimi, gemini, tavily, firecrawl, telegram, gmailClientSecret, gmailRefreshToken, pacoGmailRefreshToken, claudeOauth, typesafe
+  ]);
 
   return {
     kimiKey: () => kimi,
@@ -125,20 +133,8 @@ export function createSecretBroker(env: NodeJS.ProcessEnv): SecretBroker {
     pacoGmailRefreshToken: () => pacoGmailRefreshToken,
     claudeOauthToken: () => claudeOauth ?? null,
     typesafeKey: () => typesafe,
-    addRedactable: (value: string): void => {
-      if (typeof value !== "string" || value.length < MIN_REDACTABLE_SECRET_LENGTH || redactable.includes(value)) return;
-      redactable.push(value);
-      redactable.sort((a, b) => b.length - a.length);
-    },
-    redact: (text: string): string => {
-      if (typeof text !== "string" || text.length === 0) return text;
-      let out = text;
-      for (const value of redactable) {
-        // split/join (not RegExp) so secret values with regex-special chars are matched literally.
-        out = out.split(value).join(REDACTED_PLACEHOLDER);
-      }
-      return out;
-    }
+    addRedactable: add,
+    redact
   };
 }
 

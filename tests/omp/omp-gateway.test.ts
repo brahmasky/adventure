@@ -124,3 +124,24 @@ describe("config-root literal", () => {
     expect(hits.filter((h) => !(h in ALLOWED)).sort()).toEqual([]);
   });
 });
+
+describe("gateway token observer (every read registers the value with the broker)", () => {
+  it("is told each distinct token once, from any read path, including a rotation", async () => {
+    const { setGatewayTokenObserver, readGatewayToken, ompChildEnv, gatewayTokenPath } = await import("../../src/omp/omp-gateway.js");
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join, dirname } = await import("node:path");
+    const { resolveOmpConfig } = await import("../../src/omp/omp-config.js");
+    const root = mkdtempSync(join(tmpdir(), "houge-observer-")); const cfg = resolveOmpConfig({});
+    const put = (t: string) => { const f = gatewayTokenPath(root, cfg); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, t, { mode: 0o600 }); };
+    const seen: string[] = [];
+    try {
+      setGatewayTokenObserver((t) => seen.push(t));
+      put("test-gateway-token-AAAAAAAAAA"); readGatewayToken(root, cfg); ompChildEnv(cfg, root);
+      put("test-gateway-token-BBBBBBBBBB"); ompChildEnv(cfg, root);
+      expect(seen).toEqual(["test-gateway-token-AAAAAAAAAA", "test-gateway-token-BBBBBBBBBB"]);
+      setGatewayTokenObserver(() => { throw new Error("boom"); });
+      expect(() => readGatewayToken(root, cfg)).not.toThrow();
+    } finally { setGatewayTokenObserver(null); rmSync(root, { recursive: true, force: true }); }
+  });
+});
