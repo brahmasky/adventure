@@ -142,6 +142,10 @@ export function steerOrQueueInput(t: { live: boolean; req: { source: "telegram" 
 }
 
 export const RETRY_NOTE = "(The previous model was unavailable. Continue answering my last message.)";
+/** The retry's prompt; after a stall respawn it carries what Paco steered into the stopped child (resteer). */
+export function retryPrompt(resteer: readonly string[] | undefined): string {
+  return resteer && resteer.length > 0 ? `${RETRY_NOTE}\n\nWhile it was unavailable I also sent:\n\n${resteer.join("\n\n")}` : RETRY_NOTE;
+}
 export const KILLED_TEXT = "⏹ Stopped by /kill.";
 export const TIMEOUT_TEXT = "⏱ I ran out of time on this one. Here is what I had so far:";
 export const PLANNER_EXIT_TEXT = "⚠ My runtime stopped unexpectedly. Nothing was retried; the ledger shows what ran.";
@@ -264,6 +268,8 @@ interface Turn {
   deadlineLeft: number; deadlineAt: number; deadline: ReturnType<typeof setTimeout> | undefined; idle: ReturnType<typeof setTimeout> | undefined;
   /** The error-stall timer (ERROR_STALL_MS) and whether it fired: the retry then runs on a respawned child. */
   stall?: ReturnType<typeof setTimeout> | undefined; stalled?: boolean;
+  /** Texts steered into this turn's child; a stall respawn re-sends them (resteer), since the stopped child took its queue along. */
+  steered?: string[]; resteer?: string[] | undefined;
   /** When the frame watchdog was last armed (the child's last frame): a trust card's wait is bounded from here (senior W3). */
   idleAt: number;
   failure?: { type: PlannerFailure; ref: string };
@@ -557,6 +563,7 @@ export class PlannerSupervisor {
     try {
       if (!this.session) throw new Error("planner not running");
       await this.session.steer(req.text);
+      (turn.steered ??= []).push(req.text);
     } catch (e) {
       if (turn.finished) return; // the parent already finished it with the turn
       turn.merged = turn.merged.filter((m) => m !== req.run_id);
@@ -1020,6 +1027,7 @@ export class PlannerSupervisor {
    */
   private async respawnStalled(turn: Turn): Promise<PlannerSessionLike | undefined> {
     turn.stalled = false;
+    turn.resteer = turn.steered?.splice(0); // the stopped child's queue went with it; the transcript may or may not hold them
     const r = await this.startSession(turn);
     if (r === ENDED) return undefined;
     if (r !== null) { turn.failure ??= { type: "planner_exit", ref: `stall_respawn_failed: ${r}` }; return undefined; }
@@ -1052,7 +1060,8 @@ export class PlannerSupervisor {
       if (r !== "ok") throw r.error;
       if (turn.failure) { turn.done("abort"); return true; }
       turn.live = true;
-      await this.step(turn, s.prompt(RETRY_NOTE));
+      await this.step(turn, s.prompt(retryPrompt(turn.resteer)));
+      turn.resteer = undefined;
     } catch (e) {
       this.failTurn(turn, "planner_exit", `retry_failed: ${rpcCode(e)}`);
     }

@@ -52,6 +52,7 @@ describe("PlannerSupervisor — a child wedged after a quota error (omp agent_en
     } finally { vi.useRealTimers(); }
     await sup.whenIdle();
     expect(session.options).toHaveLength(2); // the wedged child was replaced, not prompted again
+    expect(session.options[1]!.sessionDir).toBe(session.options[0]!.sessionDir); // the new child resumes the same transcript
     expect(session.prompts).toEqual(["hi", RETRY_NOTE]); // the resumed transcript holds the question: continue it
     expect(session.models.at(-1)).toBe("google-antigravity/claude-opus-4-6"); // the quota-failed leg is skipped
     expect(outcome.failed).toEqual([]);
@@ -137,5 +138,24 @@ describe("PlannerSupervisor — a child wedged after a quota error (omp agent_en
     } finally { vi.useRealTimers(); }
     await sup.whenIdle();
     expect(outcome.failed[0]).toMatchObject({ run_id, error_type: "planner_exit" });
+  });
+
+  it("a message steered into the wedged child is carried into the retry, never lost with the child", async () => {
+    const session = wedgedOnFirst();
+    const { store, sup, outcome } = harness(session); const a = createQueuedTurnRun(store); const b = createQueuedTurnRun(store);
+    vi.useFakeTimers(FAKE_CLOCK);
+    try {
+      sup.submit(req(a, "first question")); await untilState(sup, "RUNNING"); await advance(10);
+      await advance(5_000);
+      sup.submit(req(b, "and also this")); await advance(10); // inside the stall window: the turn is still live, so it steers
+      expect(session.steers).toEqual(["and also this"]);
+      await advance(ERROR_STALL_MS - 5_000 + 100); // just past the stall; then small steps so the respawn's I/O keeps up
+      await untilOutcome(outcome);
+    } finally { vi.useRealTimers(); }
+    await sup.whenIdle();
+    expect(session.options).toHaveLength(2);
+    expect(session.prompts[1]).toContain(RETRY_NOTE);
+    expect(session.prompts[1]).toContain("and also this"); // the stopped child took the steer with it: the retry re-sends it
+    expect(outcome.done.map((d) => (d as { run_id: string }).run_id).sort()).toEqual([a, b].sort());
   });
 });
