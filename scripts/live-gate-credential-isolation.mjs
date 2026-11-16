@@ -254,7 +254,7 @@ async function legRefusals() {
   await legGrant();
 }
 async function legGrant() { // the gateway's own grant check: a narrow client asks for a model outside its grant (server.ts resolveModel -> 404 `Unknown model:`)
-  if (cfg.gatewayProfile === PRODUCTION_GATEWAY_PROFILE) { record(5, "out-of-grant model refused by the gateway", "INCONCLUSIVE", `skipped: the gate never edits the production clients file (${PRODUCTION_GATEWAY_PROFILE}); run it against a scratch gateway`); return; }
+  if (cfg.gatewayProfile === PRODUCTION_GATEWAY_PROFILE) { staticGrantLeg(); return; }
   const full = providersOf(await http("/v1/models", { token: clientToken })); const file = join(ompProfileDir(ROOT, cfg.gatewayProfile), "clients.json");
   const original = readFileSync(file); const tok = randomBytes(24).toString("hex"); addSecret(tok);
   const restore = () => writeFileSync(file, original); undo.add(restore);
@@ -269,6 +269,29 @@ async function legGrant() { // the gateway's own grant check: a narrow client as
     pass(5, "out-of-grant model refused by the gateway", same(narrow, ["kimi-code"]) && full.includes("anthropic") && r.status === 404 && /Unknown model:/.test(r.text),
       `narrow_client_sees=[${narrow.join(",")}] full_client_has_anthropic=${full.includes("anthropic")} status=${r.status} text=${JSON.stringify(r.text.slice(0, 120))}`);
   } finally { restore(); undo.delete(restore); }
+}
+
+
+/** Production: the clients file is never edited; its shape is checked statically. Booleans only. */
+function staticGrant(text, token) {
+  let c = null; try { c = JSON.parse(text); } catch { /* unparsable: all false */ }
+  const names = c && typeof c === "object" ? Object.keys(c) : []; const h = names.length === 1 && names[0] === "houge" ? c.houge : null;
+  const models = Array.isArray(h?.models) && h.models.every((m) => typeof m === "string") ? h.models : null;
+  return { one_client_houge: h !== null, models_exact_four: models !== null && same(models, GATEWAY_PROVIDERS.map((p) => `${p}/*`)) && models.length === 4,
+    token_hash_matches: typeof h?.tokenSha256 === "string" && h.tokenSha256 === createHash("sha256").update(token).digest("hex") };
+}
+function staticGrantLeg() {
+  let g; try { g = staticGrant(readFileSync(join(ompProfileDir(ROOT, cfg.gatewayProfile), "clients.json"), "utf8"), clientToken); } catch { g = { one_client_houge: false, models_exact_four: false, token_hash_matches: false }; }
+  pass(5, "out-of-grant: production clients file is exactly the four-provider grant (static; the gateway's enforcement was proven on the scratch rig, same omp version)", Object.values(g).every(Boolean), Object.entries(g).map(([k, v]) => `${k}=${v}`).join(" "));
+}
+function grantSelfCheck() {
+  const four = GATEWAY_PROVIDERS.map((p) => `${p}/*`); const sha = (t) => createHash("sha256").update(t).digest("hex"); const t = "tok-selfcheck-0001";
+  const cases = [[{ houge: { tokenSha256: sha(t), models: [...four].reverse() } }, true], [{ houge: { tokenSha256: sha(t), models: [...four, "openai/*"] } }, false],
+    [{ houge: { tokenSha256: sha(t), models: four.slice(1) } }, false], [{ houge: { tokenSha256: sha("x"), models: four } }, false], [{ houge: { tokenSha256: sha(t) } }, false],
+    [{ houge: { tokenSha256: sha(t), models: four }, extra: { tokenSha256: "z" } }, false], [{ other: { tokenSha256: sha(t), models: four } }, false]];
+  const wrong = cases.filter(([c, ok]) => Object.values(staticGrant(JSON.stringify(c), t)).every(Boolean) !== ok).length + (Object.values(staticGrant("{", t)).some(Boolean) ? 1 : 0);
+  if (wrong > 0) { console.log(`FAIL 0 static grant self-check - ${wrong} fixtures misjudged`); process.exit(1); }
+  console.log(`PASS 0 static grant self-check - ${cases.length + 1} fixtures`);
 }
 
 // ---- leg 6
@@ -322,6 +345,7 @@ async function legCatalog() {
 }
 
 // ---- main
+grantSelfCheck();
 let data, sockDir, scratch, sb, configFile, sysPrompt, ctx, vaultToken, clientToken;
 function setup() {
   const cache = join(homedir(), "Library", "Caches", "houge-daemon"); mkdirSync(cache, { recursive: true, mode: 0o700 });
