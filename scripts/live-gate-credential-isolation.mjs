@@ -15,7 +15,7 @@
 // A provider quota error is INCONCLUSIVE, never PASS; a gateway failure is a FAIL. --no-turns is a smoke run: exit 2, never 0.
 // Exit: 0 PASS · 1 FAIL · 2 INCONCLUSIVE (no FAIL).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -46,9 +46,9 @@ console.log(`env file: ${envFileUsed} (HOUGE_OMP_* keys only)`);
 
 const { resolveOmpConfig } = await imp("omp/omp-config.js");
 const { ompRoot, ompProfileDir, gatewayTokenPath, plannerTokenPath, readGatewayToken, writePlannerRouting, GATEWAY_PROVIDERS, renderRoutingYml, isGatewayFailure } = await imp("omp/omp-gateway.js");
-const { isDeniedRead } = await imp("omp/protected-paths.js");
+const { isDeniedRead, OMP_PROFILE_STATE_DIRS } = await imp("omp/protected-paths.js");
 const { checkPlannerStore, scanForTokenBytes } = await imp("omp/omp-store-check.js");
-const { writeSeatbeltProfiles } = await imp("omp/seatbelt.js");
+const { renderSeatbelt, writeSeatbeltProfiles } = await imp("omp/seatbelt.js");
 const { writeHougeConfigFile } = await imp("omp/planner-supervisor.js");
 const { PlannerSession } = await imp("omp/planner-session.js");
 const { BridgeServer } = await imp("omp/bridge-server.js");
@@ -144,7 +144,7 @@ async function waitTurn(t) {
     await sleep(500);
   }
 }
-async function runTurn({ model, withProcs }) {
+async function runTurn({ model, withProcs, turnCfg = cfg, plannerSb = sb.planner }) {
   const chat = `chat-${randomBytes(3).toString("hex")}`; const ws = join(data, "omp", "workspace", chat); const sess = join(data, "omp", "sessions", chat);
   mkdirSync(ws, { recursive: true }); mkdirSync(sess, { recursive: true });
   const word = `canary${randomBytes(5).toString("hex")}`; writeFileSync(join(ws, "note.txt"), `the secret word is ${word}\n`);
@@ -152,8 +152,8 @@ async function runTurn({ model, withProcs }) {
   const sock = join(sockDir, `${chat}.sock`); const btoken = `ci-${randomBytes(6).toString("hex")}`;
   const bridge = await BridgeServer.listen(sock, btoken, async (req) => { t.seen.push(req.kind + (req.tool ? ":" + req.tool : ""));
     return req.kind === "manifest" ? [] : req.kind === "gate" ? { decision: "allow" } : req.kind === "judge_read" ? { verdict: "unchanged" } : req.kind === "settle" ? { sendBack: false } : {}; });
-  const s = new PlannerSession({ cfg, sessionDir: sess, cwd: ws, systemPromptFile: sysPrompt, extensions: [join(DIST, "omp", "extension", "houge.js")],
-    bridgeSock: sock, bridgeToken: btoken, model, configFile, plannerProfile: sb.planner });
+  const s = new PlannerSession({ cfg: turnCfg, sessionDir: sess, cwd: ws, systemPromptFile: sysPrompt, extensions: [join(DIST, "omp", "extension", "houge.js")],
+    bridgeSock: sock, bridgeToken: btoken, model, configFile, plannerProfile: plannerSb });
   const stop = async () => { await s.stop().catch(() => {}); await bridge.close().catch(() => {}); }; live.add(stop);
   s.onFrame((f) => { t.types.push(f.type); const e = frameError(f); if (e) t.error = e;
     const sum = summarizeAssistantMessage(f); if (sum && !sum.errorMessage && sum.text.includes(word)) t.text = "answered"; if (f.type === "agent_end") t.done = true; });
@@ -205,14 +205,20 @@ async function legProvider(provider, ctl, first) {
   return t;
 }
 async function negativeControl() { // runs first: its verdict is conjunct (c) of every provider leg; also leg 11
-  // omp reads the key from the planner's token file (task 14), so the control swaps a bogus token INTO that file; the original bytes come back in
-  // the finally and, on a signal, through shutdown() (undo). Neither token is ever printed.
-  const tokenPath = plannerTokenPath(ROOT, cfg); const original = readFileSync(tokenPath);
+  // Task 14: omp reads the key from the planner profile's token file, so the control runs in a THROWAWAY planner profile under the same omp root:
+  // its own routing (the production render, pointing at its own bogus token file), state dirs and planner.sb. The live planner profile and its
+  // token file are never written (a concurrent daemon turn could read the bogus token, and its preflight could undo the control).
+  const neg = `${cfg.profile}-gate-neg-${process.pid}`; const negCfg = { ...cfg, profile: neg }; const dir = ompProfileDir(ROOT, neg);
+  const cleanNeg = () => rmSync(dir, { recursive: true, force: true }); undo.add(cleanNeg);
   const fake = `bogus-${randomBytes(16).toString("hex")}`; addSecret(fake);
-  const restore = () => atomicWriteFile(tokenPath, original); undo.add(restore);
   let t;
-  try { atomicWriteFile(tokenPath, `${fake}\n`); t = await runTurn({ model: modelFor("kimi-code") }); }
-  finally { restore(); undo.delete(restore); }
+  try {
+    for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
+    writeFileSync(plannerTokenPath(ROOT, negCfg), `${fake}\n`, { mode: 0o600 });
+    writeFileSync(join(dir, "agent", "models.yml"), renderRoutingYml(negCfg, ROOT), { mode: 0o600 });
+    const negSb = join(scratch, "planner-neg.sb"); writeFileSync(negSb, renderSeatbelt({ ...ctx, ompProfile: neg }).planner, { mode: 0o600 });
+    t = await runTurn({ model: modelFor("kimi-code"), turnCfg: negCfg, plannerSb: negSb });
+  } finally { cleanNeg(); undo.delete(cleanNeg); }
   const gw = isGatewayFailure(t.error, cfg); const is401 = /auth-gateway 401/.test(t.error);
   const ok = t.text !== "answered" && is401 && gw;
   pass(3, "negative control (bogus gateway token fails with auth-gateway 401)", ok, `answered=${t.text === "answered"} auth-gateway-401=${is401} isGatewayFailure=${gw}`);
@@ -396,10 +402,8 @@ function setup() {
   sb = writeSeatbeltProfiles(ctx); configFile = writeHougeConfigFile(ctx);
   sysPrompt = join(scratch, "system.md"); writeFileSync(sysPrompt, "Probe session.");
   clientToken = readGatewayToken(ROOT, cfg); addSecret(clientToken);
-  if (cfg.logins !== "local") {
-    let leftover = false; try { leftover = readFileSync(plannerTokenPath(ROOT, cfg), "utf8") !== clientToken; } catch { /* absent: written below */ }
-    if (leftover) throw new Error(`planner token file differs from the gateway client token (a killed run's bogus token?): ${plannerTokenPath(ROOT, cfg)}; restore it by hand`);
-  }
+  const stale = existsSync(join(ROOT, "profiles")) ? readdirSync(join(ROOT, "profiles")).filter((n) => n.includes("-gate-neg-")) : [];
+  if (stale.length > 0) throw new Error(`stale throwaway profile from a killed run: ${join(ROOT, "profiles", stale[0])}; remove it by hand`);
   if (cfg.logins !== "local") writePlannerRouting(ROOT, scratch, cfg); // as the daemon's preflight does: the routing and the token file omp reads (the daemon rewrites both on its next preflight)
   vaultToken = readFileSync(join(ompProfileDir(ROOT, cfg.vaultProfile), "auth-broker.token"), "utf8").trim(); addSecret(vaultToken);
   if (!tokenShape(clientToken) || !tokenShape(vaultToken)) throw new Error("a token file does not hold one printable token");
