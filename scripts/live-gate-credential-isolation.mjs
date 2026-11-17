@@ -144,13 +144,11 @@ async function waitTurn(t) {
     await sleep(500);
   }
 }
-async function runTurn({ model, tokenRoot, withProcs }) {
+async function runTurn({ model, withProcs }) {
   const chat = `chat-${randomBytes(3).toString("hex")}`; const ws = join(data, "omp", "workspace", chat); const sess = join(data, "omp", "sessions", chat);
   mkdirSync(ws, { recursive: true }); mkdirSync(sess, { recursive: true });
   const word = `canary${randomBytes(5).toString("hex")}`; writeFileSync(join(ws, "note.txt"), `the secret word is ${word}\n`);
   const t = { done: false, error: "", types: [], text: "", seen: [], procs: null };
-  const saved = process.env.HOUGE_OMP_ROOT;
-  if (tokenRoot) process.env.HOUGE_OMP_ROOT = tokenRoot; // PlannerSession reads the client token via ompRoot() at start
   const sock = join(sockDir, `${chat}.sock`); const btoken = `ci-${randomBytes(6).toString("hex")}`;
   const bridge = await BridgeServer.listen(sock, btoken, async (req) => { t.seen.push(req.kind + (req.tool ? ":" + req.tool : ""));
     return req.kind === "manifest" ? [] : req.kind === "gate" ? { decision: "allow" } : req.kind === "judge_read" ? { verdict: "unchanged" } : req.kind === "settle" ? { sendBack: false } : {}; });
@@ -164,7 +162,7 @@ async function runTurn({ model, tokenRoot, withProcs }) {
     if (withProcs) t.childEnv = childEnvProbes(s.pid); // the turn is in flight: the child is up and holds its launch env
     await waitTurn(t); }
   catch (e) { t.error ||= `rpc:${e.code ?? "failed"}`; }
-  finally { await stop(); live.delete(stop); if (tokenRoot) { if (saved === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = saved; } }
+  finally { await stop(); live.delete(stop); }
   return t;
 }
 function procsSeen(pid) {
@@ -207,10 +205,14 @@ async function legProvider(provider, ctl, first) {
   return t;
 }
 async function negativeControl() { // runs first: its verdict is conjunct (c) of every provider leg; also leg 11
-  const bogus = mk(scratch, "bogus-"); const tokenPath = gatewayTokenPath(bogus, cfg);
-  mkdirSync(join(tokenPath, ".."), { recursive: true }); const fake = `bogus-${randomBytes(16).toString("hex")}`; addSecret(fake);
-  writeFileSync(tokenPath, `${fake}\n`, { mode: 0o600 });
-  const t = await runTurn({ model: modelFor("kimi-code"), tokenRoot: bogus });
+  // omp reads the key from the planner's token file (task 14), so the control swaps a bogus token INTO that file; the original bytes come back in
+  // the finally and, on a signal, through shutdown() (undo). Neither token is ever printed.
+  const tokenPath = plannerTokenPath(ROOT, cfg); const original = readFileSync(tokenPath);
+  const fake = `bogus-${randomBytes(16).toString("hex")}`; addSecret(fake);
+  const restore = () => atomicWriteFile(tokenPath, original); undo.add(restore);
+  let t;
+  try { atomicWriteFile(tokenPath, `${fake}\n`); t = await runTurn({ model: modelFor("kimi-code") }); }
+  finally { restore(); undo.delete(restore); }
   const gw = isGatewayFailure(t.error, cfg); const is401 = /auth-gateway 401/.test(t.error);
   const ok = t.text !== "answered" && is401 && gw;
   pass(3, "negative control (bogus gateway token fails with auth-gateway 401)", ok, `answered=${t.text === "answered"} auth-gateway-401=${is401} isGatewayFailure=${gw}`);
@@ -394,6 +396,10 @@ function setup() {
   sb = writeSeatbeltProfiles(ctx); configFile = writeHougeConfigFile(ctx);
   sysPrompt = join(scratch, "system.md"); writeFileSync(sysPrompt, "Probe session.");
   clientToken = readGatewayToken(ROOT, cfg); addSecret(clientToken);
+  if (cfg.logins !== "local") {
+    let leftover = false; try { leftover = readFileSync(plannerTokenPath(ROOT, cfg), "utf8") !== clientToken; } catch { /* absent: written below */ }
+    if (leftover) throw new Error(`planner token file differs from the gateway client token (a killed run's bogus token?): ${plannerTokenPath(ROOT, cfg)}; restore it by hand`);
+  }
   if (cfg.logins !== "local") writePlannerRouting(ROOT, scratch, cfg); // as the daemon's preflight does: the routing and the token file omp reads (the daemon rewrites both on its next preflight)
   vaultToken = readFileSync(join(ompProfileDir(ROOT, cfg.vaultProfile), "auth-broker.token"), "utf8").trim(); addSecret(vaultToken);
   if (!tokenShape(clientToken) || !tokenShape(vaultToken)) throw new Error("a token file does not hold one printable token");
