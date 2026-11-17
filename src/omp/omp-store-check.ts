@@ -45,6 +45,8 @@ export function countStoreCredentials(path: string): StoreCount {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 2000");
+    // a database with no table at all (the WAL shell the preflight creates for omp) holds no credential; one with tables but no auth_credentials still throws below
+    if (Number(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get()?.n) === 0) return { rows: 0, mcpOauth: 0 };
     const row = db.prepare("SELECT COUNT(*) AS rows, COALESCE(SUM(substr(provider, 1, 10) = 'mcp_oauth:'), 0) AS mcp FROM auth_credentials").get();
     const rows = Number(row?.rows), mcpOauth = Number(row?.mcp);
     if (typeof row?.rows !== "number" && typeof row?.rows !== "bigint" || !Number.isFinite(rows) || !Number.isFinite(mcpOauth)) {

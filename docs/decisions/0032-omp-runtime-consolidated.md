@@ -236,7 +236,7 @@ no token: it reads the vault bearer from `houge-gateway/auth-broker.token`, a li
 script runs it (a same-user process reads another's env through `sysctl kern.procargs2`, even inside the profiles).
 (4) Store check at boot and before every planner or one-shot spawn: the `houge` profile's `agent.db` must hold no
 `auth_credentials` row of any `disabled_cause` (a soft-deleted row keeps its token), no `mcp_oauth:` row and no `.env`;
-a file that cannot be read, or has no table, is not ok; a not-ok result refuses the spawn and alerts
+a file that cannot be read, or has tables but no `auth_credentials`, is not ok (a database with no table at all, the WAL shell the preflight creates for omp, holds nothing and counts zero); a not-ok result refuses the spawn and alerts
 (`omp_planner_store_has_credentials`, `omp_planner_store_unreadable`). (5) No MCP server and no Workspace grant in any
 omp profile or config (ADR 0025). (6) A configured gateway never falls back to local logins. `HOUGE_OMP_LOGINS` is
 `gateway` (default, enforced), `staged` (routing and token, the store check reports without refusing; cutover only) or

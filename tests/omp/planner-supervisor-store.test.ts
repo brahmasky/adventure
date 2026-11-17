@@ -24,7 +24,7 @@ function planted(data: string, rows: number, schema = true): void {
   const dir = join(data, ".omp", "profiles", "houge", "agent");
   mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(join(dir, "agent.db"));
-  if (schema) db.exec("CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)");
+  db.exec(schema ? "CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)" : "CREATE TABLE other (x INTEGER)"); // no schema: tables but no auth_credentials
   for (let i = 0; i < rows; i++) db.exec(`INSERT INTO auth_credentials VALUES ('r${i}','anthropic','{}',NULL,${i})`);
   db.close();
 }
@@ -144,6 +144,20 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
     harness(); harness();
     for (const c of cleanups.splice(0)) await c();
     expect(process.env.HOUGE_OMP_ROOT).toBe(before);
+  });
+
+  // planner.sb allows omp only the WAL files of its databases (no rollback journal), so a fresh profile cannot start unless they exist in WAL mode.
+  it("creates a missing omp database in WAL mode (header bytes 18-19 = 2, 0600) and never touches an existing one", async () => {
+    const { store, sup, data } = harness(fakeSession(), {}, { skipPreflightForTest: true });
+    const agent = join(data, ".omp", "profiles", "houge", "agent"); mkdirSync(agent, { recursive: true });
+    const keep = join(agent, "models.db"); writeFileSync(keep, "not a database, left exactly as is"); const before = readFileSync(keep);
+    sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
+    for (const f of ["agent.db", "skill-descriptions.db", "history.db"]) {
+      const bytes = readFileSync(join(agent, f));
+      expect([bytes[18], bytes[19]], f).toEqual([2, 2]);
+      expect(statSync(join(agent, f)).mode & 0o777, f).toBe(0o600);
+    }
+    expect(readFileSync(keep).equals(before)).toBe(true);
   });
 
   it("creates omp's pinned state dirs on the planner profile so the Seatbelt pins have something to pin", async () => {

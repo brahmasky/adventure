@@ -20,7 +20,6 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { parseEnv } from "node:util";
-import { DatabaseSync } from "node:sqlite";
 
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const DIST = join(REPO, "dist");
@@ -49,6 +48,7 @@ console.log(`env file: ${envFileUsed} (HOUGE_OMP_* keys only)`);
 const { resolveOmpConfig } = await imp("omp/omp-config.js");
 const { ompRoot, ompProfileDir, gatewayTokenPath, plannerTokenPath, readGatewayToken, writePlannerRouting, GATEWAY_PROVIDERS, renderRoutingYml, isGatewayFailure } = await imp("omp/omp-gateway.js");
 const { isDeniedRead, OMP_PROFILE_STATE_DIRS } = await imp("omp/protected-paths.js");
+const { ensureOmpDatabases } = await imp("omp/omp-profile-dbs.js");
 const { checkPlannerStore, scanForTokenBytes } = await imp("omp/omp-store-check.js");
 const { renderSeatbelt, writeSeatbeltProfiles } = await imp("omp/seatbelt.js");
 const { writeHougeConfigFile } = await imp("omp/planner-supervisor.js");
@@ -231,9 +231,7 @@ async function negativeControl() { // runs first: its verdict is conjunct (c) of
   let t;
   try {
     for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
-    // planner.sb allows omp only the WAL files of its databases (no rollback journal), so a fresh profile cannot create them: omp died with
-    // "unable to open database file". Pre-create each in WAL mode (the mode persists in the file header), as the live profile's already are.
-    for (const f of ["agent.db", "models.db", "skill-descriptions.db", "history.db"]) { const db = new DatabaseSync(join(dir, "agent", f)); db.exec("PRAGMA journal_mode = WAL"); db.close(); }
+    ensureOmpDatabases(join(dir, "agent")); // the planner preflight does this in production: planner.sb cannot let a fresh profile create its databases
     writeFileSync(plannerTokenPath(ROOT, negCfg), `${fake}\n`, { mode: 0o600 });
     writeFileSync(join(dir, "agent", "models.yml"), renderRoutingYml(negCfg, ROOT), { mode: 0o600 });
     const negSb = join(scratch, "planner-neg.sb"); writeFileSync(negSb, renderSeatbelt({ ...ctx, ompProfile: neg }).planner, { mode: 0o600 });

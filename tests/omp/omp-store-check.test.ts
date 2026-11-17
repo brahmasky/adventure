@@ -13,6 +13,7 @@ beforeEach(() => { root = mkdtempSync(join(tmpdir(), "houge-store-check-")); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 
 const SCHEMA = "CREATE TABLE auth_credentials (id TEXT PRIMARY KEY, provider TEXT, data TEXT, disabled_cause TEXT, updated_at INTEGER)";
+const OTHER = "CREATE TABLE other (x INTEGER)"; // tables, but no auth_credentials
 const dbPath = (): string => plannerStorePath(root, "houge");
 function makeDb(rows: Array<[string, string, string | null]> = [], schema: string | null = SCHEMA): void {
   mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
@@ -33,9 +34,14 @@ describe("plannerStorePath", () => {
 });
 
 describe("countStoreCredentials", () => {
+  it("an empty database (no table at all, as the preflight creates it) counts zero", () => {
+    makeDb([], null);
+    expect(countStoreCredentials(dbPath())).toEqual({ rows: 0, mcpOauth: 0 });
+    expect(checkPlannerStore(gateway, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } });
+  });
   it("a missing file counts zero", () => { expect(countStoreCredentials(dbPath())).toEqual({ rows: 0, mcpOauth: 0 }); });
   it("throws when the file exists without the table (fail closed)", () => {
-    makeDb([], null);
+    makeDb([], OTHER);
     expect(() => countStoreCredentials(dbPath())).toThrow();
   });
 });
@@ -58,7 +64,7 @@ describe("checkPlannerStore", () => {
     expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, count: { rows: 1, mcpOauth: 1 } });
   });
   it("is unreadable when the table is missing", () => {
-    makeDb([], null);
+    makeDb([], OTHER);
     expect(checkPlannerStore(gateway, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
   });
   it("is unreadable for a non-SQLite file", () => {
@@ -105,7 +111,7 @@ describe("checkPlannerStore", () => {
     finally { chmodSync(dir, 0o755); }
   });
   it("staged with an unreadable store is unreadable, not ok", () => {
-    makeDb([], null);
+    makeDb([], OTHER);
     expect(checkPlannerStore(staged, root, { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
     const dir = join(root, "profiles", "houge", "agent");
     chmodSync(dir, 0o000);

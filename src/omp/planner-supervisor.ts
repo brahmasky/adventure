@@ -39,6 +39,7 @@ import { logStoreRefusal, storeIncidentDetail } from "./omp-gateway-health.js";
 import { checkPlannerStore } from "./omp-store-check.js";
 import { OMP_ROOT_OVERRIDE, ompRootOverridden } from "./omp-spawn-gate.js";
 import { OMP_PROFILE_STATE_DIRS } from "./protected-paths.js";
+import { ensureOmpDatabases } from "./omp-profile-dbs.js";
 import { resolveDaemonTmpDir } from "../run/daemon-tmp.js";
 import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 import { classifyOmpError, frameErrorText, mayRetryOf, summarizeAssistantMessage, type AssistantSummary, type OmpFrame } from "./omp-frames.js";
@@ -1245,6 +1246,10 @@ export class PlannerSupervisor {
     const v = checkPlannerStore(cfg, ctx.ompRoot, { force: true }); // every spawn checks fresh: 5.1 (m) "before every spawn"
     if (!v.ok) { logStoreRefusal(v); this.incident(v.reason, storeIncidentDetail(v)); return v.reason; }
     this.d.outcome.storeOk?.();
+    try { ensureOmpDatabases(join(ompProfileDir(ctx.ompRoot, cfg.profile), "agent")); } catch (e) { // planner.sb cannot let omp create them itself
+      this.incident("sandbox_unavailable", { reason: message(e) });
+      return "sandbox_unavailable";
+    }
     try { writePlannerRouting(ctx.ompRoot, resolveDaemonTmpDir(), cfg); } catch (e) {
       if (e instanceof OmpGatewayTokenMissing) return null; // the child's start refuses with omp_gateway_token_missing (PlannerSession.childEnv)
       this.incident("sandbox_unavailable", { reason: message(e) });

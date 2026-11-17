@@ -176,7 +176,7 @@ describe("ADR 0032 5.1 (m): store check and overlay", () => {
     expect(checkPlannerStore(gateway, fixture([["mcp_oauth:workspace", null]]), { force: true })).toMatchObject({ ok: false, count: { mcpOauth: 1 } });
   });
   it("a store file without the table is not ok (fail closed)", () => {
-    expect(checkPlannerStore(gateway, fixture([], null), { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
+    expect(checkPlannerStore(gateway, fixture([], "CREATE TABLE other (x INTEGER)"), { force: true })).toMatchObject({ ok: false, reason: "omp_planner_store_unreadable" });
   });
   it("an empty store is ok", () => { expect(checkPlannerStore(gateway, fixture([]), { force: true }).ok).toBe(true); });
   it("HOUGE_CONFIG_YML names no MCP server", () => {
