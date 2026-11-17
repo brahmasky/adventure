@@ -77,6 +77,13 @@ export function renderRoutingYml(cfg: Pick<OmpConfig, "gatewayUrl" | "profile">,
   return `providers:\n${entries.join("")}`;
 }
 
+/** Token file: temp beside the target (same directory, 0600, flag wx), rename, and the temp is unlinked on any failure. Never staged in the shared temp dir. */
+function writeBeside(target: string, text: string): void {
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  const tmp = `${target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try { writeFileSync(tmp, text, { mode: 0o600, flag: "wx" }); renameSync(tmp, target); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
+
 /** Writes `text` to a fresh 0600 file in `tmpDir` (flag wx), then renames it onto `target`. EXDEV is left to throw. */
 function atomicWrite(tmpDir: string, target: string, text: string): void {
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
@@ -94,13 +101,13 @@ function readOrNull(path: string): string | null {
 const isHougeRouting = (text: string): boolean => text.includes(`apiKey: ${OMP_GATEWAY_TOKEN_ENV}`) || text.includes("houge-gateway.token'");
 
 /** Keeps the planner profile's token file equal to the gateway client token: created if absent, replaced atomically (0600) only when bytes or mode differ. Never logs the value. */
-function syncPlannerToken(root: string, tmpDir: string, cfg: Pick<OmpConfig, "gatewayProfile" | "profile">): void {
+function syncPlannerToken(root: string, cfg: Pick<OmpConfig, "gatewayProfile" | "profile">): void {
   const token = readGatewayToken(root, cfg);
   const target = plannerTokenPath(root, cfg);
   let modeOk = false;
   try { modeOk = (statSync(target).mode & 0o777) === 0o600; } catch { /* absent: written below */ }
   if (modeOk && readOrNull(target) === token) return;
-  atomicWrite(tmpDir, target, token);
+  writeBeside(target, token);
 }
 
 /**
@@ -119,7 +126,7 @@ export function writePlannerRouting(root: string, tmpDir: string, cfg: Pick<OmpC
     return null;
   }
   const text = renderRoutingYml(cfg, root);
-  syncPlannerToken(root, tmpDir, cfg); // the key file first: a routing file never exists without it
+  syncPlannerToken(root, cfg); // the key file first: a routing file never exists without it
   const current = readOrNull(target);
   if (current === text) return target;
   if (current !== null && !isHougeRouting(current) && readOrNull(backup) === null) atomicWrite(tmpDir, backup, current);

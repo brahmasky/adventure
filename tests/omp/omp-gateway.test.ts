@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -66,6 +66,19 @@ describe("routing file", () => {
     chmodSync(tp, 0o644); // drifted mode is repaired too
     writePlannerRouting(r, tmp, cfg);
     expect(statSync(tp).mode & 0o777).toBe(0o600);
+  });
+  it("stages the token temp file beside the target (never in tmpDir) and leaves none behind, even when the rename fails", () => {
+    const r = root("test-gateway-token-0123456789"); const good = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const blocked = join(mkdtempSync(join(tmpdir(), "daemon-tmp-")), "file"); writeFileSync(blocked, "x"); // any use of this tmpDir throws ENOTDIR
+    const dir = join(r, "profiles", "houge", "agent"); const tf = plannerTokenPath(r, cfg);
+    writePlannerRouting(r, good, cfg); // the routing is in place, so the next call writes only the token
+    rmSync(tf); mkdirSync(tf); // a directory where the file belongs: the rename fails
+    expect(() => writePlannerRouting(r, blocked, cfg)).toThrow();
+    expect(readdirSync(dir).sort()).toEqual(["houge-gateway.token", "models.yml"]);
+    rmSync(tf, { recursive: true });
+    writePlannerRouting(r, blocked, cfg); // tmpDir is unusable, yet the token file is written
+    expect(readFileSync(tf, "utf8")).toBe("test-gateway-token-0123456789");
+    expect(readdirSync(dir).sort()).toEqual(["houge-gateway.token", "models.yml"]);
   });
   it("writes no routing when the token is missing, and local mode removes the token file with the routing", () => {
     const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
