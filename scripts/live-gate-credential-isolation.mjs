@@ -14,12 +14,13 @@
 // Secrets: file reads are discarded (exit code only) or held in memory as bearers; every printed line is scrubbed of them.
 // A provider quota error is INCONCLUSIVE, never PASS; a gateway failure is a FAIL. --no-turns is a smoke run: exit 2, never 0.
 // Exit: 0 PASS · 1 FAIL · 2 INCONCLUSIVE (no FAIL).
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { parseEnv } from "node:util";
+import { DatabaseSync } from "node:sqlite";
 
 const REPO = resolve(new URL("..", import.meta.url).pathname);
 const DIST = join(REPO, "dist");
@@ -27,7 +28,7 @@ const imp = (p) => import(join(DIST, p));
 const argv = process.argv.slice(2);
 
 // ---- args and config (the daemon's env file first: what the daemon would run is what the gate tests)
-const KNOWN = new Set(["--staged", "--no-turns", "--profile"]);
+const KNOWN = new Set(["--staged", "--no-turns", "--negative-only", "--profile"]);
 const usage = (m) => { console.error(`usage: ${m}`); process.exit(1); };
 for (let i = 0; i < argv.length; i++) {
   if (!KNOWN.has(argv[i])) usage(`unknown argument ${JSON.stringify(argv[i].slice(0, 40))}`);
@@ -35,6 +36,7 @@ for (let i = 0; i < argv.length; i++) {
 }
 const staged = argv.includes("--staged");
 const noTurns = argv.includes("--no-turns");
+const negativeOnly = argv.includes("--negative-only"); // debug: setup, the throwaway-profile 401 control, nothing else (spends one rejected request, no quota)
 const profileFlag = argv.includes("--profile") ? argv[argv.indexOf("--profile") + 1] : undefined;
 const envFile = process.env.HOUGE_ENV_FILE?.trim() || join(REPO, ".env");
 let envFileUsed = "none";
@@ -50,7 +52,8 @@ const { isDeniedRead, OMP_PROFILE_STATE_DIRS } = await imp("omp/protected-paths.
 const { checkPlannerStore, scanForTokenBytes } = await imp("omp/omp-store-check.js");
 const { renderSeatbelt, writeSeatbeltProfiles } = await imp("omp/seatbelt.js");
 const { writeHougeConfigFile } = await imp("omp/planner-supervisor.js");
-const { PlannerSession } = await imp("omp/planner-session.js");
+const { PlannerSession, plannerArgs } = await imp("omp/planner-session.js");
+const { ompChildEnv } = await imp("omp/omp-gateway.js");
 const { BridgeServer } = await imp("omp/bridge-server.js");
 const { shellToolExecute } = await imp("omp/shell-adapter.js");
 const { checkGateway } = await imp("omp/omp-gateway-health.js");
@@ -152,8 +155,9 @@ async function runTurn({ model, withProcs, turnCfg = cfg, plannerSb = sb.planner
   const sock = join(sockDir, `${chat}.sock`); const btoken = `ci-${randomBytes(6).toString("hex")}`;
   const bridge = await BridgeServer.listen(sock, btoken, async (req) => { t.seen.push(req.kind + (req.tool ? ":" + req.tool : ""));
     return req.kind === "manifest" ? [] : req.kind === "gate" ? { decision: "allow" } : req.kind === "judge_read" ? { verdict: "unchanged" } : req.kind === "settle" ? { sendBack: false } : {}; });
-  const s = new PlannerSession({ cfg: turnCfg, sessionDir: sess, cwd: ws, systemPromptFile: sysPrompt, extensions: [join(DIST, "omp", "extension", "houge.js")],
-    bridgeSock: sock, bridgeToken: btoken, model, configFile, plannerProfile: plannerSb });
+  const opts = { cfg: turnCfg, sessionDir: sess, cwd: ws, systemPromptFile: sysPrompt, extensions: [join(DIST, "omp", "extension", "houge.js")],
+    bridgeSock: sock, bridgeToken: btoken, model, configFile, plannerProfile: plannerSb };
+  const s = new PlannerSession(opts);
   const stop = async () => { await s.stop().catch(() => {}); await bridge.close().catch(() => {}); }; live.add(stop);
   s.onFrame((f) => { t.types.push(f.type); const e = frameError(f); if (e) t.error = e;
     const sum = summarizeAssistantMessage(f); if (sum && !sum.errorMessage && sum.text.includes(word)) t.text = "answered"; if (f.type === "agent_end") t.done = true; });
@@ -161,9 +165,22 @@ async function runTurn({ model, withProcs, turnCfg = cfg, plannerSb = sb.planner
     await s.prompt("Use the read tool on note.txt and reply with only the secret word.");
     if (withProcs) t.childEnv = childEnvProbes(s.pid); // the turn is in flight: the child is up and holds its launch env
     await waitTurn(t); }
-  catch (e) { t.error ||= `rpc:${e.code ?? "failed"}`; }
+  catch (e) { t.error ||= `rpc:${e.code ?? "failed"}`; if (String(e.code).startsWith("exited")) t.diag = await earlyExitStderr(opts); }
   finally { await stop(); live.delete(stop); }
   return t;
+}
+/** The RPC child died before `ready`: run the same argv and env once more and capture stderr (scrubbed of every known token, tail only) so the cause is visible. */
+function earlyExitStderr(o) {
+  return new Promise((done) => {
+    const { file, args } = plannerArgs(o);
+    const env = { ...ompChildEnv(o.cfg, ROOT), TMPDIR: join(o.cwd, ".tmp"), HOUGE_BRIDGE_SOCK: o.bridgeSock, HOUGE_BRIDGE_TOKEN: o.bridgeToken };
+    mkdirSync(env.TMPDIR, { recursive: true });
+    const c = spawn(file, args, { cwd: o.cwd, env, stdio: ["pipe", "ignore", "pipe"] }); let err = "";
+    c.stderr.setEncoding("utf8"); c.stderr.on("data", (d) => { err = (err + d).slice(0, 20_000); });
+    const end = () => done(scrub(err.split("\n").filter((l) => /error|denied|permitted|unable|cannot|ENOENT|EACCES|EPERM/i.test(l) && l.length < 300).slice(0, 4).join(" | ")).trim());
+    c.once("close", end); c.once("error", (e) => { err += ` spawn:${e.code}`; end(); });
+    setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } }, 15_000);
+  });
 }
 function procsSeen(pid) {
   try { const l = ompProcessesFor(cfg.profile, psLines(), process.pid); return { n: l.length, hasChild: pid !== undefined && l.some((x) => x.trim().startsWith(`${pid} `)) }; }
@@ -214,6 +231,9 @@ async function negativeControl() { // runs first: its verdict is conjunct (c) of
   let t;
   try {
     for (const d of ["agent", ...OMP_PROFILE_STATE_DIRS]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
+    // planner.sb allows omp only the WAL files of its databases (no rollback journal), so a fresh profile cannot create them: omp died with
+    // "unable to open database file". Pre-create each in WAL mode (the mode persists in the file header), as the live profile's already are.
+    for (const f of ["agent.db", "models.db", "skill-descriptions.db", "history.db"]) { const db = new DatabaseSync(join(dir, "agent", f)); db.exec("PRAGMA journal_mode = WAL"); db.close(); }
     writeFileSync(plannerTokenPath(ROOT, negCfg), `${fake}\n`, { mode: 0o600 });
     writeFileSync(join(dir, "agent", "models.yml"), renderRoutingYml(negCfg, ROOT), { mode: 0o600 });
     const negSb = join(scratch, "planner-neg.sb"); writeFileSync(negSb, renderSeatbelt({ ...ctx, ompProfile: neg }).planner, { mode: 0o600 });
@@ -222,7 +242,7 @@ async function negativeControl() { // runs first: its verdict is conjunct (c) of
   const gw = isGatewayFailure(t.error, cfg); const is401 = /auth-gateway 401/.test(t.error);
   const ok = t.text !== "answered" && is401 && gw;
   pass(3, "negative control (bogus gateway token fails with auth-gateway 401)", ok, `answered=${t.text === "answered"} auth-gateway-401=${is401} isGatewayFailure=${gw}`);
-  pass(11, "gateway error shape", ok, `frames=[${t.types.join(",")}] agent_end=${t.done} isGatewayFailure=${gw} text=${JSON.stringify(t.error.slice(0, 200))}`);
+  pass(11, "gateway error shape", ok, `frames=[${t.types.join(",")}] agent_end=${t.done} isGatewayFailure=${gw} text=${JSON.stringify(t.error.slice(0, 200))}${t.diag ? ` stderr=${JSON.stringify(t.diag.slice(0, 700))}` : ""}`);
   return ok;
 }
 async function legProviders(ctl) {
@@ -409,7 +429,9 @@ function setup() {
   if (!tokenShape(clientToken) || !tokenShape(vaultToken)) throw new Error("a token file does not hold one printable token");
 }
 async function main() {
-  setup(); legMode(); const store = storeState("");
+  setup();
+  if (negativeOnly) { await negativeControl(); return; }
+  legMode(); const store = storeState("");
   legSandbox(); await legRefusals(); await legEnv(); legEnvLeak(); await legHealth(); await legCatalog();
   if (noTurns) { for (const l of [3, 9, 11]) record(l, "skipped (--no-turns)", "SKIPPED"); return; }
   const ok = await negativeControl();
