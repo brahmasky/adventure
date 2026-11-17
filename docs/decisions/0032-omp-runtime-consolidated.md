@@ -85,7 +85,7 @@ files under `$HOME`. (4) External side effects in Paco's name.
 
 | Layer | Mechanism | Protects | Bypassable by a steered planner? |
 |---|---|---|---|
-| L0 | No secrets in any child env, except the scoped gateway client token (ADR 0015, 5.1 m) | provider keys, Telegram token | no (the token's exposure is §10) |
+| L0 | No secrets in any child env; the scoped gateway client token is read by omp from a profile file, not an env (ADR 0015, 5.1 m) | provider keys, Telegram token, the gateway client token | no |
 | L1a | `planner.sb` around the planner: `(allow default)`, read+write deny on asset 1, write deny on asset 2, signal/launchctl denies; network allowed | assets 1–2 against omp's `read/edit/write` | no |
 | L1b | `shell.sb` around every shell command: L1a's denies; network allowed (D12; a network-denied variant stays a one-line change) | assets 1–2 (files and the daemon process) | no for files/process; **yes for egress and raw web bytes** (D12) |
 | L2 | `houge-policy.ts` `tool_call` hook (fires for built-ins and bridge tools; `{block, reason}` stops the call and the model reads the reason) | tool allowlist by name; URL/`xd://`-shaped `read`; floor-A paths with a clean reason | no (code); path denies are defence in depth over L1a |
@@ -219,15 +219,19 @@ which renames omp's `.omp`, never reaches an omp child (`CHILD_ENV_NEVER`). The 
 (m) *Added 2026-11-13:* the planner holds no model login. The four subscription logins live in a vault (`omp --profile
 houge-vault auth-broker serve`, loopback) and are used through a gateway (`omp --profile houge-gateway auth-gateway serve`,
 loopback), each a launchd agent under its own profile; every omp process Houge starts (planner, one-shot seats, catalog,
-scripts) routes the four providers to the gateway (`agent/models.yml`, written only by the daemon, `apiKey` an env name)
+scripts) routes the four providers to the gateway (`agent/models.yml`, written only by the daemon, `apiKey: "!cat '<planner profile>/agent/houge-gateway.token'"`, omp's own `!command` config value, read by omp itself and cached per process)
 with one client token scoped to those providers. Floors: (1) `~/.omp` is denied to both Seatbelt profiles; `planner.sb`
 re-allows after it read of its own profile dir and write of omp's measured state files and dirs only (`OMP_PROFILE_STATE_*`),
 then pins the profile, `agent/` and the state dirs against rename or replace, then re-denies credential and dotenv files
 inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. (2) The client
 token is read per spawn from `<root>/profiles/houge-gateway/houge-client.token` (0600; a dir both profiles and the gate
 deny), never from `.env` or `process.env`; absent, empty or not owner-only fails closed (`omp_gateway_token_missing`);
-`HOUGE_OMP_GATEWAY_TOKEN` is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or any other CLI; the secret
-broker redacts it; the version spawn (`omp --version`) gets no profile and no token. (3) The gateway's launchd env holds
+the daemon copies it (0600, atomic, only when the bytes differ) to `<root>/profiles/<planner profile>/agent/houge-gateway.token`
+wherever it writes the routing, and removes the copy in `local`; no omp child env carries it (`ompChildEnv` never sets
+it; `HOUGE_OMP_GATEWAY_TOKEN` is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or any other CLI), because
+any same-user process reads another's env (`kern.procargs2`); the copy is read-allowed to the planner only through its profile rule,
+never write-allowed (not omp state), and denied to `shell.sb` and to the model's gated `read` (`isDeniedRead`: `~/.omp`);
+the file is not a login, so the store check and the purge scan (`agent.db*` only) ignore it; the secret broker redacts the value; the version spawn (`omp --version`) gets no profile and no token. (3) The gateway's launchd env holds
 no token: it reads the vault bearer from `houge-gateway/auth-broker.token`, a link to the vault's file, and no wrapper
 script runs it (a same-user process reads another's env through `sysctl kern.procargs2`, even inside the profiles).
 (4) Store check at boot and before every planner or one-shot spawn: the `houge` profile's `agent.db` must hold no
@@ -369,9 +373,9 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 
 - Yolo + in-process extensions: a steered planner holds the daemon user's rights outside L1. D11 no longer adds to it for
   the model logins: the planner profile holds none (5.1 m). Mitigations: the wall, L1, SP3.
-- D11 after 2026-11-13 (accepted by Paco with the spec; the first is Tier C, Paco to accept or close): a sandboxed `bash`
-  can read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env (`kern.procargs2`): model calls within the
-  four grants outside Houge's ledger and caps, no credential leaks. A warm planner child keeps serving after a not-ok
+- D11 after 2026-11-13 (accepted by Paco with the spec). The first residual (a sandboxed `bash` reading the planner
+  child's token from its env via `kern.procargs2`) is CLOSED 2026-11-17: the token is in no child env, omp reads it from a
+  denied file (5.1 m). A warm planner child keeps serving after a not-ok
   store verdict until its next spawn. The gateway also admits its own unscoped `auth-gateway.token` (admin bearer, denied
   to both profiles). Process env is not a secret boundary under Seatbelt on macOS. Vault, gateway and daemon run as one
   macOS user (SP3's separate user is the step beyond). If the gateway or vault is down Houge cannot think until launchd
@@ -459,7 +463,8 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-06 | Drift rewording, no change of meaning: D7 fallback, D10 reader legs, memory-correct limits, empty-tier card conditions | — | 2026-11-06 |
 | 2026-11-10 | Grow zone: D8 (`skill_author` out, `grow_submit`/`grow_read` in); 1.7; 4.2 and 4.3 (the index, not bodies, in the prompt and fingerprint); 5.1 (j) (grow zone and backups read- and write-denied); 6.3 (`grow_read` named exception); 7.1 (role `grow_review`) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
 | 2026-11-12 | D7 and §10: the Antigravity login's terms risk read and accepted; what a suspension costs | [direction review](../research/direction-review-2026-11.md), [removal spec, not adopted](../superpowers/specs/2026-11-12-no-antigravity-oauth-design.md) | 2026-11-12 (in chat) |
-| 2026-11-13 | D11 closed for the model logins: 5.1 (m) (vault + gateway, planner profile holds no login, scoped client token, store check), 4.13 gateway health | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.3) | 2026-11-13 (spec approval; the residual in §10 marked Tier C is pending) |
+| 2026-11-13 | D11 closed for the model logins: 5.1 (m) (vault + gateway, planner profile holds no login, scoped client token, store check), 4.13 gateway health | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.3) | 2026-11-13 (spec approval) |
+| 2026-11-17 | 5.1 (m) / §10: the gateway client token leaves every child env for a 0600 profile file read by omp (`!cat`); the procargs2 residual closed | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.4) | 2026-11-17 (Paco: fold the fix into P4) |
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
 | 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 

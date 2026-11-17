@@ -75,8 +75,9 @@ reach a real omp. The defaults below are copied from `src/omp/omp-config.ts`.
 | `HOUGE_OMP_GATEWAY_PROFILE` | `houge-gateway` | The gateway's omp profile; its dir holds the `houge-client.token` file (0600). | yes |
 | `HOUGE_OMP_VAULT_URL` | `http://127.0.0.1:18765` | The vault's address (the broker the gateway uses; health-checked with the gateway). | yes |
 | `HOUGE_OMP_VAULT_PROFILE` | `houge-vault` | The vault's omp profile: where `omp --profile houge-vault auth-broker login <provider>` stores the four logins. | yes |
-| `HOUGE_OMP_GATEWAY_TOKEN` | — | Not configuration: the client token env name omp reads, injected per spawn from the token file. Never set it in `.env`. It is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or another CLI; the secret broker redacts it. | no |
+| `HOUGE_OMP_GATEWAY_TOKEN` | — | Not configuration, and in no child env: since 2026-11-17 omp reads the client token itself from `<root>/profiles/<planner profile>/agent/houge-gateway.token` (0600, written by the daemon with the routing, removed in `local`) through the routing's `apiKey: "!cat '<path>'"`. Never set it in `.env`. It is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or another CLI; the secret broker redacts the value. | no |
 | `HOUGE_OMP_ROOT` | `~/.omp` | Tests only: relocates omp's config root. Production never sets it. | no |
+| `HOUGE_OMP_ROOT_FIXTURE` | — | Test-only, exactly `1`: together with `HOUGE_OMP_ROOT` it lifts the `omp_root_override` refusal (outside vitest a set `HOUGE_OMP_ROOT` refuses every omp spawn). Set by `scripts/stage4-supervisor-fixture.mjs` on its temp root; the daemon never sets it. | no |
 | `HOUGE_OMP_TURN_TIMEOUT_MS` | `600000` | The turn deadline, paused while a card awaits `/approve`. Expiry writes `loop_halted{turn_timeout}` and sends the partial answer. | yes |
 | `HOUGE_OMP_FRAME_IDLE_MS` | `180000` | Watchdog: no omp frame and no bridge activity for this long while a turn runs → abort (`frame_idle`). Keep it above 90 s: Houge's omp config caps omp's own retry waits at 60 s (decision ladder 2a, S2b), and a lower watchdog would abort a turn during one. | yes |
 | `HOUGE_OMP_APPROVAL_TIMEOUT_MS` | `1800000` | How long an in-turn approval card waits. On expiry the call is refused (`approval_expired`); the planner is told and continues. | yes |
@@ -294,7 +295,7 @@ explicit allowlisted env regardless of this flag. See
 > **After the omp cutover (2026-10):** `KIMI_API_KEY`, `GEMINI_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`
 > have no consumer. The broker still lifts, strips and redacts them if they are present, so remove
 > them from `.env`. omp children never receive a broker secret; their env is the allowlist plus
-> `HOUGE_OMP_ENV_PASSTHROUGH`, plus the one scoped gateway client token (`HOUGE_OMP_GATEWAY_TOKEN`, read per spawn from a denied file; [ADR 0015 amendment](../decisions/0015-secrets-firewall.md)).
+> `HOUGE_OMP_ENV_PASSTHROUGH`, and nothing else: the scoped gateway client token is in no child env either (omp reads it from a 0600 profile file; [ADR 0015 amendment](../decisions/0015-secrets-firewall.md)).
 
 ## Dual-LLM privilege separation (ADR 0014)
 

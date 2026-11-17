@@ -140,8 +140,9 @@ these secrets because **the ambient target is empty**.
   allowlist (`PATH HOME TERM LANG USER`), plus the names in `HOUGE_OMP_ENV_PASSTHROUGH` (default
   empty since 2026-11-13: the Kimi overrides moved to the vault's launchd env). Only the planner child also gets `HOUGE_BRIDGE_SOCK`
   and `HOUGE_BRIDGE_TOKEN`, minted per child by its supervisor; one-shot seats have no bridge. No broker
-  secret enters a child env (layer L0). One named exception (amended 2026-11-13, ADR 0032 5.1 m): the scoped omp
-  gateway client token, read from a denied file per spawn, never a broker secret; the broker redacts it.
+  secret enters a child env (layer L0), and no exception remains (amended 2026-11-17, ADR 0032 5.1 m): the scoped omp
+  gateway client token is in no child env either. omp reads it itself from a 0600 file in the planner profile
+  (`apiKey: "!cat '<file>'"`), a path the model's gated `read` and `shell.sb` deny; the daemon alone writes the file.
 - **New secret location (changed 2026-11-13):** the four subscription OAuth grants live in the vault profile
   `~/.omp/profiles/houge-vault`, not `houge`. `~/.omp` is in `SECRET_PATHS`, so the Seatbelt profiles deny it to `bash`
   and the policy hook denies omp's `read` of it; `planner.sb` re-allows only the planner's own profile.

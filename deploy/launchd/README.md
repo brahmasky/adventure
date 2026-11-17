@@ -64,7 +64,7 @@ Before the agents are bootstrapped (step 3) and the staged gate runs:
 
 - A vault token rotation needs a gateway restart (the gateway resolves the token once at serve start).
 - An omp upgrade restarts both agents (the gateway's `/healthz` version must equal `omp --version`, else `omp_gateway_version_skew`).
-- Regenerating the client token means deleting `clients.json` too: the script refuses a stale hash.
+- Regenerating the client token means deleting `clients.json` too: the script refuses a stale hash. The daemon copies the client token to `profiles/<planner profile>/agent/houge-gateway.token` (0600) wherever it writes the routing (boot, every planner preflight, one-shot, catalog); a new token takes effect at the next planner spawn, and a warm planner child keeps the old value cached until then. The copy is not a login: the store check and the purge ignore it, and `local` removes it.
 - Rollback to `local` (`HOUGE_OMP_LOGINS=local`) is Tier C, Paco's decision: it reopens D11, and `HOUGE_OMP_ENV_PASSTHROUGH` must be
   set back to include `KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL` (the default no longer carries them).
 

@@ -1,6 +1,6 @@
 # P4 (D11) — model logins leave the planner; the Workspace token never enters omp
 
-**Rev 1.3 · 2026-11-16 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted except the first one added in rev 1.3 (Tier C, pending).** Rev 1.2 recorded the plan's implementation choices and rev 1.3 what the build found (§9, last two tables); the floor is unchanged. Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
+**Rev 1.4 · 2026-11-17 · status: APPROVED by Paco 2026-11-13, residuals of §8 accepted; the procargs2 residual added in rev 1.3 is closed in rev 1.4 (the token leaves every child env).** Rev 1.2 recorded the plan's implementation choices and rev 1.3 what the build found (§9, last two tables); the floor is unchanged. Rev 1.0 was reviewed by spec-review-senior (Fable 5.2:
 2 BLOCKER, 9 WARNING, 2 SUGGESTION) and a codex design pass (3 BLOCKER, 3 WARNING, 1 SUGGESTION), both against the live
 code and omp 18.19.0's sources; every finding was checked first-hand and all are taken (change log §9). Direction approved
 by Paco in chat 2026-11-13. Changes the meaning of ADR 0032 D11 and ADR 0015's D11 text (Tier C: Paco signs).
@@ -34,7 +34,7 @@ gate's tooling per the 2026-10-28 measurement, and alone leaves the logins in th
 | Old token bytes | — | none in the `houge` profile's `agent.db*` files (hard delete + `VACUUM` + WAL truncate, §4.5) |
 | Default-profile store `~/.omp/agent/agent.db` | exists; readable under `planner.sb` (the gate denies it) | denied to `planner.sb` too |
 | Workspace token (P3) | not issued yet | only in the daemon's secret broker (ADR 0015) |
-| Gateway client token | — | in the env of the omp processes Houge starts; scoped to the four model providers; never in a child of theirs |
+| Gateway client token | — | a 0600 file in the planner profile (`agent/houge-gateway.token`) that omp reads itself; scoped to the four model providers; in no child env (rev 1.4) |
 
 **Bar (checkable):** no credential row (any `disabled_cause`, any provider, including `mcp_oauth:*`) and no token bytes
 in the `houge` profile's store files; no file `planner.sb` or `shell.sb` can open holds a provider or Workspace token;
@@ -55,7 +55,7 @@ the planner cannot write any file omp loads as config or code; a planner turn ru
 |---|---|---|
 | vault | `omp --profile houge-vault auth-broker serve --bind 127.0.0.1:<vault port>`; holds the four logins; refreshes them; the Kimi overrides (`KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`) are in its env (refresh runs here) | launchd agent `com.houge.omp-vault`, KeepAlive, fixed `WorkingDirectory` inside its profile |
 | gateway | `omp --profile houge-gateway auth-gateway serve --bind 127.0.0.1:<gateway port> --clients <gateway profile>/clients.json`; a broker client of the vault with ONLY `OMP_AUTH_BROKER_URL` (plus PATH and the Kimi overrides) in its launchd env; it reads the vault bearer from `<root>/profiles/houge-gateway/auth-broker.token`, a relative symlink to `../houge-vault/auth-broker.token` made by `scripts/omp-gateway-setup.mjs`; no wrapper script (rev 1.3: any same-user process, even inside `planner.sb`/`shell.sb`, reads another process's env through `sysctl kern.procargs2`; four Seatbelt deny rules did not block it, verified live 2026-11-16) | launchd agent `com.houge.omp-gateway`, KeepAlive, fixed `WorkingDirectory` inside its profile |
-| `houge` profile | unchanged dirs; `agent/models.yml`, written only by the daemon, routes the four providers to the gateway (`transport: pi-native`, `baseUrl` = gateway, `apiKey: HOUGE_OMP_GATEWAY_TOKEN`, an env name, never a `!command`); zero credential rows | every omp process Houge starts |
+| `houge` profile | unchanged dirs; `agent/models.yml`, written only by the daemon, routes the four providers to the gateway (`transport: pi-native`, `baseUrl` = gateway, `apiKey: "!cat '<root>/profiles/<planner profile>/agent/houge-gateway.token'"`, omp's `!command` config value, rev 1.4; the daemon writes the 0600 token file with the routing); zero credential rows | every omp process Houge starts |
 
 `clients.json` has one entry, `houge`: `tokenSha256` of the client token, `models` = `anthropic/*`, `openai-codex/*`,
 `google-antigravity/*`, `kimi-code/*`. Any other token, or any other model, is refused by the gateway. The file sits in
@@ -71,10 +71,15 @@ the gateway's profile dir, which both Seatbelt profiles deny.
 | version (`--version`) | `src/omp/omp-version.ts` | **no** (asserted) | no |
 | live-gate and probe scripts that pass `--profile` | `scripts/*` | yes, through the same helper | yes |
 
-- One helper, `ompChildEnv(cfg, secrets)`, builds every omp child env: `buildChildEnv(passthrough)` plus
-  `HOUGE_OMP_GATEWAY_TOKEN` from a typed getter on the secret broker (`SecretBroker.ompGatewayToken()`), lifted at boot
-  like the Gmail secrets, redacted from egress. With the firewall flag off, the getter reads the value from the env
-  before the strip; either way the value is passed explicitly, never inherited.
+- One helper, `ompChildEnv(cfg, root)`, builds every omp child env: `buildChildEnv(passthrough)` and nothing else
+  (rev 1.4: the gateway token is no longer in any child env; it is read, for the missing/loose check and the broker's
+  redaction, and omp reads it from the profile file `<planner profile>/agent/houge-gateway.token` through the routing's
+  `apiKey: "!cat '<abs path>'"`; the daemon writes that file wherever it writes the routing, 0600, atomic, only when the
+  bytes differ, and removes it in `local`). The token path may hold only `[A-Za-z0-9._/ -]`: anything else refuses the
+  render. Measured 2026-11-17 (omp 18.19.0, scratch rig): with the env var unset a kimi-code turn succeeds under the
+  rendered `planner.sb`; `cat` of the file under `shell.sb` is `Operation not permitted`; the model's `read` goes through
+  the gate, whose `isDeniedRead` covers `~/.omp`. The pre-1.4 text (a typed getter on the secret broker, the value
+  passed explicitly into the env) is superseded.
 - Missing or empty token: the helper throws, the spawn does not happen, and an alerted incident
   `omp_gateway_token_missing` opens (omp would otherwise send the variable's name as the key and fail later with a 401).
 - `CHILD_ENV_NEVER` gains `HOUGE_OMP_GATEWAY_TOKEN`, so no passthrough hands it to `bash` (`shell-adapter.ts:94`) or any
@@ -157,8 +162,8 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
   denied); `HOUGE_OMP_GATEWAY_TOKEN` in `CHILD_ENV_NEVER`; every `--profile` spawn site goes through `ompChildEnv` and
   the version spawn does not; the store check on fixture DBs (zero rows ok; a disabled row, an `mcp_oauth` row → refuse).
   Live state (rows, bytes, provider turns) is the live gate's.
-- ADR 0015: the child-env rule ("no broker secret enters a child env") gains the one named exception, the scoped
-  gateway token into omp children; its D11 paragraph follows ADR 0032. Its conformance tests change in the same commit.
+- ADR 0015: the child-env rule ("no broker secret enters a child env") first gained one named exception, the scoped
+  gateway token into omp children (rev 1.0 to 1.3); rev 1.4 removes it: no child env carries the token. Its D11 paragraph follows ADR 0032. Its conformance tests change in the same commit.
 - ADR 0025: a Workspace grant is daemon-side only; no `mcp_oauth:*` row and no MCP server in any omp profile or config
   (the store check counts them; a test pins that the overlay names no MCP server).
 - ROADMAP SP3: the auth-broker item is done; the separate macOS user stays.
@@ -191,7 +196,7 @@ Paco; items 5 and 7 produce a residual for Paco to accept or reject.
 
 Added in rev 1.3 (found by the build):
 
-- **(Paco to accept or close, Tier C)** a sandboxed `bash` can read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env via `procargs2`: model calls within the four grants outside Houge's ledger and caps; no credential leaks.
+- **CLOSED in rev 1.4 (2026-11-17, Paco: fold the fix into P4):** a sandboxed `bash` could read the planner child's `HOUGE_OMP_GATEWAY_TOKEN` from its parent's env via `procargs2` (model calls within the four grants outside Houge's ledger and caps). The token is now in no child env: omp reads a 0600 profile file with `!cat` (§4.2).
 - A warm planner child keeps serving after a not-ok store verdict until its next spawn (the check is at spawn; the child already had read access).
 - `No credential available for provider <p>` stays kind `other` (`LlmErrorKind` frozen): an unrouted turn ends on its first leg instead of walking; the health check's missing-provider alert covers it.
 - Purge: an omp started with `OMP_PROFILE=houge` (no `--profile`) is caught only while it holds the store open (lsof); a daemon started by hand outside launchd is not seen by the launchctl probe (its omp children are, via ps); the dry run may refresh `-shm`/`-wal` (no rows change).
@@ -238,3 +243,4 @@ Added in rev 1.3 (found by the build):
 | §4.5 | `staged`: store check reports, still refuses `unreadable`. |
 | §7 | The legs actually built, incl. env-leak; scratch-rig run PASS 36 / FAIL 0 / INCONCLUSIVE 1. |
 | §8 | Six residuals added, the first Tier C and pending. |
+| §4.2, §8 (rev 1.4) | Gateway client token from a 0600 profile file read by omp (`apiKey: "!cat '<path>'"`), in no child env; the first §8 residual closed; the measurement above. Task 14. |
