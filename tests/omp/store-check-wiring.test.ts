@@ -10,6 +10,7 @@ import { readOmpCatalogResult } from "../../src/omp/model-catalog.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { runOmpContractProbe } from "../../src/omp/omp-contract-probe.js";
 import { STORE_INCIDENT_SUBJECT } from "../../src/omp/omp-gateway-health.js";
+import { ompRootOverridden } from "../../src/omp/omp-spawn-gate.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { drainOutbox, ompWorker, until } from "../helpers/omp-worker.js";
 import { pinOmpEnv, shortTmp, useFakeOmp } from "../helpers/omp-env.js";
@@ -143,6 +144,21 @@ describe("the catalog read and the probe gate every spawn like the planner does 
     const exec = vi.fn();
     expect(await readOmpCatalogResult(ccfg, exec as never)).toEqual({ kind: "unavailable", code: "omp_root_override" });
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  // Task 14 (final-fix concern 1): the stage4 fixtures set HOUGE_OMP_ROOT outside vitest and need their spawns through.
+  it("HOUGE_OMP_ROOT_FIXTURE=1 together with HOUGE_OMP_ROOT lifts the refusal; the flag alone, or any other value, never does", async () => {
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "1");
+    expect(ompRootOverridden()).toBe(false);
+    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "true");
+    expect(ompRootOverridden()).toBe(true);
+    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "1");
+    vi.stubEnv("HOUGE_OMP_ROOT", "");
+    expect(ompRootOverridden()).toBe(false); // no root set: nothing to refuse
+    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "");
+    vi.stubEnv("HOUGE_OMP_ROOT", root);
+    expect(ompRootOverridden()).toBe(true); // the incident still opens without the fixture flag
   });
 
   it("staged with rows present writes the routing file before the read; a failed write is unavailable", async () => {

@@ -104,6 +104,10 @@ export function mkSupervisor(d, store, opts = {}) {
   const savedRoot = process.env.HOUGE_OMP_ROOT;
   process.env.HOUGE_OMP_ROOT = join(data, ".omp");
   cleanups.push(() => { if (savedRoot === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = savedRoot; }); // cleanup() runs these last-in first-out
+  // Outside vitest a set HOUGE_OMP_ROOT refuses every omp spawn (omp_root_override); this fixture's root is its own temp dir, so it says so. Test-only: the daemon never sets this.
+  const savedFixture = process.env.HOUGE_OMP_ROOT_FIXTURE;
+  process.env.HOUGE_OMP_ROOT_FIXTURE = "1";
+  cleanups.push(() => { if (savedFixture === undefined) delete process.env.HOUGE_OMP_ROOT_FIXTURE; else process.env.HOUGE_OMP_ROOT_FIXTURE = savedFixture; });
   let sup;
   cleanups.push(async () => { try { await sup?.shutdown(); } finally { rmSync(data, { recursive: true, force: true }); dataDirs.delete(data); } }); // registered before construction: a constructor throw still removes the dir
   const outcome = opts.outcome ?? sink(store);

@@ -11,8 +11,13 @@ import { checkPlannerStore, type StoreVerdict } from "./omp-store-check.js";
 export const OMP_ROOT_OVERRIDE = "omp_root_override";
 export const OMP_ROUTING_WRITE_FAILED = "omp_routing_write_failed";
 
-/** True outside a test run when HOUGE_OMP_ROOT is set. Production never sets it (PI_CONFIG_DIR never reaches omp, 5.1 l). */
-export const ompRootOverridden = (env: NodeJS.ProcessEnv = process.env): boolean => !env.VITEST && Boolean(env.HOUGE_OMP_ROOT);
+/**
+ * True outside a test run when HOUGE_OMP_ROOT is set. Production never sets it (PI_CONFIG_DIR never reaches omp, 5.1 l).
+ * Test-only seam: HOUGE_OMP_ROOT_FIXTURE=1 (exactly "1"), set by scripts/stage4-supervisor-fixture.mjs and never by the
+ * daemon, lifts the refusal for a fixture that runs outside vitest on its own temp root.
+ */
+export const ompRootOverridden = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  !env.VITEST && Boolean(env.HOUGE_OMP_ROOT) && env.HOUGE_OMP_ROOT_FIXTURE !== "1";
 
 export type SpawnGate =
   | { ok: true; store: StoreVerdict }
@@ -23,10 +28,10 @@ export function gateOmpSpawn(cfg: Pick<OmpConfig, "logins" | "profile" | "gatewa
   const store = checkPlannerStore(cfg, root, { force: true });
   if (!store.ok) return { ok: false, code: store.reason, store };
   try { writePlannerRouting(root, tmpDir, cfg); } catch (e) {
+    // A missing token file is not a routing failure: the caller's ompChildEnv refuses the spawn with its own, alerted code (omp_gateway_token_missing).
+    if (e instanceof OmpGatewayTokenMissing) return { ok: true, store };
     console.error(`[omp-spawn-gate] routing write failed: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);
     return { ok: false, code: OMP_ROUTING_WRITE_FAILED, store };
   }
   return { ok: true, store };
 }
-    // A missing token file is not a routing failure: the caller's ompChildEnv refuses the spawn with its own, alerted code (omp_gateway_token_missing).
-    if (e instanceof OmpGatewayTokenMissing) return { ok: true, store };
