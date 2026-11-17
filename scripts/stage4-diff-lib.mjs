@@ -15,7 +15,7 @@ export const state = { requiredFailures: [], seq: 0, debug: false };
 
 // export name -> compiled module (relative to a dist). A dist that lacks the module or the export yields null.
 const EXPORTS = {
-  RunStore: "run/run-store.js", CapabilityRunner: "capabilities/capability-runner.js", decideCapability: "policy/capability-policy.js",
+  allowRootOverrideForFixture: "omp/omp-spawn-gate.js", RunStore: "run/run-store.js", CapabilityRunner: "capabilities/capability-runner.js", decideCapability: "policy/capability-policy.js",
   classifyCommand: "omp/command-matcher.js", gateTargets: "omp/gate-path.js", createToolApprovalSink: "omp/tool-approval-sink.js",
   storeOptionsFor: "run/store-options.js", decideSync: "decisions/decide.js", storeRecorder: "decisions/record.js",
   createSecretBroker: "config/secret-broker.js",

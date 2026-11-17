@@ -10,7 +10,7 @@ import { readOmpCatalogResult } from "../../src/omp/model-catalog.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { runOmpContractProbe } from "../../src/omp/omp-contract-probe.js";
 import { STORE_INCIDENT_SUBJECT } from "../../src/omp/omp-gateway-health.js";
-import { ompRootOverridden } from "../../src/omp/omp-spawn-gate.js";
+import { allowRootOverrideForFixture, ompRootOverridden } from "../../src/omp/omp-spawn-gate.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { drainOutbox, ompWorker, until } from "../helpers/omp-worker.js";
 import { pinOmpEnv, shortTmp, useFakeOmp } from "../helpers/omp-env.js";
@@ -146,19 +146,14 @@ describe("the catalog read and the probe gate every spawn like the planner does 
     expect(exec).not.toHaveBeenCalled();
   });
 
-  // Task 14 (final-fix concern 1): the stage4 fixtures set HOUGE_OMP_ROOT outside vitest and need their spawns through.
-  it("HOUGE_OMP_ROOT_FIXTURE=1 together with HOUGE_OMP_ROOT lifts the refusal; the flag alone, or any other value, never does", async () => {
+  // Task 14 (final-fix concern 1): the stage4 fixtures run outside vitest on their own temp root. The seam is an in-process call, never an env var a production .env could set.
+  it("no env var lifts the root-override refusal; only the in-process fixture setter does", () => {
     vi.stubEnv("VITEST", "");
-    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "1");
-    expect(ompRootOverridden()).toBe(false);
-    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "true");
-    expect(ompRootOverridden()).toBe(true);
-    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "1");
-    vi.stubEnv("HOUGE_OMP_ROOT", "");
-    expect(ompRootOverridden()).toBe(false); // no root set: nothing to refuse
-    vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", "");
     vi.stubEnv("HOUGE_OMP_ROOT", root);
-    expect(ompRootOverridden()).toBe(true); // the incident still opens without the fixture flag
+    for (const v of ["1", "true"]) { vi.stubEnv("HOUGE_OMP_ROOT_FIXTURE", v); expect(ompRootOverridden()).toBe(true); }
+    allowRootOverrideForFixture();
+    try { expect(ompRootOverridden()).toBe(false); } finally { allowRootOverrideForFixture(false); }
+    expect(ompRootOverridden()).toBe(true);
   });
 
   it("staged with rows present writes the routing file before the read; a failed write is unavailable", async () => {

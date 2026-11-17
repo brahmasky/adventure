@@ -11,13 +11,15 @@ import { checkPlannerStore, type StoreVerdict } from "./omp-store-check.js";
 export const OMP_ROOT_OVERRIDE = "omp_root_override";
 export const OMP_ROUTING_WRITE_FAILED = "omp_routing_write_failed";
 
+let fixtureRootAllowed = false;
 /**
- * True outside a test run when HOUGE_OMP_ROOT is set. Production never sets it (PI_CONFIG_DIR never reaches omp, 5.1 l).
- * Test-only seam: HOUGE_OMP_ROOT_FIXTURE=1 (exactly "1"), set by scripts/stage4-supervisor-fixture.mjs and never by the
- * daemon, lifts the refusal for a fixture that runs outside vitest on its own temp root.
+ * Test-only seam, an in-process call and never an env var (a production .env could set one): scripts/stage4-supervisor-fixture.mjs
+ * calls it for a fixture that runs outside vitest on its own temp root. The daemon never does. `false` withdraws it.
  */
-export const ompRootOverridden = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  !env.VITEST && Boolean(env.HOUGE_OMP_ROOT) && env.HOUGE_OMP_ROOT_FIXTURE !== "1";
+export function allowRootOverrideForFixture(allowed = true): void { fixtureRootAllowed = allowed; }
+
+/** True outside a test run when HOUGE_OMP_ROOT is set. Production never sets it (PI_CONFIG_DIR never reaches omp, 5.1 l). */
+export const ompRootOverridden = (env: NodeJS.ProcessEnv = process.env): boolean => !env.VITEST && Boolean(env.HOUGE_OMP_ROOT) && !fixtureRootAllowed;
 
 export type SpawnGate =
   | { ok: true; store: StoreVerdict }
