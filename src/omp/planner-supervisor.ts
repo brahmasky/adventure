@@ -34,7 +34,7 @@ import type { JevRequest, JevResult } from "../jev/jev-client.js";
 import { selectorKey, STEP_UP } from "./model-roles.js";
 import { familyOf, type ModelFamily, type ModelString } from "./model-string.js";
 import { PLANNER_HEARTBEAT_MS, type OmpConfig } from "./omp-config.js";
-import { isGatewayFailure, ompProfileDir, ompRoot, writePlannerRouting } from "./omp-gateway.js";
+import { isGatewayFailure, ompProfileDir, ompRoot, OmpGatewayTokenMissing, writePlannerRouting } from "./omp-gateway.js";
 import { logStoreRefusal, storeIncidentDetail } from "./omp-gateway-health.js";
 import { checkPlannerStore } from "./omp-store-check.js";
 import { OMP_ROOT_OVERRIDE, ompRootOverridden } from "./omp-spawn-gate.js";
@@ -1246,6 +1246,7 @@ export class PlannerSupervisor {
     if (!v.ok) { logStoreRefusal(v); this.incident(v.reason, storeIncidentDetail(v)); return v.reason; }
     this.d.outcome.storeOk?.();
     try { writePlannerRouting(ctx.ompRoot, resolveDaemonTmpDir(), cfg); } catch (e) {
+      if (e instanceof OmpGatewayTokenMissing) return null; // the child's start refuses with omp_gateway_token_missing (PlannerSession.childEnv)
       this.incident("sandbox_unavailable", { reason: message(e) });
       return "sandbox_unavailable";
     }

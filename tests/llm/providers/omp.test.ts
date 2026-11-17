@@ -143,11 +143,11 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     expect(args.slice(args.indexOf("--config"), args.indexOf("--config") + 2)).toEqual(["--config", "/x/c.yml"]);
   });
 
-  it("carries the gateway client token to the leg and reports it present", async () => {
+  it("keeps the gateway client token out of the leg env (omp reads its profile file) and reports it present", async () => {
     const cfg = setup({ "*": { text: "ok" } });
     const seen: boolean[] = [];
     await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
-    expect(argvLog()[0].envKeys).toContain("HOUGE_OMP_GATEWAY_TOKEN");
+    expect(argvLog()[0].envKeys).not.toContain("HOUGE_OMP_GATEWAY_TOKEN"); // task 14: omp reads the token from its profile file
     expect(argvLog()[0].argv).toContain("--config");
     expect(seen).toEqual([false]);
   });

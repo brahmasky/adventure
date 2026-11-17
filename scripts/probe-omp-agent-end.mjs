@@ -13,7 +13,7 @@ import { writeHougeConfigFile } from "../dist/omp/planner-supervisor.js";
 import { resolveOmpConfig } from "../dist/omp/omp-config.js";
 import { ompChildEnv, ompRoot } from "../dist/omp/omp-gateway.js";
 
-const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env plus the gateway client token
+const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env only: omp reads the gateway client token from the planner profile file (task 14)
 
 const OUT = new URL("../tests/fixtures/omp-frames/agent-end-late-steer.jsonl", import.meta.url);
 const MODEL = process.env.PROBE_MODEL ?? "google-antigravity/gemini-3.8-flash:low";

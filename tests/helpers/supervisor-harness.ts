@@ -1,5 +1,5 @@
 import type { TurnContextDeps } from "../../src/omp/turn-context.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { expect, vi } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
 import { lessonSetFingerprint } from "../../src/run/lesson-render.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
+import { gatewayTokenPath } from "../../src/omp/omp-gateway.js";
 import { PlannerSupervisor, type PlannerSessionLike, type SupervisorDeps, type SupervisorState, type TurnOutcomeSink } from "../../src/omp/planner-supervisor.js";
 import type { OmpFrame } from "../../src/omp/omp-frames.js";
 import { PlannerRpcError, type ExitInfo, type PlannerSessionOptions, type PlannerState } from "../../src/omp/planner-session.js";
@@ -205,6 +206,9 @@ export function harness(session = fakeSession(), env: Record<string, string> = {
   // The supervisor pins ctx.ompRoot to ompRoot() (one root for the store check and the child): each harness gets its own, restored last-in first-out (unshift: cleanups run in order).
   const savedRoot = process.env.HOUGE_OMP_ROOT;
   process.env.HOUGE_OMP_ROOT = `${data}/.omp`;
+  // The preflight copies the gateway client token into the planner profile (task 14): this root needs the daemon's source file.
+  const tokenFile = gatewayTokenPath(`${data}/.omp`, resolveOmpConfig({}));
+  mkdirSync(join(tokenFile, ".."), { recursive: true, mode: 0o700 }); writeFileSync(tokenFile, "test-gateway-token-0123456789", { mode: 0o600 }); chmodSync(tokenFile, 0o600);
   cleanups.unshift(() => { if (savedRoot === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = savedRoot; });
   const sup = new PlannerSupervisor({
     chatId: "42", store, cfg: resolveOmpConfig({ HOUGE_OMP_SANDBOX: "0", ...env }), ctx: { home: data, repo: data, data, ompProfile: "houge", ompRoot: `${data}/.omp`, ompOtherProfiles: ["houge-vault", "houge-gateway"] }, distDir: data,

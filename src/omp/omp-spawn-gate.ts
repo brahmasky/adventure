@@ -1,5 +1,5 @@
 import type { OmpConfig } from "./omp-config.js";
-import { writePlannerRouting } from "./omp-gateway.js";
+import { OmpGatewayTokenMissing, writePlannerRouting } from "./omp-gateway.js";
 import { checkPlannerStore, type StoreVerdict } from "./omp-store-check.js";
 
 /**
@@ -18,7 +18,7 @@ export type SpawnGate =
   | { ok: true; store: StoreVerdict }
   | { ok: false; code: string; store?: StoreVerdict };
 
-export function gateOmpSpawn(cfg: Pick<OmpConfig, "logins" | "profile" | "gatewayUrl">, root: string, tmpDir: string): SpawnGate {
+export function gateOmpSpawn(cfg: Pick<OmpConfig, "logins" | "profile" | "gatewayUrl" | "gatewayProfile">, root: string, tmpDir: string): SpawnGate {
   if (ompRootOverridden()) return { ok: false, code: OMP_ROOT_OVERRIDE };
   const store = checkPlannerStore(cfg, root, { force: true });
   if (!store.ok) return { ok: false, code: store.reason, store };
@@ -28,3 +28,5 @@ export function gateOmpSpawn(cfg: Pick<OmpConfig, "logins" | "profile" | "gatewa
   }
   return { ok: true, store };
 }
+    // A missing token file is not a routing failure: the caller's ompChildEnv refuses the spawn with its own, alerted code (omp_gateway_token_missing).
+    if (e instanceof OmpGatewayTokenMissing) return { ok: true, store };

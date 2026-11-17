@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { CHILD_ENV_NEVER } from "../../src/omp/child-env.js";
 import { HOUGE_CONFIG_YML } from "../../src/omp/omp-config-overlay.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { checkPlannerStore, plannerStorePath } from "../../src/omp/omp-store-check.js";
+import { OMP_GATEWAY_TOKEN_ENV, ompChildEnv, plannerTokenPath, renderRoutingYml } from "../../src/omp/omp-gateway.js";
 import { renderSeatbelt } from "../../src/omp/seatbelt.js";
 
 // ADR 0032 5.1 (m): the planner's profile holds no model login; every omp child reaches the providers through the auth
@@ -60,6 +61,38 @@ describe("ADR 0032 5.1 (m): rendered planner profile", () => {
 describe("ADR 0032 5.1 (m): token rules", () => {
   it("HOUGE_OMP_GATEWAY_TOKEN is in CHILD_ENV_NEVER, so no passthrough hands it to a child", () => {
     expect(CHILD_ENV_NEVER.has("HOUGE_OMP_GATEWAY_TOKEN")).toBe(true);
+  });
+  // Task 14: any same-user process reads another's env (sysctl kern.procargs2), so the token reaches omp from a file it reads itself.
+  it("no omp child env carries the token, even when the daemon env holds it and passthrough names it", () => {
+    const root = mkdtempSync(join(tmpdir(), "houge-adr-tok-")); dirs.push(root);
+    const cfg = resolveOmpConfig({});
+    const tokenFile = join(root, "profiles", cfg.gatewayProfile, "houge-client.token");
+    mkdirSync(join(tokenFile, ".."), { recursive: true });
+    writeFileSync(tokenFile, "adr-token-0123456789abcdef", { mode: 0o600 });
+    const saved = process.env[OMP_GATEWAY_TOKEN_ENV];
+    process.env[OMP_GATEWAY_TOKEN_ENV] = "adr-token-0123456789abcdef";
+    try {
+      const env = ompChildEnv({ ...cfg, envPassthrough: [OMP_GATEWAY_TOKEN_ENV] }, root);
+      expect(Object.keys(env)).not.toContain(OMP_GATEWAY_TOKEN_ENV);
+      expect(Object.values(env)).not.toContain("adr-token-0123456789abcdef");
+    } finally { if (saved === undefined) delete process.env[OMP_GATEWAY_TOKEN_ENV]; else process.env[OMP_GATEWAY_TOKEN_ENV] = saved; }
+  });
+  it("the routing reads the key with `!cat` of the planner profile's token file, never an env name", () => {
+    const cfg = resolveOmpConfig({});
+    const y = renderRoutingYml(cfg, "/Users/p/.omp");
+    expect(plannerTokenPath("/Users/p/.omp", cfg)).toBe("/Users/p/.omp/profiles/houge/agent/houge-gateway.token");
+    expect(y.match(/apiKey: "!cat '\/Users\/p\/\.omp\/profiles\/houge\/agent\/houge-gateway\.token'"/g)).toHaveLength(4);
+    expect(y).not.toContain(OMP_GATEWAY_TOKEN_ENV);
+  });
+  it("planner.sb gives the planner no write to the token file: no write allow matches it, and the shell profile has no .omp allow", () => {
+    const target = "/Users/p/.omp/profiles/houge/agent/houge-gateway.token";
+    const planner = renderSeatbelt(ctx).planner.split("\n").filter((l) => l.startsWith("(allow file-write*"));
+    for (const l of planner) {
+      const re = /\(regex #"([^"]*)"\)/.exec(l);
+      const sub = /\(subpath "([^"]*)"\)/.exec(l);
+      if (re) expect(new RegExp(re[1]!).test(target), l).toBe(false);
+      if (sub) expect(target === sub[1] || target.startsWith(`${sub[1]}/`) && sub[1]!.startsWith("/Users/p/.omp"), l).toBe(false);
+    }
   });
   it("logins default to gateway; an unknown value stays gateway (fail secure)", () => {
     expect(resolveOmpConfig({}).logins).toBe("gateway");

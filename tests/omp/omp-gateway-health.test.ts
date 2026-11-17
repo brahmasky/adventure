@@ -16,6 +16,10 @@ let root: string; let tmp: string; let store: RunStore;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "houge-health-")); tmp = join(root, "tmp"); store = RunStore.openInMemory(); });
 afterEach(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
 
+function seedToken(): void { // the daemon's source file: the boot copies it into the planner profile with the routing (task 14)
+  const p = gatewayTokenPath(root, resolveOmpConfig({}));
+  mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, "test-gateway-token-0123456789", { mode: 0o600 });
+}
 function addLogin(): void {
   mkdirSync(join(root, "profiles", "houge", "agent"), { recursive: true });
   const db = new DatabaseSync(join(root, "profiles", "houge", "agent", "agent.db"));
@@ -28,8 +32,9 @@ const boot = (logins: string) => ompLoginsBoot({ store, cfg: resolveOmpConfig({ 
 
 describe("ompLoginsBoot (ADR 0032 D11)", () => {
   it("gateway mode: writes the routing file the planner profile reads, and opens nothing on a clean store", () => {
+    seedToken();
     boot("gateway");
-    expect(readFileSync(join(root, "profiles", "houge", "agent", "models.yml"), "utf8")).toBe(renderRoutingYml(resolveOmpConfig({})));
+    expect(readFileSync(join(root, "profiles", "houge", "agent", "models.yml"), "utf8")).toBe(renderRoutingYml(resolveOmpConfig({}), root));
     expect(kinds()).toEqual([]);
   });
 

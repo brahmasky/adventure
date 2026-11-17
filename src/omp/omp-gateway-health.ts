@@ -53,7 +53,7 @@ function reportMode(store: RunStore, cfg: Pick<OmpConfig, "logins">, root: strin
  * written to the planner profile, and the mode incident. A routing write that fails is logged; every spawn's preflight
  * writes it again and refuses on a second failure.
  */
-export function ompLoginsBoot(d: { store: RunStore; cfg: Pick<OmpConfig, "logins" | "profile" | "gatewayUrl">; root: string; tmpDir: string }): void {
+export function ompLoginsBoot(d: { store: RunStore; cfg: Pick<OmpConfig, "logins" | "profile" | "gatewayUrl" | "gatewayProfile">; root: string; tmpDir: string }): void {
   reportStoreVerdict(d.store, checkPlannerStore(d.cfg, d.root, { force: true }));
   try { writePlannerRouting(d.root, d.tmpDir, d.cfg); } catch (e) {
     console.error(`[omp-logins] routing write failed: ${(e as NodeJS.ErrnoException).code ?? "unknown"}`);

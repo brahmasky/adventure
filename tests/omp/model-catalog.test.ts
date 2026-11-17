@@ -61,7 +61,7 @@ describe("readOmpCatalog — one bounded, session-less read that never throws", 
       const ci = calls[0]?.args.indexOf("--config") ?? -1;
       expect(ci).toBeGreaterThan(1); // the overlay: no telemetry or update checks for the catalog read either
       expect(calls[0]?.args[ci + 1]).toMatch(/omp-oneshot-config\.yml$/);
-      expect(calls[0]?.opts?.env?.HOUGE_OMP_GATEWAY_TOKEN).toBe("test-gateway-token-0123456789");
+      expect(calls[0]?.opts?.env?.HOUGE_OMP_GATEWAY_TOKEN).toBeUndefined(); // task 14: the token is read from the profile file, never an env
       expect(calls[0]?.opts?.timeout).toBe(CATALOG_TIMEOUT_MS);
       expect(calls[0]?.opts?.env?.TMPDIR).toBe(childTmpRoot());
       expect(Object.values(calls[0]?.opts?.env ?? {})).not.toContain("canary-cat-1");

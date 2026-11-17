@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { OMP_GATEWAY_TOKEN_ENV, OmpGatewayTokenMissing, gatewayTokenPath, isGatewayFailure, ompChildEnv, ompRoot, readGatewayToken, renderRoutingYml, writeOneShotConfigFile, writePlannerRouting } from "../../src/omp/omp-gateway.js";
+import { OMP_GATEWAY_TOKEN_ENV, OmpGatewayTokenMissing, gatewayTokenPath, isGatewayFailure, ompChildEnv, ompRoot, plannerTokenPath, readGatewayToken, renderRoutingYml, writeOneShotConfigFile, writePlannerRouting } from "../../src/omp/omp-gateway.js";
 import { HOUGE_CONFIG_YML } from "../../src/omp/omp-config-overlay.js";
 
 const cfg = { envPassthrough: [], logins: "gateway" as const, gatewayProfile: "houge-gateway", gatewayUrl: "http://127.0.0.1:18766", profile: "houge" };
@@ -20,8 +20,12 @@ describe("omp root", () => {
 });
 
 describe("gateway client token (ADR 0032 5.1 m)", () => {
-  it("is injected into every omp child env in gateway mode, so the planner reaches models without a login", () => {
-    expect(ompChildEnv(cfg, root("test-gateway-token-0123456789\n"))[OMP_GATEWAY_TOKEN_ENV]).toBe("test-gateway-token-0123456789");
+  // Task 14: any same-user process reads another's env (sysctl kern.procargs2), so no child env carries the token; omp reads it from a file.
+  it("is never in a child env, in any mode, yet a missing token still refuses the spawn", () => {
+    const r = root("test-gateway-token-0123456789\n");
+    expect(OMP_GATEWAY_TOKEN_ENV in ompChildEnv(cfg, r)).toBe(false);
+    expect(Object.values(ompChildEnv(cfg, r))).not.toContain("test-gateway-token-0123456789");
+    expect(() => ompChildEnv(cfg, root())).toThrow(OmpGatewayTokenMissing);
   });
   it("missing, empty or group/world-readable fails closed instead of sending the variable's name as the key", () => {
     expect(() => readGatewayToken(root(), cfg)).toThrow(OmpGatewayTokenMissing);
@@ -34,15 +38,48 @@ describe("gateway client token (ADR 0032 5.1 m)", () => {
 });
 
 describe("routing file", () => {
-  it("routes exactly the four providers through the gateway by env name, never a !command", () => {
-    const y = renderRoutingYml(cfg);
-    for (const p of ["anthropic", "openai-codex", "google-antigravity", "kimi-code"]) expect(y).toContain(`  ${p}:\n    transport: pi-native\n    baseUrl: http://127.0.0.1:18766\n    apiKey: HOUGE_OMP_GATEWAY_TOKEN\n`);
-    expect(y).not.toContain("!");
+  it("routes exactly the four providers through the gateway, the key read by omp from the profile token file (!cat), never an env name", () => {
+    const r = "/x/omp-root";
+    const y = renderRoutingYml(cfg, r);
+    const key = `!cat '${r}/profiles/houge/agent/houge-gateway.token'`;
+    for (const p of ["anthropic", "openai-codex", "google-antigravity", "kimi-code"]) expect(y).toContain(`  ${p}:\n    transport: pi-native\n    baseUrl: http://127.0.0.1:18766\n    apiKey: "${key}"\n`);
+    expect(y).not.toContain("HOUGE_OMP_GATEWAY_TOKEN");
+  });
+  it("refuses a token path a shell would read differently: a quote, a newline, $, backtick, ;", () => {
+    for (const bad of ["/a'b", "/a\nb", "/a$b", "/a`b", "/a;b", "/a\"b", "/a&b"]) expect(() => renderRoutingYml(cfg, bad), bad).toThrow(/token path/);
+    expect(() => renderRoutingYml(cfg, "/Users/a b/.omp-1_x")).not.toThrow();
+  });
+  it("writes the client token to a 0600 file in the planner profile, atomically and only when the bytes differ", () => {
+    const r = root("test-gateway-token-0123456789\n"); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    writePlannerRouting(r, tmp, cfg);
+    const tp = plannerTokenPath(r, cfg);
+    expect(tp).toBe(join(r, "profiles", "houge", "agent", "houge-gateway.token"));
+    expect(readFileSync(tp, "utf8")).toBe("test-gateway-token-0123456789"); // trimmed, no newline: what the gateway hashes
+    expect(statSync(tp).mode & 0o777).toBe(0o600);
+    expect(readdirSync(tmp)).toEqual([]);
+    const before = statSync(tp);
+    writePlannerRouting(r, tmp, cfg);
+    expect(statSync(tp).ino).toBe(before.ino);
+    writeFileSync(gatewayTokenPath(r, cfg), "rotated-gateway-token-9876543210", { mode: 0o600 });
+    writePlannerRouting(r, tmp, cfg);
+    expect(readFileSync(tp, "utf8")).toBe("rotated-gateway-token-9876543210");
+    chmodSync(tp, 0o644); // drifted mode is repaired too
+    writePlannerRouting(r, tmp, cfg);
+    expect(statSync(tp).mode & 0o777).toBe(0o600);
+  });
+  it("writes no routing when the token is missing, and local mode removes the token file with the routing", () => {
+    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    expect(() => writePlannerRouting(r, tmp, cfg)).toThrow(OmpGatewayTokenMissing);
+    expect(existsSync(join(r, "profiles", "houge", "agent", "models.yml"))).toBe(false);
+    const r2 = root("test-gateway-token-0123456789");
+    writePlannerRouting(r2, tmp, cfg);
+    writePlannerRouting(r2, tmp, { ...cfg, logins: "local" });
+    expect(existsSync(plannerTokenPath(r2, cfg))).toBe(false);
   });
   it("is renamed into the planner profile from a daemon-only temp dir, and removed in local mode", () => {
-    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const r = root("test-gateway-token-0123456789"); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
     const p = writePlannerRouting(r, tmp, cfg)!;
-    expect(readFileSync(p, "utf8")).toBe(renderRoutingYml(cfg));
+    expect(readFileSync(p, "utf8")).toBe(renderRoutingYml(cfg, r));
     expect(p.startsWith(join(r, "profiles", "houge", "agent"))).toBe(true);
     expect(readdirSync(tmp)).toEqual([]);
     expect(writePlannerRouting(r, tmp, { ...cfg, logins: "local" })).toBeNull();
@@ -50,12 +87,12 @@ describe("routing file", () => {
   });
   // Final review I4 b: a models.yml Houge did not write is the operator's. The routing write keeps it once, and the rollback gives it back.
   it("backs up a models.yml it did not write once (0600), never over a backup, and local restores it instead of deleting", () => {
-    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const r = root("test-gateway-token-0123456789"); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
     const dir = join(r, "profiles", "houge", "agent"); mkdirSync(dir, { recursive: true });
     const yml = join(dir, "models.yml"), bak = join(dir, "models.yml.pre-houge");
     writeFileSync(yml, "providers:\n  mine: {}\n");
     writePlannerRouting(r, tmp, cfg);
-    expect(readFileSync(yml, "utf8")).toBe(renderRoutingYml(cfg));
+    expect(readFileSync(yml, "utf8")).toBe(renderRoutingYml(cfg, r));
     expect(readFileSync(bak, "utf8")).toBe("providers:\n  mine: {}\n");
     expect(statSync(bak).mode & 0o777).toBe(0o600);
     writeFileSync(yml, "providers: {}\n"); // drifted again: the first backup stays the original
@@ -66,7 +103,7 @@ describe("routing file", () => {
     expect(existsSync(bak)).toBe(false);
   });
   it("its own routing file is never backed up, so a later url change cannot become a 'restore' of stale routing", () => {
-    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const r = root("test-gateway-token-0123456789"); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
     writePlannerRouting(r, tmp, cfg);
     writePlannerRouting(r, tmp, { ...cfg, gatewayUrl: "http://127.0.0.1:19999" });
     const dir = join(r, "profiles", "houge", "agent");
@@ -75,7 +112,7 @@ describe("routing file", () => {
     expect(existsSync(join(dir, "models.yml"))).toBe(false);
   });
   it("an unchanged config rewrites nothing, so a preflight does not churn the planner profile", () => {
-    const r = root(); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
+    const r = root("test-gateway-token-0123456789"); const tmp = mkdtempSync(join(tmpdir(), "daemon-tmp-"));
     const p = writePlannerRouting(r, tmp, cfg)!;
     const before = statSync(p);
     writePlannerRouting(r, tmp, cfg);

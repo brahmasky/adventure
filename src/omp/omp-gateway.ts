@@ -6,7 +6,7 @@ import { buildChildEnv } from "./child-env.js";
 import type { OmpConfig } from "./omp-config.js";
 import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 
-/** The env name omp reads the gateway client token from; the routing file names it, never holds the value (ADR 0032 5.1 m). */
+/** The env name no child ever carries (CHILD_ENV_NEVER): the token reaches omp from a profile file (`!cat`), never an env (ADR 0032 5.1 m, task 14). Kept to recognise a pre-task-14 routing file. */
 export const OMP_GATEWAY_TOKEN_ENV = "HOUGE_OMP_GATEWAY_TOKEN";
 export const GATEWAY_PROVIDERS = ["anthropic", "openai-codex", "google-antigravity", "kimi-code"] as const;
 
@@ -15,6 +15,10 @@ export const ompRoot = (env: NodeJS.ProcessEnv = process.env): string => env.HOU
 export const ompProfileDir = (root: string, profile: string): string => join(root, "profiles", profile);
 export const gatewayTokenPath = (root: string, cfg: Pick<OmpConfig, "gatewayProfile">): string =>
   join(ompProfileDir(root, cfg.gatewayProfile), "houge-client.token");
+
+/** Where omp reads the client token: a 0600 copy in the planner profile (read-allowed to the planner, denied to the model's gated read and shell.sb). Houge writes it with the routing. */
+export const plannerTokenPath = (root: string, cfg: Pick<OmpConfig, "profile">): string =>
+  join(ompProfileDir(root, cfg.profile), "agent", "houge-gateway.token");
 
 export class OmpGatewayTokenMissing extends Error {
   readonly code = "omp_gateway_token_missing";
@@ -52,16 +56,24 @@ export function readGatewayToken(root: string, cfg: Pick<OmpConfig, "gatewayProf
   return text;
 }
 
-/** The env for every omp child: the allowlist plus, outside `local`, the gateway client token. No default root: a caller must say which. */
+/**
+ * The env for every omp child: the allowlist only. The gateway client token is never in it (any same-user process reads
+ * another's env); omp reads it from the planner profile file. Outside `local` the token is still read here, so a
+ * missing or loose token file refuses the spawn and a rotation reaches the broker's redaction. No default root.
+ */
 export function ompChildEnv(cfg: Pick<OmpConfig, "envPassthrough" | "logins" | "gatewayProfile">, root: string): Record<string, string> {
-  const env = buildChildEnv(cfg.envPassthrough);
-  if (cfg.logins !== "local") env[OMP_GATEWAY_TOKEN_ENV] = readGatewayToken(root, cfg);
-  return env;
+  if (cfg.logins !== "local") readGatewayToken(root, cfg);
+  return buildChildEnv(cfg.envPassthrough);
 }
 
-/** models.yml routing the four providers to the gateway, key by env name (never a `!command`). */
-export function renderRoutingYml(cfg: Pick<OmpConfig, "gatewayUrl">): string {
-  const entries = GATEWAY_PROVIDERS.map((p) => `  ${p}:\n    transport: pi-native\n    baseUrl: ${cfg.gatewayUrl}\n    apiKey: ${OMP_GATEWAY_TOKEN_ENV}\n`);
+/** The token path is spliced into a shell command omp runs (`!cat '<path>'`): only plain path characters, no quote or shell syntax. */
+const SAFE_TOKEN_PATH = /^[A-Za-z0-9._/ -]+$/;
+
+/** models.yml routing the four providers to the gateway; omp reads the key itself with `!cat` of the profile token file (config value, cached per process). */
+export function renderRoutingYml(cfg: Pick<OmpConfig, "gatewayUrl" | "profile">, root: string): string {
+  const tokenFile = plannerTokenPath(root, cfg);
+  if (!SAFE_TOKEN_PATH.test(tokenFile)) throw new Error("gateway token path has a character a shell would read differently");
+  const entries = GATEWAY_PROVIDERS.map((p) => `  ${p}:\n    transport: pi-native\n    baseUrl: ${cfg.gatewayUrl}\n    apiKey: "!cat '${tokenFile}'"\n`);
   return `providers:\n${entries.join("")}`;
 }
 
@@ -79,23 +91,35 @@ function readOrNull(path: string): string | null {
 }
 
 /** True for a routing file Houge wrote (every provider keyed by the env name); anything else is the operator's. */
-const isHougeRouting = (text: string): boolean => text.includes(`apiKey: ${OMP_GATEWAY_TOKEN_ENV}`);
+const isHougeRouting = (text: string): boolean => text.includes(`apiKey: ${OMP_GATEWAY_TOKEN_ENV}`) || text.includes("houge-gateway.token'");
+
+/** Keeps the planner profile's token file equal to the gateway client token: created if absent, replaced atomically (0600) only when bytes or mode differ. Never logs the value. */
+function syncPlannerToken(root: string, tmpDir: string, cfg: Pick<OmpConfig, "gatewayProfile" | "profile">): void {
+  const token = readGatewayToken(root, cfg);
+  const target = plannerTokenPath(root, cfg);
+  let modeOk = false;
+  try { modeOk = (statSync(target).mode & 0o777) === 0o600; } catch { /* absent: written below */ }
+  if (modeOk && readOrNull(target) === token) return;
+  atomicWrite(tmpDir, target, token);
+}
 
 /**
- * Renders the planner profile's routing file from the daemon temp root (both profiles deny it), or in `local` puts the
+ * Renders the planner profile's routing file and its token file from the daemon temp root (both profiles deny it), or in `local` puts the
  * operator's original back. Unchanged bytes write nothing. A models.yml Houge did not write is kept once, 0600, as
  * `models.yml.pre-houge` before the first overwrite; `local` restores it instead of deleting (final review I4 b).
  */
-export function writePlannerRouting(root: string, tmpDir: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "profile">): string | null {
+export function writePlannerRouting(root: string, tmpDir: string, cfg: Pick<OmpConfig, "logins" | "gatewayUrl" | "profile" | "gatewayProfile">): string | null {
   const target = join(ompProfileDir(root, cfg.profile), "agent", "models.yml");
   const backup = `${target}.pre-houge`;
   if (cfg.logins === "local") {
+    rmSync(plannerTokenPath(root, cfg), { force: true });
     const original = readOrNull(backup);
     if (original === null) rmSync(target, { force: true });
     else { atomicWrite(tmpDir, target, original); rmSync(backup, { force: true }); }
     return null;
   }
-  const text = renderRoutingYml(cfg);
+  const text = renderRoutingYml(cfg, root);
+  syncPlannerToken(root, tmpDir, cfg); // the key file first: a routing file never exists without it
   const current = readOrNull(target);
   if (current === text) return target;
   if (current !== null && !isHougeRouting(current) && readOrNull(backup) === null) atomicWrite(tmpDir, backup, current);

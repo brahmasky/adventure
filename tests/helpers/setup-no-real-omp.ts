@@ -47,7 +47,7 @@ function hougeWrittenSnapshot(root: string): string[] {
   try { profiles = readdirSync(profilesDir).sort(); } catch { /* no profiles dir: empty snapshot */ }
   for (const profile of profiles) {
     out.push(`profile:${profile}`);
-    for (const rel of [join("agent", "models.yml"), "houge-client.token", "clients.json"]) {
+    for (const rel of [join("agent", "models.yml"), join("agent", "houge-gateway.token"), "houge-client.token", "clients.json"]) {
       const file = join(profilesDir, profile, rel);
       let digest = "absent";
       try { digest = createHash("sha256").update(readFileSync(file)).digest("hex"); } catch { /* absent or unreadable */ }

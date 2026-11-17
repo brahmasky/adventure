@@ -97,7 +97,7 @@ describe("PlannerSupervisor preflight — planner store and gateway routing (ADR
     mkdirSync(join(data, ".omp", "profiles", "houge", "agent"), { recursive: true });
     writeFileSync(modelsYml(data), "providers: {}\n"); // drifted: the spawn's preflight overwrites it
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
-    expect(readFileSync(modelsYml(data), "utf8")).toBe(renderRoutingYml(resolveOmpConfig({})));
+    expect(readFileSync(modelsYml(data), "utf8")).toBe(renderRoutingYml(resolveOmpConfig({}), join(data, ".omp")));
     expect(statSync(modelsYml(data)).mode & 0o777).toBe(0o600);
 
     const local = harness(fakeSession(), { HOUGE_OMP_LOGINS: "local" }, { skipPreflightForTest: true });

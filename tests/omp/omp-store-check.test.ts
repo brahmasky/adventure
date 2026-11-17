@@ -41,6 +41,12 @@ describe("countStoreCredentials", () => {
 });
 
 describe("checkPlannerStore", () => {
+  // Task 14: the gateway client token file sits in the planner's agent dir; it is Houge's own copy, not a login, and not a purge target.
+  it("passes with the gateway token file beside an empty agent.db: it is not a login", () => {
+    makeDb();
+    writeFileSync(join(root, "profiles", "houge", "agent", "houge-gateway.token"), "client-token-0123456789", { mode: 0o600 });
+    expect(checkPlannerStore(gateway, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } });
+  });
   it("passes with no file", () => { expect(checkPlannerStore(gateway, root, { force: true })).toEqual({ ok: true, count: { rows: 0, mcpOauth: 0 } }); });
   it("passes with an empty table", () => { makeDb(); expect(checkPlannerStore(gateway, root, { force: true }).ok).toBe(true); });
   it("refuses a soft-deleted row: it still holds the token", () => {

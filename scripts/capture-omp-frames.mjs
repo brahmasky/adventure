@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolveOmpConfig } from "../dist/omp/omp-config.js";
 import { ompChildEnv, ompRoot } from "../dist/omp/omp-gateway.js";
 
-const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env plus the gateway client token
+const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env only: omp reads the gateway client token from the planner profile file (task 14)
 
 const OUT = new URL("../tests/fixtures/omp-frames/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
