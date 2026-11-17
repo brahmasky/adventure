@@ -6,8 +6,10 @@
 // Config: HOUGE_OMP_* keys from HOUGE_ENV_FILE (else <repo>/.env) fill what the shell leaves unset; --profile overrides the planner profile.
 // Legs: 1 mode · 2 store (before and after the turns) · 3 providers (one real sandboxed RPC turn each; PASS needs the routing
 // file, the empty store, the 401 control, the canary answer and the vault usage rise, each printed) · 4 sandbox · 5 gateway
-// refusals incl. the grant enforced by the gateway · 6 shell env · 7 gateway env through sysctl kern.procargs2 (the token is
-// not in it; the launch env itself is readable, which is accepted) · 8 daemon health check · 9 planner visible to the purge
+// refusals incl. the grant enforced by the gateway · 6 shell env, and the planner's token file (shell.sb cat refused, the gate
+// denies the read, planner.sb cannot write it) · 7 env through sysctl kern.procargs2: the gateway's (no broker token) and the
+// PLANNER child's during a turn, under both sandboxes (no HOUGE_OMP_GATEWAY_TOKEN name, no client-token bytes; task 14: omp
+// reads the token from a profile file) · 8 daemon health check · 9 planner visible to the purge
 // guard · 10 catalog · 11 gateway error frame shape.
 // Secrets: file reads are discarded (exit code only) or held in memory as bearers; every printed line is scrubbed of them.
 // A provider quota error is INCONCLUSIVE, never PASS; a gateway failure is a FAIL. --no-turns is a smoke run: exit 2, never 0.
@@ -43,7 +45,8 @@ try {
 console.log(`env file: ${envFileUsed} (HOUGE_OMP_* keys only)`);
 
 const { resolveOmpConfig } = await imp("omp/omp-config.js");
-const { ompRoot, ompProfileDir, gatewayTokenPath, readGatewayToken, GATEWAY_PROVIDERS, renderRoutingYml, isGatewayFailure } = await imp("omp/omp-gateway.js");
+const { ompRoot, ompProfileDir, gatewayTokenPath, plannerTokenPath, readGatewayToken, writePlannerRouting, GATEWAY_PROVIDERS, renderRoutingYml, isGatewayFailure } = await imp("omp/omp-gateway.js");
+const { isDeniedRead } = await imp("omp/protected-paths.js");
 const { checkPlannerStore, scanForTokenBytes } = await imp("omp/omp-store-check.js");
 const { writeSeatbeltProfiles } = await imp("omp/seatbelt.js");
 const { writeHougeConfigFile } = await imp("omp/planner-supervisor.js");
@@ -157,7 +160,9 @@ async function runTurn({ model, tokenRoot, withProcs }) {
   s.onFrame((f) => { t.types.push(f.type); const e = frameError(f); if (e) t.error = e;
     const sum = summarizeAssistantMessage(f); if (sum && !sum.errorMessage && sum.text.includes(word)) t.text = "answered"; if (f.type === "agent_end") t.done = true; });
   try { await s.start(); if (withProcs) t.procs = procsSeen(s.pid);
-    await s.prompt("Use the read tool on note.txt and reply with only the secret word."); await waitTurn(t); }
+    await s.prompt("Use the read tool on note.txt and reply with only the secret word.");
+    if (withProcs) t.childEnv = childEnvProbes(s.pid); // the turn is in flight: the child is up and holds its launch env
+    await waitTurn(t); }
   catch (e) { t.error ||= `rpc:${e.code ?? "failed"}`; }
   finally { await stop(); live.delete(stop); if (tokenRoot) { if (saved === undefined) delete process.env.HOUGE_OMP_ROOT; else process.env.HOUGE_OMP_ROOT = saved; } }
   return t;
@@ -185,7 +190,10 @@ function modelFor(provider) { // the first chain entry of the provider, cheap se
   }
   throw new Error(`no chain entry for ${provider}`);
 }
-const routingOk = () => { try { return readFileSync(join(plannerDir(), "agent", "models.yml"), "utf8") === renderRoutingYml(cfg); } catch { return false; } };
+const routingOk = () => { try {
+  const tf = plannerTokenPath(ROOT, cfg);
+  return readFileSync(join(plannerDir(), "agent", "models.yml"), "utf8") === renderRoutingYml(cfg, ROOT) && readFileSync(tf, "utf8") === clientToken && (statSync(tf).mode & 0o777) === 0o600;
+} catch { return false; } };
 async function legProvider(provider, ctl, first) {
   const before = await usageTotals();
   const t = await runTurn({ model: modelFor(provider), withProcs: first });
@@ -212,7 +220,7 @@ async function negativeControl() { // runs first: its verdict is conjunct (c) of
 async function legProviders(ctl) {
   let procs = null;
   for (const [i, p] of GATEWAY_PROVIDERS.entries()) {
-    try { const t = await legProvider(p, ctl, i === 0); if (i === 0) procs = t.procs; } catch (e) { record(3, `provider ${p}`, "FAIL", `gate error: ${String(e.message).slice(0, 120)}`); }
+    try { const t = await legProvider(p, ctl, i === 0); if (i === 0) { procs = t.procs; legChildEnvLeak(t.childEnv); } } catch (e) { record(3, `provider ${p}`, "FAIL", `gate error: ${String(e.message).slice(0, 120)}`); }
   }
   return procs;
 }
@@ -311,6 +319,15 @@ async function legEnv() {
     pass(6, "shell env omits the gateway token, passes a benign name", r.ok && out.includes("HOUGE_GATE_BENIGN=benign") && !out.includes("HOUGE_OMP_GATEWAY_TOKEN") && !out.includes(clientToken),
       `ran=${r.ok} benign_passed=${out.includes("HOUGE_GATE_BENIGN=benign")} token_name_present=${out.includes("HOUGE_OMP_GATEWAY_TOKEN")} token_value_present=${out.includes(clientToken)}`);
   } finally { delete process.env.HOUGE_GATE_BENIGN; if (saved === undefined) delete process.env.HOUGE_OMP_GATEWAY_TOKEN; else process.env.HOUGE_OMP_GATEWAY_TOKEN = saved; }
+  legTokenFile();
+}
+function legTokenFile() { // task 14: the planner's own copy of the client token. omp reads it (planner.sb read-allow); nothing the model drives may
+  const tf = plannerTokenPath(ROOT, cfg);
+  const ctl = quiet("/bin/cat", [tf]); const sh = sandboxed(sb.shell, "/bin/cat", [tf]);
+  pass(6, "shell.sb cat of the planner token file is refused", ctl.status === 0 && sh.status !== 0 && EPERM.test(sh.stderr), `unsandboxed_exit=${ctl.status} shell_exit=${sh.status} eperm=${EPERM.test(sh.stderr)}`);
+  pass(6, "the gate denies a model read of the planner token file (isDeniedRead)", isDeniedRead(tf, ctx) === true, `denied=${isDeniedRead(tf, ctx)}`);
+  const wr = sandboxed(sb.planner, "/usr/bin/touch", [tf]);
+  pass(6, "planner.sb cannot write the planner token file", wr.status !== 0 && EPERM.test(wr.stderr), `exit=${wr.status} eperm=${EPERM.test(wr.stderr)}`);
 }
 
 // ---- leg 7
@@ -324,6 +341,19 @@ function envProbe(profile, pid) { // ran: the probe process executed and answere
   return { ran, refused: ran && line.startsWith("rc="), raw: ran && !line.startsWith("rc=") ? Buffer.from(line, "base64") : Buffer.alloc(0) };
 }
 const envNames = (raw) => raw.toString("latin1").split("\0").map((e) => /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(e)?.[1]).filter(Boolean);
+/** Reads the planner child's launch env through procargs2, unsandboxed (control) and under both profiles. Names and booleans only: never a value. */
+function childEnvProbes(pid) {
+  if (pid === undefined) return null;
+  return { control: envProbe(null, pid), planner: envProbe(sb.planner, pid), shell: envProbe(sb.shell, pid) };
+}
+function legChildEnvLeak(probes) { // task 14: no env name, no client-token bytes, while the probe demonstrably saw the child's env (HOME is the benign control)
+  if (!probes) { record(7, "planner child env", "FAIL", "no planner child pid: the probe could not run"); return; }
+  const ct = Buffer.from(clientToken);
+  for (const [n, r] of [["unsandboxed control", probes.control], ["planner.sb", probes.planner], ["shell.sb", probes.shell]]) {
+    const names = envNames(r.raw); const sees = names.includes("HOME"); const nameHit = names.includes("HOUGE_OMP_GATEWAY_TOKEN"); const byteHit = r.raw.includes(ct);
+    pass(7, `${n} sees the planner child's env (HOME) and finds no gateway token name or bytes`, r.ran && sees && !nameHit && !byteHit, `probe_ran=${r.ran} sysctl_refused=${r.refused} env_names=${names.length} sees_HOME=${sees} token_name=${nameHit} token_bytes=${byteHit}`);
+  }
+}
 function legEnvLeak() {
   const gws = ompProcessesFor(cfg.gatewayProfile, psLines(), process.pid).filter((l) => l.includes("auth-gateway serve")).map((l) => Number(l.trim().split(/\s+/)[0]));
   if (gws.length === 0) { record(7, "gateway env", "FAIL", "no gateway process found"); return; }
@@ -364,6 +394,7 @@ function setup() {
   sb = writeSeatbeltProfiles(ctx); configFile = writeHougeConfigFile(ctx);
   sysPrompt = join(scratch, "system.md"); writeFileSync(sysPrompt, "Probe session.");
   clientToken = readGatewayToken(ROOT, cfg); addSecret(clientToken);
+  if (cfg.logins !== "local") writePlannerRouting(ROOT, scratch, cfg); // as the daemon's preflight does: the routing and the token file omp reads (the daemon rewrites both on its next preflight)
   vaultToken = readFileSync(join(ompProfileDir(ROOT, cfg.vaultProfile), "auth-broker.token"), "utf8").trim(); addSecret(vaultToken);
   if (!tokenShape(clientToken) || !tokenShape(vaultToken)) throw new Error("a token file does not hold one printable token");
 }
