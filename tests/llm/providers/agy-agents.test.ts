@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -77,7 +77,15 @@ describe("agy argv and prompt", () => {
 describe("agy home, binary and media line", () => {
   it("reads HOUGE_AGY_HOME from the injected env first, never the real home when the suite sets one", () => {
     expect(agyHome({ HOUGE_AGY_HOME: "/x" })).toBe("/x");
-    expect(agyHome({})).toBe(process.env.HOUGE_AGY_HOME ?? agyHome());
+    const suite = process.env.HOUGE_AGY_HOME;
+    expect(suite).toBeTruthy();
+    expect(agyHome({})).toBe(suite);
+    delete process.env.HOUGE_AGY_HOME;
+    try {
+      expect(agyHome({})).toBe(homedir());
+    } finally {
+      process.env.HOUGE_AGY_HOME = suite;
+    }
   });
 
   it("agyBinary defaults to agy", () => {
@@ -99,6 +107,19 @@ describe("agy home, binary and media line", () => {
     expect(resolveAgyBinary({ HOUGE_AGY_BIN: plain })).toBeNull();
     expect(resolveAgyBinary({ PATH: `${a}:${b}` })).toBe(exe);
     expect(resolveAgyBinary({ PATH: a })).toBeNull();
+  });
+
+  it("treats an empty HOUGE_AGY_BIN as unset and skips a directory named agy on PATH", () => {
+    const a = tmp();
+    const b = tmp();
+    mkdirSync(path.join(a, "agy"));
+    const exe = path.join(b, "agy");
+    writeFileSync(exe, "#!/bin/sh\n");
+    chmodSync(exe, 0o755);
+    expect(agyBinary({ HOUGE_AGY_BIN: "" })).toBe("agy");
+    expect(resolveAgyBinary({ HOUGE_AGY_BIN: "", PATH: `${a}:${b}` })).toBe(exe);
+    expect(resolveAgyBinary({ HOUGE_AGY_BIN: "", PATH: a })).toBeNull();
+    expect(resolveAgyBinary({ HOUGE_AGY_BIN: a })).toBeNull();
   });
 
   it("names audio vs image and only the basename", () => {

@@ -2,7 +2,7 @@
 // agentic, so what a call may do is fixed by the agent file it is started with (`houge-text`: no
 // tool; `houge-media`: `view_file` only), never by the prompt. The texts below are the containment
 // surface: a test pins their sha256, so changing one changes the test in the same commit.
-import { accessSync, constants, mkdirSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -84,11 +84,13 @@ export function mediaReadLine(file: string): string {
 }
 
 export function agyBinary(env: NodeJS.ProcessEnv = process.env): string {
-  return env.HOUGE_AGY_BIN ?? "agy";
+  const bin = env.HOUGE_AGY_BIN;
+  return bin === undefined || bin.trim() === "" ? "agy" : bin;
 }
 
 function isExecutable(file: string): boolean {
   try {
+    if (!statSync(file).isFile()) return false;
     accessSync(file, constants.X_OK);
     return true;
   } catch {
