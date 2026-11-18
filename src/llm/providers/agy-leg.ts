@@ -16,23 +16,8 @@ import {
   type AgyAgentName
 } from "./agy-agents.js";
 import { AGY_BREACH, AGY_SETTINGS, checkAgySettings, dropAgyConversation, type AgyLegDeps } from "./agy-guard.js";
-import { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT } from "./agy-cli.js";
-import { createStreamJudge, type StreamOutcome } from "./agy-stream.js";
-
-/**
- * Error markers that mean "this leg cannot serve right now" rather than "this request failed": a retired
- * model pin and auth walls. Diagnostic, not control flow.
- */
-export const UNAVAILABLE_MARKERS = [
-  "invalid model selection",
-  "not logged in",
-  "please log in",
-  "/login",
-  "no api key",
-  "unauthenticated",
-  "sign in",
-  "authentication failed"
-];
+import { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS } from "./agy-constants.js";
+export { UNAVAILABLE_MARKERS };import { createStreamJudge, type StreamOutcome } from "./agy-stream.js";
 
 const ERROR_MAX = 200;
 
@@ -80,7 +65,11 @@ function classify(res: StreamSpawnResult, out: StreamOutcome, agent: AgyAgentNam
     return { kind: "containment", error: `agy containment breach: ${out.breach.offender}` };
   }
   if (res.ended === "timeout") return { kind: "timeout", error: "agy timed out" };
-  if (out.status !== undefined && out.status !== "SUCCESS") return classifyTerminal(out.errorText ?? "");
+  if (out.status !== undefined && out.status !== "SUCCESS") {
+    return out.toolSteps > 0
+      ? { kind: "other", error: `agy status ${out.status} after a tool step` }
+      : classifyTerminal(out.errorText ?? "");
+  }
   if (!out.sawResult) {
     return hasMarker(res.stderrExcerpt)
       ? { kind: "auth", error: `agy not signed in: ${res.stderrExcerpt}` }

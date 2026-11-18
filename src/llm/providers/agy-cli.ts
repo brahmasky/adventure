@@ -22,15 +22,12 @@ import type { LlmProvider, LlmRequest, LlmResult } from "../types.js";
 import { normalizeAgyUsage } from "../../run/llm-usage.js";
 import { buildChildEnv, defaultSpawnImpl, type SpawnImpl, type SpawnResult } from "../../omp/child-env.js";
 import { mediaReadLine } from "./agy-agents.js";
-import { UNAVAILABLE_MARKERS } from "./agy-leg.js";
+import { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS } from "./agy-constants.js";
 import { invalidateAgyVoiceModel, resolveAgyVoiceModel } from "./agy-models.js";
 
 export const AGY_DEFAULT_TIMEOUT_MS = 60_000;
-export const AGY_DEFAULT_MAX_BYTES = 262_144; // 256 KB — a general model won't over-produce; ample for prose.
-export { UNAVAILABLE_MARKERS };
+export { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS };
 export const AGY_BINARY = "agy";
-/** The audit label when no model was passed and agy chose its own default (the listing failed). */
-export const AGY_OWN_DEFAULT = "agy-default";
 
 /** Cap on provider-supplied error text echoed into `LlmResult.error` — bounded, single line. */
 export const ERROR_EXCERPT_MAX = 200;
@@ -79,9 +76,6 @@ function deniedActionNames(raw: unknown): string[] {
     )
     .filter((name) => name.length > 0);
 }
-
-/** agy is never run with a cwd inside a git repo (round 2 N1): code-owned refusal, the chain treats it as unavailable. */
-export const AGY_GIT_CWD_REFUSED = "agy refused: its working directory is inside a git repository";
 
 export interface AgyCliProviderConfig {
   model?: string;

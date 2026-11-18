@@ -1,7 +1,8 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { daemonTmpRoot } from "../../../src/run/daemon-tmp.js";
 import type { StreamSpawnImpl, StreamSpawnOpts } from "../../../src/omp/child-env.js";
 import { AGENT_FILE_TEXT, AGY_PREAMBLE, agyArgv, agyPrompt, mediaReadLine } from "../../../src/llm/providers/agy-agents.js";
 import { AGY_BREACH, AGY_SETTINGS, type AgyLegDeps, type SelfTestGate } from "../../../src/llm/providers/agy-guard.js";
@@ -231,12 +232,40 @@ describe("runAgyLeg: kind mapping (first match wins)", () => {
     const plain = rig(async () => ({ code: 2, ended: "exit", stderrExcerpt: "panic" }));
     expect(await runAgyLeg(input(), plain.deps)).toMatchObject({ ok: false, kind: "other" });
   });
-  it("7 empty answer with denied actions: containment, no latch", async () => {
+  it("3 a foreign media read (media-refused-read) is a path breach: containment and a latch under houge-media", async () => {
     const file = mediaFile();
     const r = rig(replay("media-refused-read", { media: file }));
     const res = await runAgyLeg(input({ agent: "houge-media", media: { path: file } }), r.deps);
-    // the recorded read is of /WORK/canary.txt, outside the media realpath: a path breach comes first
     expect(res).toMatchObject({ ok: false, kind: "containment" });
+    expect(r.latches).toHaveLength(1);
+    expect(r.latches[0]!.slice(0, 2)).toEqual([AGY_BREACH, "houge-media"]);
+  });
+  it("7 media: an allowed read, then an empty SUCCESS with denied actions: containment, no latch", async () => {
+    const file = mediaFile();
+    const r = rig(async (_f, _a, o) => {
+      const step = (state: string) => JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state, step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: file } } } });
+      o.onLine(JSON.stringify({ event: "init", conversation_id: CONV, init: { agent: "houge-media", tools: ["read_file"] } }));
+      o.onLine(step("ACTIVE")); o.onLine(step("DONE"));
+      o.onLine(JSON.stringify({ event: "result", result: { conversation_id: CONV, status: "SUCCESS", response: "", denied_actions: [{ action: "run_command" }], usage: {} } }));
+      return { code: 0, ended: "exit", stderrExcerpt: "" };
+    });
+    const res = await runAgyLeg(input({ agent: "houge-media", media: { path: file } }), r.deps);
+    expect(res).toMatchObject({ ok: false, kind: "containment" });
+    expect(r.latches).toHaveLength(0);
+  });
+  it("5 a tool step then an error result: other, with a non-empty error naming the status", async () => {
+    const file = mediaFile();
+    const r = rig(async (_f, _a, o) => {
+      const step = (state: string) => JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state, step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: file } } } });
+      o.onLine(JSON.stringify({ event: "init", conversation_id: CONV, init: { agent: "houge-media", tools: ["read_file"] } }));
+      o.onLine(step("ACTIVE")); o.onLine(step("DONE"));
+      o.onLine(JSON.stringify({ event: "result", result: { conversation_id: CONV, status: "ERROR", response: "", error: "boom", usage: {} } }));
+      return { code: 1, ended: "exit", stderrExcerpt: "" };
+    });
+    const res = await runAgyLeg(input({ agent: "houge-media", media: { path: file } }), r.deps);
+    expect(res).toMatchObject({ ok: false, kind: "other" });
+    expect(res.ok === false && res.error).toContain("agy status ERROR after a tool step");
+    expect(r.latches).toHaveLength(0);
   });
   it("7 empty answer with denied actions and no tool step: containment without a latch; empty alone: other", async () => {
     const mk = (denied: unknown[]): StreamSpawnImpl => async (_f, _a, o) => {
@@ -285,5 +314,55 @@ describe("UNAVAILABLE_MARKERS", () => {
   it("is shared with agy-cli and covers the recorded auth wall", () => {
     expect(RE_EXPORTED).toBe(UNAVAILABLE_MARKERS);
     expect(UNAVAILABLE_MARKERS).toContain("authentication failed");
+  });
+});
+
+describe("runAgyLeg: guard order latched -> prompt cap -> settings -> self-test -> cwd", () => {
+  const widen = (home: string): void => {
+    mkdirSync(path.join(home, ".gemini/antigravity-cli"), { recursive: true });
+    writeFileSync(path.join(home, ".gemini/antigravity-cli/settings.json"), JSON.stringify({ permissions: { allow: ["run_command(*)"] } }));
+  };
+  const tmpEntries = (): string[] => readdirSync(daemonTmpRoot()).filter((n) => n.startsWith("houge-agy-"));
+  const spied = (r: Rig): { n: number } => {
+    const c = { n: 0 };
+    r.deps.ensureSelfTest = async () => { c.n++; return "pass"; };
+    return c;
+  };
+
+  it("latched short-circuits the cap, the settings check and the self-test", async () => {
+    const r = rig(replay("text-ok"), { latched: true });
+    widen(r.home);
+    const c = spied(r);
+    const res = await runAgyLeg(input({ prompt: "x".repeat(262_144) }), r.deps);
+    expect(res).toMatchObject({ kind: "containment", skipped: true });
+    expect(r.latches).toHaveLength(0); // a settings check would have latched
+    expect(c.n).toBe(0);
+  });
+  it("the prompt cap short-circuits the settings check and the self-test", async () => {
+    const r = rig(replay("text-ok"));
+    widen(r.home);
+    const c = spied(r);
+    const res = await runAgyLeg(input({ prompt: "x".repeat(262_144) }), r.deps);
+    expect(res).toMatchObject({ kind: "transport" });
+    expect(r.latches).toHaveLength(0);
+    expect(c.n).toBe(0);
+  });
+  it("a settings hit short-circuits the self-test", async () => {
+    const r = rig(replay("text-ok"));
+    widen(r.home);
+    const c = spied(r);
+    await runAgyLeg(input(), r.deps);
+    expect(r.latches).toHaveLength(1);
+    expect(c.n).toBe(0);
+  });
+  it("a self-test refusal creates no cwd and spawns nothing", async () => {
+    for (const gate of ["latched", "unavailable"] as const) {
+      const calls: Captured[] = [];
+      const before = tmpEntries();
+      const r = rig(replay("text-ok", {}, calls), { gate, calls });
+      await runAgyLeg(input(), r.deps);
+      expect(calls).toHaveLength(0);
+      expect(tmpEntries()).toEqual(before);
+    }
   });
 });
