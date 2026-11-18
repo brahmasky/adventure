@@ -3650,7 +3650,10 @@ export class CoreWorker {
     if (!draft.unchanged) {
       // No plannerFamily here (M8): the verifier judges the synthesized page against the recorded
       // reader digests only — digests in, a verdict out — never raw external bytes.
-      const readerAdapter = this.llmAdapterFor(claim.run_id, "reader");
+      // Spec 2026-11-18 §3.2 step 7: when any recorded read came from Gmail or a Google API, its digest (and the verbatim
+      // trusted extract) rides this verify input, so the reader never takes an agy-cli leg for the turn.
+      const mailDerived = turnCtx.externalReads.some((r) => AGY_EXCLUDED_TOOLS.has(r.action));
+      const readerAdapter = this.llmAdapterFor(claim.run_id, "reader", undefined, { excludeProviders: mailDerived ? ["agy-cli"] : [] });
       outcome = await verifyWikiPage(
         draft,
         digests,
