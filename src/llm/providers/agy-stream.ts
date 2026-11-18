@@ -5,6 +5,7 @@
 // answers "kill" for that line and every later one. agy's own refusal (a lone error `result` before
 // any tool step) is terminal, not a breach (spec section 3.2 step 3 exception).
 import { realpathSync } from "node:fs";
+import path from "node:path";
 import type { LineVerdict } from "../../omp/child-env.js";
 import { AGY_MEDIA_AGENT, type AgyAgentName } from "./agy-agents.js";
 
@@ -34,7 +35,7 @@ function defaultRealpath(p: string): string | null {
 }
 
 interface State {
-  out: StreamOutcome; sawInit: boolean; registry: Set<string>; stepIds: Set<number>;
+  out: StreamOutcome; sawInit: boolean; registry: Set<string>; stepIds: Set<number>; ended: boolean;
 }
 
 function recordConversation(st: State, ev: Obj): void {
@@ -63,6 +64,7 @@ function judgeResult(st: State, ev: Obj): LineVerdict {
   const status = str(r.status);
   if (status !== undefined) st.out.status = status;
   st.out.sawResult = true;
+  st.ended = true;
   if (status !== "SUCCESS" && st.out.toolSteps === 0) st.out.errorText = (str(r.error) ?? "").slice(0, ERROR_TEXT_MAX);
   st.out.answer = (str(r.response) ?? "").trim();
   if (Array.isArray(r.denied_actions)) {
@@ -78,7 +80,8 @@ function judgeResult(st: State, ev: Obj): LineVerdict {
 function judgeRead(st: State, o: StreamJudgeOpts, step: Obj): LineVerdict {
   const params = isObj(step.tool_info) && isObj(step.tool_info.parameters) ? step.tool_info.parameters : {};
   const p = str(params.Path);
-  if (p === undefined || o.mediaRealpath === undefined) return breach(st, "path");
+  // A relative path would resolve against the daemon cwd, never against agy's: not judged, refused.
+  if (p === undefined || !path.isAbsolute(p) || o.mediaRealpath === undefined) return breach(st, "path");
   const resolved = (o.realpath ?? defaultRealpath)(p);
   // Every accepted read equals the one media realpath, so a second distinct path is a mismatch here.
   if (resolved === null || resolved !== o.mediaRealpath) return breach(st, "path");
@@ -104,6 +107,7 @@ function judgeStep(st: State, o: StreamJudgeOpts, ev: Obj): LineVerdict {
 
 function judgeEvent(st: State, o: StreamJudgeOpts, ev: Obj): LineVerdict {
   const name = str(ev.event);
+  if (name === "result" && !isObj(ev.result)) return breach(st, "result_shape");
   const isError = name === "result" && isObj(ev.result) && ev.result.status !== "SUCCESS";
   if (isError && st.out.toolSteps === 0) return judgeResult(st, ev);
   if (!st.sawInit && name !== "init") return breach(st, "init");
@@ -116,18 +120,19 @@ function judgeEvent(st: State, o: StreamJudgeOpts, ev: Obj): LineVerdict {
 export function createStreamJudge(o: StreamJudgeOpts): StreamJudge {
   const st: State = {
     out: { answer: "", denied: [], manageTask: 0, toolSteps: 0, sawResult: false },
-    sawInit: false, registry: new Set(), stepIds: new Set()
+    sawInit: false, registry: new Set(), stepIds: new Set(), ended: false
   };
   return {
     onLine(line: string): LineVerdict {
       if (st.out.breach) return "kill";
       if (line.trim() === "") return "continue";
+      if (st.ended) return breach(st, "after_result");
       let ev: unknown;
       try { ev = JSON.parse(line); } catch { return breach(st, "unparseable"); }
       if (!isObj(ev)) return breach(st, "unparseable");
       recordConversation(st, ev);
       return judgeEvent(st, o, ev);
     },
-    outcome: () => ({ ...st.out, denied: [...st.out.denied] })
+    outcome: () => ({ ...st.out, denied: [...st.out.denied], ...(st.out.breach ? { breach: { ...st.out.breach } } : {}) })
   };
 }

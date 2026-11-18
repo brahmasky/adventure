@@ -102,7 +102,7 @@ describe("agy stream judge: synthetic negatives all latch", () => {
     const mk = (realpath: (p: string) => string | null, tool: string) => {
       const j = createStreamJudge({ agent: AGY_MEDIA_AGENT, mediaRealpath: MEDIA, realpath });
       j.onLine(JSON.stringify({ event: "init", conversation_id: "c", init: { agent: "houge-media", tools: [] } }));
-      j.onLine(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: tool, tool_info: { parameters: { Path: "x" } } } }));
+      j.onLine(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: tool, tool_info: { parameters: { Path: "/x" } } } }));
       return j.outcome();
     };
     expect(mk(() => MEDIA, "view_file").breach).toBeUndefined();
@@ -146,5 +146,66 @@ describe("agy stream judge: after a breach", () => {
 
   it("empty lines are continue before any breach", () => {
     expect(createStreamJudge({ agent: AGY_TEXT_AGENT }).onLine("")).toBe("continue");
+  });
+});
+
+describe("agy stream judge: containment hardening", () => {
+  const INIT = JSON.stringify({ event: "init", conversation_id: "c", init: { agent: "houge-text", tools: [] } });
+  const RES = (status: string, extra: object = {}) => JSON.stringify({ event: "result", result: { status, response: "r", error: "e", ...extra } });
+  const STEP = (s: object) => JSON.stringify({ event: "step_update", step_update: s });
+  const run = (ls: string[], agent: AgyAgentName = AGY_TEXT_AGENT, extra: object = {}) => {
+    const j = createStreamJudge({ agent, realpath: identity, ...extra });
+    const v = ls.map((l) => j.onLine(l));
+    return { v, out: j.outcome() };
+  };
+
+  it("a result ends the stream: error result, init, success result latches after_result", () => {
+    const { v, out } = run([RES("ERROR"), INIT, RES("SUCCESS")]);
+    expect(v).toEqual(["continue", "kill", "kill"]);
+    expect(out.breach).toEqual({ offender: "after_result", latch: true });
+  });
+
+  it("repeated results do not grow denied past 5", () => {
+    const d = Array.from({ length: 9 }, (_, i) => ({ action: `a${i}` }));
+    const { out } = run([INIT, RES("SUCCESS", { denied_actions: d }), RES("SUCCESS", { denied_actions: d })]);
+    expect(out.denied.length).toBe(5);
+    expect(out.breach?.offender).toBe("after_result");
+  });
+
+  it("a relative Path that would match from process.cwd() is a breach", () => {
+    const rel = path.relative(process.cwd(), MEDIA);
+    const media = createStreamJudge({ agent: AGY_MEDIA_AGENT, mediaRealpath: MEDIA, realpath: () => MEDIA });
+    media.onLine(JSON.stringify({ event: "init", conversation_id: "c", init: { agent: "houge-media", tools: [] } }));
+    expect(media.onLine(STEP({ step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: rel } } }))).toBe("kill");
+    expect(media.outcome().breach).toEqual({ offender: "path", latch: true });
+  });
+
+  it.each([[[]], ["s"], [null]])("result of shape %j latches result_shape", (bad) => {
+    const { v, out } = run([INIT, JSON.stringify({ event: "result", result: bad })]);
+    expect(v[1]).toBe("kill");
+    expect(out.breach).toEqual({ offender: "result_shape", latch: true });
+  });
+
+  const cases: Array<[string, string[], string]> = [
+    ["odd-case step_type", [INIT, STEP({ step_index: 1, step_type: "Tool" })], "step:tool"],
+    ["array step_update", [INIT, JSON.stringify({ event: "step_update", step_update: [] })], "step:missing"],
+    ["non-object step_update", [INIT, JSON.stringify({ event: "step_update", step_update: "x" })], "step:missing"],
+    ["second init", [INIT, INIT], "init"],
+    ["SUCCESS result before init", [RES("SUCCESS")], "init"],
+    ["tool step without tool_name", [INIT, STEP({ step_index: 1, step_type: "tool" })], "unknown"]
+  ];
+  it.each(cases)("%s kills and latches", (_n, ls, offender) => {
+    const { v, out } = run(ls);
+    expect(v[v.length - 1]).toBe("kill");
+    expect(out.breach).toEqual({ offender, latch: true });
+  });
+
+  it("outcome() returns a copy of breach", () => {
+    const j = createStreamJudge({ agent: AGY_TEXT_AGENT });
+    j.onLine("{bad");
+    const a = j.outcome();
+    a.breach!.offender = "mutated";
+    a.breach!.latch = false;
+    expect(j.outcome().breach).toEqual({ offender: "unparseable", latch: true });
   });
 });
