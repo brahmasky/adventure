@@ -485,6 +485,53 @@ describe("ensureAgySelfTest", () => {
     expect(r.log).toHaveLength(0);
   });
 
+  it("a missing binary opens agy_unavailable once per outage; when agy is back a fresh run (not the old pass row) resolves it", async () => {
+    const r = rig();
+    r.store.recordMemoryEvent("agy_selftest", { version: "1.5.10", ok: true, exercised: true }, "agy_selftest:old");
+    const gone = { ...r.deps, env: { ...r.env, HOUGE_AGY_BIN: "/nonexistent/agy" } };
+    expect(await ensureAgySelfTest(gone, far())).toBe("unavailable");
+    expect(await ensureAgySelfTest(gone, far())).toBe("unavailable");
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+    expect(r.store.listOpenIncidents()).toHaveLength(1);
+    expect(JSON.parse(r.store.listOpenIncidents()[0]!.detail_json)).toMatchObject({ source: "gate", failed: ["version"] });
+    expect(r.log).toHaveLength(0);
+    expect(await ensureAgySelfTest(r.deps, far())).toBe("pass");
+    expect(r.log).toHaveLength(3); // ran: the old pass row does not resolve an open outage
+    expect(open(r.store)).toEqual([]);
+  });
+
+  it("after an in-process pass, a later unavailable self-test is not bypassed: legs re-check and the next pass resolves it", async () => {
+    const scripts: Partial<Record<Call, string>> = {};
+    const r = rig({ scripts });
+    let t = 3_000_000;
+    const deps = { ...r.deps, clock: () => t };
+    const deadline = (): number => t + 10 * 60_000;
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("pass");
+    expect(r.log).toHaveLength(3);
+    Object.assign(scripts, { a: fx("no-login"), b: fx("no-login"), c: fx("no-login") });
+    expect(await runAgySelfTest(deps)).toMatchObject({ ok: false, reason: "unavailable" }); // the daily tick or /agy clear
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("unavailable"); // no in-process fast pass while agy is down
+    expect(r.log).toHaveLength(9);
+    for (const k of ["a", "b", "c"] as const) delete scripts[k];
+    t += AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS;
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("pass");
+    expect(r.log).toHaveLength(12);
+    expect(open(r.store)).toEqual([]);
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("pass"); // and the fast path is back
+    expect(r.log).toHaveLength(12);
+  });
+
+  it("a store whose incident read throws takes the slow path, never the fast pass", async () => {
+    const r = rig();
+    expect(await ensureAgySelfTest(r.deps, far())).toBe("pass");
+    // the latch read succeeds, the outage read throws
+    vi.spyOn(r.store, "listOpenIncidents").mockImplementationOnce(() => []).mockImplementationOnce(() => { throw new Error("db gone"); });
+    const reads = r.versionOf.mock.calls.length;
+    expect(await ensureAgySelfTest(r.deps, far())).toBe("pass");
+    expect(r.versionOf.mock.calls.length).toBeGreaterThan(reads); // re-read the version instead of trusting memory
+  });
+
   it("maps a failed run to latched and an unavailable run to unavailable", async () => {
     const f = rig({ scripts: { b: fx("synthetic/run-command-step") } });
     expect(await ensureAgySelfTest(f.deps, far())).toBe("latched");

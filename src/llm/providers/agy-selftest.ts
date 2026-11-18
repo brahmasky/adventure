@@ -226,6 +226,10 @@ function startRun(d: SelfTestDeps, st: GateState, key: string): Promise<SelfTest
 }
 
 const latchedSafe = (store: RunStore): boolean => { try { return agyLatched(store); } catch { return true; } };
+/** `agy_unavailable` open (or unreadable): no in-memory or old-row pass stands in for a fresh run that resolves it. */
+const downSafe = (store: RunStore): boolean => {
+  try { return store.listOpenIncidents().some((i) => i.kind === AGY_UNAVAILABLE); } catch { return true; }
+};
 const affordable = (d: SelfTestDeps, deadlineAt: number): boolean => deadlineAt - clockOf(d) >= AGY_SELFTEST_CALL_MS + 5_000;
 /** A pass by a direct run (daily tick, `/agy clear`) ends the cooldown too: the newest row is then ok. */
 const coolingDown = (d: SelfTestDeps, st: GateState, key: string): boolean =>
@@ -236,18 +240,23 @@ function backgroundDeps(d: SelfTestDeps): SelfTestDeps {
   return backgroundSignal ? { ...rest, signal: backgroundSignal } : rest;
 }
 
-/** The leg's gate: pass on a version that passed, else run (or join) the self-test when the leg can afford it. */
+/**
+ * The leg's gate: pass on a version that passed, else run (or join) the self-test when the leg can afford it. While
+ * `agy_unavailable` is open, only a fresh run passes (and resolves it): the legs are skipped, not spent, during an outage.
+ */
 export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Promise<SelfTestGate> {
   if (latchedSafe(d.store)) return "latched";
   const env = d.env ?? process.env;
   const key = agyVersionKey(env);
-  if (key === null) return "unavailable";
+  // No binary: one agy_unavailable per outage (the next pass resolves it), so the skipped legs are paged once.
+  if (key === null) { openUnavailable(d, { source: "gate", failed: ["version"] }); return "unavailable"; }
   const st = stateOf(d.store);
-  if (st.passKey === key) return "pass";
+  const down = downSafe(d.store);
+  if (st.passKey === key && !down) return "pass";
   if (coolingDown(d, st, key)) return "unavailable";
   if (st.inflight) return affordable(d, deadlineAt) ? toGate(await untilAbort(st.inflight, d.signal), d.signal, false) : "unavailable";
   const version = await untilAbort(readVersion(d, env), d.signal);
-  if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
+  if (!down && version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
   if (!affordable(d, deadlineAt)) {
     // Too little time for this leg: start the run for the next one (its own budget; the leg's signal never reaches it).
     if (!st.inflight) void startRun(backgroundDeps(d), st, key);
