@@ -1697,6 +1697,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup } = harness(session, {}, { roles });
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
+    expect(session.options.map((o) => `${o.model.provider}/${o.model.model}`)).toEqual(["kimi-code/k3"]); // the child spawns on kimi, never agy
     expect(session.models.every((m) => !m.startsWith("agy-cli/"))).toBe(true);
     expect(session.models).toContain("kimi-code/k3");
     expect(store.getLedgerEvents(run_id).filter((e) => e.event_type === "llm_attempt").map((e) => e.payload as { provider: string }).filter((p) => p.provider === "agy-cli")).toEqual([]);

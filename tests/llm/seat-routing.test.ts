@@ -120,6 +120,9 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
     const r = await oneShotAdapter(store, cfg, { correlation_id: "cli:cmp", role: "compose" }, undefined, { chain, agy: INERT_AGY }).answer({ question: "Q" });
     expect(r).toMatchObject({ ok: true, answer: "fine" });
     expect(argv()[0]?.argv).toContain("kimi-code/k3");
+    // no agy leg was even attempted: an unfiltered chain would audit a failed agy-cli attempt before kimi
+    const rows = store.getLedgerEventsByCorrelation("cli:cmp").filter((e) => e.event_type === "llm_attempt").map((e) => e.payload as { provider: string });
+    expect(rows.map((p) => p.provider)).toEqual(["kimi-code"]);
   });
   it("a lane call with no chain option rejects before any leg runs", async () => {
     const cfg = fakeCfg({ "*": { text: "never" } });
