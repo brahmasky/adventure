@@ -20,10 +20,20 @@ export function agyLatched(store: RunStore): boolean {
   return store.listOpenIncidents().some((i) => AGY_KINDS.has(i.kind));
 }
 
+/**
+ * Every `latchAgy` call in this process, counted even when the incident is already open (no new row): `/agy clear` compares
+ * it across its check, since a repeated latch on an open kind + subject leaves no new incident id.
+ */
+let latchEvents = 0;
+export const agyLatchEvents = (): number => latchEvents;
+/** Tests only. */
+export function resetAgyLatchEventsForTests(): void { latchEvents = 0; }
+
 /** Open the latch (one incident per kind + subject, paged once). Never throws: a failed write is logged, the call still fails closed. */
 export function latchAgy(store: RunStore, kind: typeof AGY_BREACH, subject: AgyAgentName, detail: Record<string, unknown>): void;
 export function latchAgy(store: RunStore, kind: typeof AGY_SETTINGS, subject: SettingsReason, detail: Record<string, unknown>): void;
 export function latchAgy(store: RunStore, kind: typeof AGY_BREACH | typeof AGY_SETTINGS, subject: string, detail: Record<string, unknown>): void {
+  latchEvents += 1; // first, so a refused subject or a failed write still counts (fail closed)
   const allowed: readonly string[] = kind === AGY_BREACH ? AGENT_NAMES : SETTINGS_REASONS;
   if (!allowed.includes(subject)) { console.warn(`[agy-guard] refusing to latch ${kind} with an unknown subject`); return; }
   try { openAlertedIncident(store, { kind, subject, detail }); }

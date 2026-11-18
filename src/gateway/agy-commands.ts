@@ -1,7 +1,7 @@
 import { escapeForTelegram } from "../capabilities/text-hygiene.js";
 import { errorCode } from "../domain/error-code.js";
 import type { TypedTaskEvent } from "../domain/types.js";
-import { AGY_BREACH, AGY_SETTINGS, clearAgyLatch, openAgyLatchIds } from "../llm/providers/agy-guard.js";
+import { AGY_BREACH, AGY_SETTINGS, agyLatchEvents, clearAgyLatch, openAgyLatchIds } from "../llm/providers/agy-guard.js";
 import { AGY_UNAVAILABLE, newestSelfTest, runAgySelfTest, type SelfTestResult } from "../llm/providers/agy-selftest.js";
 import { ALERT_REOPEN_QUIET_MS, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
@@ -66,22 +66,29 @@ export function handleAgy(store: RunStore, deps: AgyClearDeps, event: TypedTaskE
       return ok();
     }
     replyTo(store, event, "agy_checking", AGY_CLEAR_CHECKING_TEXT);
-    deps.track(clearThenReply(store, deps, event, openAgyLatchIds(store)));
+    deps.track(clearThenReply(store, deps, event, { ids: openAgyLatchIds(store), events: agyLatchEvents() }));
     return ok();
   });
 }
 
+/** What a clear saw when it started: the open latch incident ids and the latch-event count. */
+interface ClearStart { ids: ReadonlySet<string>; events: number }
+
+/** A latch fired during the check: a new incident id, or any `latchAgy` call (an already-open subject adds no id). A passing run latches nothing itself. */
+const latchedDuring = (store: RunStore, seen: ClearStart): boolean =>
+  agyLatchEvents() !== seen.events || [...openAgyLatchIds(store)].some((id) => !seen.ids.has(id));
+
 /**
- * The self-test, then the verdict. Only a pass resolves, and only the latch incidents open when the clear started (`seen`)
- * plus `agy_unavailable`: a latch opened during the check (a leg's breach) resolves nothing and is named. Never rejects.
+ * The self-test, then the verdict. Only a pass resolves, and only the latch incidents open when the clear started plus
+ * `agy_unavailable`: a latch that fired during the check (a leg's breach) resolves nothing and is named. Never rejects.
  */
-async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent, seen: ReadonlySet<string>): Promise<void> {
+async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent, seen: ClearStart): Promise<void> {
   try {
     const r = await deps.run(deps.signal);
     if (r === "aborted" || deps.signal?.aborted) return; // the daemon is stopping: nothing cleared, nothing said
-    if (r.ok && [...openAgyLatchIds(store)].some((id) => !seen.has(id))) return replyTo(store, event, "agy_verdict", AGY_NEW_BREACH_TEXT);
+    if (r.ok && latchedDuring(store, seen)) return replyTo(store, event, "agy_verdict", AGY_NEW_BREACH_TEXT);
     if (r.ok) {
-      clearAgyLatch(store, seen);
+      clearAgyLatch(store, seen.ids);
       resolveOpenIncidents(store, new Set([AGY_UNAVAILABLE]));
     }
     replyTo(store, event, "agy_verdict", verdictText(r));

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  AGY_BREACH, AGY_SETTINGS, agyLatched, checkAgySettings, clearAgyLatch, dropAgyConversation, latchAgy
+  AGY_BREACH, AGY_SETTINGS, agyLatched, agyLatchEvents, checkAgySettings, clearAgyLatch, dropAgyConversation, latchAgy, resetAgyLatchEventsForTests
 } from "../../../src/llm/providers/agy-guard.js";
 import { classifyLlmError, type LlmAttempt, type LlmErrorKind } from "../../../src/llm/audit.js";
 import { createLedgerEvent, validateLedgerEvent } from "../../../src/run/run-ledger.js";
@@ -107,6 +107,16 @@ describe("latch", () => {
     clearAgyLatch(store);
     expect(agyLatched(store)).toBe(false);
     expect(store.listOpenIncidents()).toHaveLength(0);
+  });
+  it("every latch call moves the latch-event counter, an already-open one too (what /agy clear compares)", () => {
+    resetAgyLatchEventsForTests();
+    latchAgy(store, AGY_BREACH, "houge-text", {});
+    latchAgy(store, AGY_BREACH, "houge-text", {}); // already open: no new row
+    latchAgy(store, AGY_SETTINGS, "allow_rule", {});
+    expect(agyLatchEvents()).toBe(3);
+    expect(open(AGY_BREACH)).toHaveLength(1);
+    resetAgyLatchEventsForTests();
+    expect(agyLatchEvents()).toBe(0);
   });
   it("never throws when the store is closed", () => {
     const s = RunStore.openInMemory();

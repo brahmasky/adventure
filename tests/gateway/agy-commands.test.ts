@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TypedTaskEvent } from "../../src/domain/types.js";
 import { AGY_CLEAR_BUSY_TEXT, AGY_CLEAR_CHECKING_TEXT, AGY_SELFTEST_TICK_MS, runAgySelfTestTick, singleFlightAgy, type AgySelfTestRun } from "../../src/gateway/agy-commands.js";
 import { Gateway } from "../../src/gateway/gateway.js";
-import { AGY_BREACH, AGY_SETTINGS } from "../../src/llm/providers/agy-guard.js";
+import { AGY_BREACH, AGY_SETTINGS, latchAgy } from "../../src/llm/providers/agy-guard.js";
 import { AGY_UNAVAILABLE, type SelfTestResult } from "../../src/llm/providers/agy-selftest.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { isSelfWriteActionEvent, normalizeTelegramUpdate } from "../../src/triggers/telegram-trigger-adapter.js";
@@ -139,6 +139,28 @@ describe("/agy clear", () => {
     await g.whenAgyClearsSettled();
     expect(openKinds()).toContain(`${AGY_BREACH}/houge-media`);
     expect(replies()[1]).toBe("❌ not cleared: a new breach was recorded during the check.");
+  });
+
+  it("a same-agent breach latched during the check (no new incident id) still refuses the clear; the incident stays open", async () => {
+    store.openIncident({ kind: AGY_BREACH, subject: "houge-text", detail: {} });
+    const d = deferredRun(); const g = gw(d.run);
+    g.intake(cmd("/agy clear"));
+    latchAgy(store, AGY_BREACH, "houge-text", { source: "leg" }); // already open: no new row, the latch still fired
+    d.calls[0]!.settle({ ok: true, version: "1.5.10" });
+    await g.whenAgyClearsSettled();
+    expect(openKinds()).toEqual([`${AGY_BREACH}/houge-text`]);
+    expect(replies()[1]).toBe("❌ not cleared: a new breach was recorded during the check.");
+  });
+
+  it("an already-open breach with no latch during the check is cleared by a pass", async () => {
+    store.openIncident({ kind: AGY_BREACH, subject: "houge-text", detail: {} });
+    latchAgy(store, AGY_BREACH, "houge-text", { source: "leg" }); // before the clear starts: not during the check
+    const d = deferredRun(); const g = gw(d.run);
+    g.intake(cmd("/agy clear"));
+    d.calls[0]!.settle({ ok: true, version: "1.5.10" });
+    await g.whenAgyClearsSettled();
+    expect(openKinds()).toEqual([]);
+    expect(replies()[1]).toMatch(/^✅ cleared/);
   });
 
   it("a pass resolves only the latch incidents open when the clear started", async () => {
