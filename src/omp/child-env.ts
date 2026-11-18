@@ -117,17 +117,7 @@ export const defaultSpawnImpl: SpawnImpl = (file, args, opts) =>
      * leaves tool grandchildren alive holding our stdout pipe, which is what would hang `close`.
      */
     const killTree = (): void => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        // ESRCH (already gone) or EPERM — fall back to the leader, then let the grace timer settle.
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          /* nothing left to kill */
-        }
-      }
+      killGroup(child);
       if (!graceTimer) {
         graceTimer = setTimeout(() => {
           // `close` never came — a grandchild still holds the pipe. Settle on what we have.
@@ -250,13 +240,37 @@ function lineSplitter(deliver: (line: string) => boolean): { push: (chunk: Buffe
   };
 }
 
+/** After the leader exits on its own, how long a grandchild holding stdout may delay `close` before we kill the group and settle. */
+const STREAM_EXIT_GRACE_MS = 500;
+
+interface StreamState { ended: StreamSpawnResult["ended"] | undefined; bytes: number; stderr: string }
+
+/** Wires stdout (cap + line split) and stderr (4 KiB) onto the child; `stop` is called on a cap breach. */
+function wireStreams(child: ChildProcess, opts: StreamSpawnOpts, st: StreamState, split: ReturnType<typeof lineSplitter>, stop: (why: "cap") => void): void {
+  child.stdout?.on("data", (chunk: Buffer) => {
+    if (st.ended !== undefined) return;
+    st.bytes += chunk.length;
+    if (st.bytes > opts.maxBytes) stop("cap");
+    else split.push(chunk);
+  });
+  child.stderr?.on("data", (chunk: Buffer) => { if (st.stderr.length < STDERR_EXCERPT_BYTES) st.stderr += chunk.toString("utf8"); });
+}
+
+/** An onLine that throws is a refusal, never an escape. */
+function safeVerdict(onLine: StreamSpawnOpts["onLine"], line: string): LineVerdict {
+  try { return onLine(line); } catch { return "kill"; }
+}
+
+/**
+ * An already-aborted signal spawns nothing. A leader that exits on its own while a grandchild holds stdout is
+ * drained for STREAM_EXIT_GRACE_MS, then the group is killed and the leg settles `exit` with the leader's code.
+ */
 export const defaultStreamSpawnImpl: StreamSpawnImpl = (file, args, opts) =>
   new Promise<StreamSpawnResult>((resolve) => {
+    if (opts.signal?.aborted) { resolve({ code: null, ended: "abort", stderrExcerpt: "" }); return; }
     const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    let ended: StreamSpawnResult["ended"] | undefined;
+    const st: StreamState = { ended: undefined, bytes: 0, stderr: "" };
     let settled = false;
-    let stderr = "";
-    let bytes = 0;
     let grace: NodeJS.Timeout | undefined;
 
     const finish = (code: number | null, spawnError?: { code?: string }): void => {
@@ -267,40 +281,36 @@ export const defaultStreamSpawnImpl: StreamSpawnImpl = (file, args, opts) =>
       opts.signal?.removeEventListener("abort", onAbort);
       child.stdout?.destroy();
       child.stderr?.destroy();
-      const stderrExcerpt = boundedExcerpt(stderr.replace(ANSI_SGR, ""), STDERR_EXCERPT_BYTES);
-      resolve({ code, ended: ended ?? "exit", stderrExcerpt, ...(spawnError ? { spawnError } : {}) });
+      const stderrExcerpt = boundedExcerpt(st.stderr.replace(ANSI_SGR, ""), STDERR_EXCERPT_BYTES);
+      resolve({ code, ended: st.ended ?? "exit", stderrExcerpt, ...(spawnError ? { spawnError } : {}) });
     };
     /** The first stop reason wins; the group dies now, and a surviving grandchild holding the pipe cannot stall us. */
-    const stop = (why: NonNullable<typeof ended>): void => {
-      if (ended !== undefined || settled) return;
-      ended = why;
+    const stop = (why: NonNullable<StreamState["ended"]>): void => {
+      if (st.ended !== undefined || settled) return;
+      st.ended = why;
       killGroup(child);
+      clearTimeout(grace);
       grace = setTimeout(() => finish(null), KILL_GRACE_MS);
       grace.unref?.();
     };
     const split = lineSplitter((line) => {
-      if (ended !== undefined) return false;
-      let verdict: LineVerdict;
-      try { verdict = opts.onLine(line); } catch { verdict = "kill"; }
-      if (verdict === "kill") stop("line");
-      return ended === undefined;
+      if (st.ended !== undefined) return false;
+      if (safeVerdict(opts.onLine, line) === "kill") stop("line");
+      return st.ended === undefined;
     });
     const onAbort = (): void => stop("abort");
     const timer = setTimeout(() => stop("timeout"), opts.timeoutMs);
 
     child.on("error", (error: NodeJS.ErrnoException) => finish(null, error.code !== undefined ? { code: error.code } : {}));
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (ended !== undefined) return;
-      bytes += chunk.length;
-      if (bytes > opts.maxBytes) stop("cap");
-      else split.push(chunk);
+    wireStreams(child, opts, st, split, stop);
+    child.on("exit", (code) => {
+      if (st.ended !== undefined || settled) return;
+      grace = setTimeout(() => { split.flush(); killGroup(child); finish(code); }, STREAM_EXIT_GRACE_MS);
+      grace.unref?.();
     });
-    child.stderr?.on("data", (chunk: Buffer) => { if (stderr.length < STDERR_EXCERPT_BYTES) stderr += chunk.toString("utf8"); });
     child.on("close", (code) => {
-      if (ended === undefined) split.flush();
+      if (st.ended === undefined) split.flush();
       finish(code);
     });
-
-    if (opts.signal?.aborted) onAbort();
-    else opts.signal?.addEventListener("abort", onAbort, { once: true });
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
   });

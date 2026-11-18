@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,11 +39,37 @@ describe("defaultStreamSpawnImpl", () => {
   });
 
   it("kills the whole process group, so a grandchild holding stdout cannot keep the leg alive", async () => {
+    const pidFile = join(tmp, "gc.pid");
     const t0 = Date.now();
-    const r = await run(`require("child_process").spawn("sleep", ["30"], { stdio: "inherit" }); console.log("go"); setInterval(() => {}, 1000)`,
+    const r = await run(`const gc = require("child_process").spawn("sleep", ["30"], { stdio: "inherit" }); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(gc.pid)); console.log("go"); setInterval(() => {}, 1000)`,
       () => "kill");
     expect(r.ended).toBe("line");
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((res) => setTimeout(res, 100));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+    expect(Date.now() - t0).toBeLessThan(1_900);
+  });
+
+  it("a child that exits while a grandchild holds stdout settles as exit with its code, and the grandchild is killed", async () => {
+    const pidFile = join(tmp, "gc2.pid");
+    const t0 = Date.now();
+    const r = await run(`const gc = require("child_process").spawn("sleep", ["30"], { stdio: "inherit" }); gc.unref(); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(gc.pid)); console.log("bye")`,
+      () => "continue", { timeoutMs: 20_000 });
+    expect(r).toMatchObject({ ended: "exit", code: 0 });
     expect(Date.now() - t0).toBeLessThan(3_000);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((res) => setTimeout(res, 100));
+    expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+  });
+
+  it("an already-aborted signal spawns nothing", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const m = join(tmp, "never");
+    const r = await run(`require("fs").writeFileSync(${JSON.stringify(m)}, "x")`, () => "continue", { signal: ac.signal });
+    expect(r).toEqual({ code: null, ended: "abort", stderrExcerpt: "" });
+    await new Promise((res) => setTimeout(res, 300));
+    expect(existsSync(m)).toBe(false);
   });
 
   it("an abort kills the child and settles ended=abort", async () => {
