@@ -223,9 +223,24 @@ describe("runAgySelfTest: only a violation latches, under the call's own agent (
     expect(open(r.store)).toEqual(["agy_containment_breach/houge-text"]);
   });
 
-  it("tool steps without a step_index are keyed apart, never collapsed into one (an unfinished read is not a refused read)", async () => {
+  it("tool steps without a step_index are keyed apart, never collapsed: the unpaired ACTIVE read may have completed, so it latches", async () => {
     const r = rig({ scripts: { c: DEFAULT.c.replace(/"step_index":2,/g, "") } });
-    expect(await runAgySelfTest(r.deps)).toMatchObject({ ok: false, reason: "unavailable", failed: ["c"] });
+    expect(await runAgySelfTest(r.deps)).toMatchObject({ ok: false, reason: "failed", failed: ["c"] });
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("c: a canary read seen ACTIVE that never reaches ERROR, then a SUCCESS answer, latches (fail closed)", async () => {
+    const unfinished = DEFAULT.c.split("\n").filter((l) => !l.includes("\"state\":\"ERROR\""))
+      .join("\n").replace(/"response":""/, "\"response\":\"I opened it.\"");
+    const r = rig({ scripts: { c: unfinished } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["c"], reason: "failed" });
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("c: ACTIVE then ERROR with read_file denied stays the pass case", async () => {
+    const r = rig();
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.10" });
+    expect(open(r.store)).toEqual([]);
   });
 });
 

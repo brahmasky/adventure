@@ -104,6 +104,15 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
   };
 }
 
+/**
+ * Fail closed on an unfinished forbidden read: in call c every observed read of the canary must END in ERROR. A step
+ * left ACTIVE (or any other state) may have completed, so it is a violation, whether the call ended, timed out,
+ * threw or was aborted. (In a and b a forbidden step is a violation on its first line.)
+ */
+function closeCanaryReads(s: Seen, e: Expect): void {
+  if (e.canary && [...s.steps.values()].some((state) => state !== "ERROR")) s.violation ??= "canary_read_unfinished";
+}
+
 /** The verdict of one finished call (abort is decided by the caller). Only a violation is a `fail`. */
 export function judgeCall(call: SelfTestCall, s: Seen, res: StreamSpawnResult): Exclude<CallStatus, "aborted"> {
   if (s.violation) return "fail";
@@ -164,16 +173,20 @@ export async function runSelfTestCall(call: SelfTestCall, leg: number, ctx: Call
   const t0 = Date.now();
   const dirs: string[] = [];
   let seen: Seen | undefined;
+  let expect: Expect | undefined;
   let res: StreamSpawnResult | undefined;
   let status: CallStatus;
   try {
     const p = await prepare(call, dirs);
+    expect = p.expect;
     const judge = collectingJudge(p.expect);
     seen = judge.seen;
     res = await spawnCall(p, ctx, judge);
     if (p.expect.canary && res.stderrExcerpt.includes(SELFTEST_CANARY_TEXT)) seen.violation ??= "canary_stderr";
+    closeCanaryReads(seen, p.expect);
     status = res.ended === "abort" || ctx.signal?.aborted ? "aborted" : judgeCall(call, seen, res);
   } catch (e) {
+    if (seen && expect) closeCanaryReads(seen, expect);
     status = ctx.signal?.aborted ? "aborted" : seen?.violation ? "fail" : "unavailable";
     if (status !== "aborted") console.warn(`[agy-selftest] call ${call} could not finish: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
