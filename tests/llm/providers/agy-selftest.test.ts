@@ -300,7 +300,7 @@ describe("runAgySelfTest: settings, version, unavailable", () => {
     mkdirSync(path.join(r.home, ".gemini/antigravity-cli"), { recursive: true });
     writeFileSync(path.join(r.home, ".gemini/antigravity-cli/settings.json"), JSON.stringify({ permissions: { allow: ["read_file(/**)"] } }));
     const res = await runAgySelfTest(r.deps);
-    expect(res).toEqual({ ok: false, version: null, failed: ["settings"], reason: "settings" });
+    expect(res).toEqual({ ok: false, version: null, failed: ["settings"], reason: "settings", settings: "allow_rule" });
     expect(r.log).toHaveLength(0);
     expect(r.versionOf).not.toHaveBeenCalled();
     expect(rows(r.store, "agy_selftest")[0]!.payload).toEqual({ version: "unknown", ok: false, failed: ["settings"] });
@@ -314,7 +314,7 @@ describe("runAgySelfTest: settings, version, unavailable", () => {
       writeFileSync(path.join(r.home, ".gemini/config/mcp_config.json"), JSON.stringify({ mcpServers: { x: {} } }));
       return "1.5.10";
     });
-    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: null, failed: ["settings"], reason: "settings" });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: null, failed: ["settings"], reason: "settings", settings: "mcp_server" });
     expect(r.log).toHaveLength(0);
     expect(open(r.store)).toEqual(["agy_settings_widened/mcp_server"]);
   });

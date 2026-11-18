@@ -30,9 +30,16 @@ export function latchAgy(store: RunStore, kind: typeof AGY_BREACH | typeof AGY_S
   catch (e) { console.warn(`[agy-guard] could not open ${kind}/${subject}: ${e instanceof Error ? e.message : String(e)}`); }
 }
 
-/** Paco's `/agy clear`: resolve both kinds. */
-export function clearAgyLatch(store: RunStore): void {
-  resolveOpenIncidents(store, AGY_KINDS);
+/** The open latch incidents' ids (either kind): `/agy clear` takes them when it starts. */
+export function openAgyLatchIds(store: RunStore): Set<string> {
+  return new Set(store.listOpenIncidents().filter((i) => AGY_KINDS.has(i.kind)).map((i) => i.incident_id));
+}
+
+/** Paco's `/agy clear`: resolve both kinds; with `only`, just those incidents (a latch opened since stays open). */
+export function clearAgyLatch(store: RunStore, only?: ReadonlySet<string>): void {
+  if (!only) { resolveOpenIncidents(store, AGY_KINDS); return; }
+  const now = new Date().toISOString();
+  for (const id of openAgyLatchIds(store)) if (only.has(id)) store.resolveIncident(id, now);
 }
 
 export type SettingsReason = "allow_rule" | "mcp_server" | "global_context" | "unreadable";

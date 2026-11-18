@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TypedTaskEvent } from "../../src/domain/types.js";
-import { AGY_CLEAR_BUSY_TEXT, AGY_CLEAR_CHECKING_TEXT, AGY_SELFTEST_TICK_MS, runAgySelfTestTick, type AgySelfTestRun } from "../../src/gateway/agy-commands.js";
+import { AGY_CLEAR_BUSY_TEXT, AGY_CLEAR_CHECKING_TEXT, AGY_SELFTEST_TICK_MS, runAgySelfTestTick, singleFlightAgy, type AgySelfTestRun } from "../../src/gateway/agy-commands.js";
 import { Gateway } from "../../src/gateway/gateway.js";
 import { AGY_BREACH, AGY_SETTINGS } from "../../src/llm/providers/agy-guard.js";
 import { AGY_UNAVAILABLE, type SelfTestResult } from "../../src/llm/providers/agy-selftest.js";
@@ -119,14 +119,49 @@ describe("/agy clear", () => {
     expect(replies()[1]).toMatch(/^❌ not cleared: .*version/);
   });
 
-  it("a settings hit keeps the latch and names the file reason from the open settings incident", async () => {
+  it("a settings hit keeps the latch and names the reason THIS run hit, not every open settings incident", async () => {
+    latchAll(); // global_context is already open
+    const d = deferredRun(); const g = gw(d.run);
+    g.intake(cmd("/agy clear"));
+    d.calls[0]!.settle({ ok: false, version: null, failed: ["settings"], reason: "settings", settings: "allow_rule" });
+    await g.whenAgyClearsSettled();
+    expect(openKinds()).toHaveLength(3);
+    expect(replies()[1]).toMatch(/^❌ not cleared: .*permissions\.allow/);
+    expect(replies()[1]).not.toContain("GEMINI.md");
+  });
+
+  it("a breach latched (by a leg) during the check is never resolved by that check's pass, and the reply says so", async () => {
     latchAll();
     const d = deferredRun(); const g = gw(d.run);
     g.intake(cmd("/agy clear"));
-    d.calls[0]!.settle({ ok: false, version: null, failed: ["settings"], reason: "settings" });
+    store.openIncident({ kind: AGY_BREACH, subject: "houge-media", detail: { source: "leg" } });
+    d.calls[0]!.settle({ ok: true, version: "1.5.10" });
     await g.whenAgyClearsSettled();
-    expect(openKinds()).toHaveLength(3);
-    expect(replies()[1]).toMatch(/^❌ not cleared: .*GEMINI\.md/);
+    expect(openKinds()).toContain(`${AGY_BREACH}/houge-media`);
+    expect(replies()[1]).toBe("❌ not cleared: a new breach was recorded during the check.");
+  });
+
+  it("a pass resolves only the latch incidents open when the clear started", async () => {
+    latchAll();
+    const d = deferredRun(); const g = gw(d.run);
+    g.intake(cmd("/agy clear"));
+    d.calls[0]!.settle({ ok: true, version: "1.5.10" });
+    await g.whenAgyClearsSettled();
+    expect(openKinds()).toEqual([]);
+    expect(replies()[1]).toMatch(/^✅ cleared/);
+  });
+
+  it("joins a self-test the daily tick already started (one run), and still sends that run's verdict", async () => {
+    latchAll();
+    const d = deferredRun(); const shared = singleFlightAgy(d.run); const g = gw(shared);
+    const tick = runAgySelfTestTick(store, new Date().toISOString(), new AbortController().signal, shared);
+    g.intake(cmd("/agy clear"));
+    expect(d.calls).toHaveLength(1);
+    d.calls[0]!.settle({ ok: true, version: "1.5.10" });
+    await tick; await g.whenAgyClearsSettled();
+    expect(d.calls).toHaveLength(1);
+    expect(openKinds()).toEqual([]);
+    expect(replies()[1]).toMatch(/^✅ cleared/);
   });
 
   it("a second clear while one is in flight is refused with 'already checking' and starts no second run", async () => {

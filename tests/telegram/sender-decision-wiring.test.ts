@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramPollOnce } from "../../src/telegram/telegram-poll-runner.js";
 import { runTelegramDaemon as runDaemon } from "../../src/telegram/telegram-daemon.js";
-import { NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
+import { NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 
 pinOmpEnv();
 // P11: an armed ambient flag sends unrelated operator alerts, so silence is asserted to the sender's chat (222) only.
@@ -35,7 +35,7 @@ describe("both production poll constructors record intake.sender", () => {
     const controller = new AbortController(); let calls = 0;
     try {
       useFakeOmp({ "*": { rpcText: "x" } }, root);
-      await runDaemon({ ...NO_OMP_PROBE, store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOW,
+      await runDaemon({ ...NO_OMP_PROBE, ...NO_AGY_SELFTEST, store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOW,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0,
         telegramClient: { getUpdates: async () => { calls += 1; if (calls === 1) return [stranger(31)]; controller.abort(); return []; },
           sendMessage: async ({ chat_id, text }) => { sent.push({ chat_id: String(chat_id), text }); return { message_id: 1 }; } } });

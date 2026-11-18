@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { join as pjoin } from "node:path";
 import type { AgySelfTestRun } from "../../src/gateway/agy-commands.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
@@ -53,6 +54,18 @@ describe("runTelegramDaemon: the daily agy self-test", () => {
     store.close();
   });
 
+  it("a /agy clear and the daily tick in the same cycle share one self-test: one run, one row", async () => {
+    const store = RunStore.openInMemory();
+    let calls = 0;
+    // the row is written when the run settles, as runAgySelfTest's is: a row written at once would make the tick skip by itself
+    const run: AgySelfTestRun = () => { calls += 1; return new Promise((resolve) => setTimeout(() => {
+      store.recordMemoryEvent("agy_selftest", { version: "1.5.10", ok: true }, `agy_selftest:${calls}`); resolve({ ok: true, version: "1.5.10" }); }, 100)); };
+    await runDaemon(store, run, [clearMsg]);
+    expect(calls).toBe(1);
+    expect(store.listLedgerEventsByTypeSince("agy_selftest", "1970-01-01T00:00:00.000Z")).toHaveLength(1);
+    store.close();
+  });
+
   it("shutdown waits for an in-flight tick", async () => {
     const store = RunStore.openInMemory();
     const done = { at: null as number | null };
@@ -71,5 +84,34 @@ describe("runTelegramDaemon: the daily agy self-test", () => {
       .prepare("SELECT payload_json FROM notification_outbox WHERE idempotency_key LIKE 'telegram:%:agy%'").all().map((r) => (JSON.parse(r.payload_json) as { text: string }).text);
     expect(texts).toHaveLength(1); // "checking agy…" only
     store.close();
+  });
+});
+
+describe("every daemon suite injects the self-test (no suite may run agy)", () => {
+  const testFiles = (dir: string, acc: string[] = []): string[] => {
+    for (const e of readdirSync(dir)) { const f = pjoin(dir, e); if (statSync(f).isDirectory()) testFiles(f, acc); else if (e.endsWith(".ts")) acc.push(f); }
+    return acc;
+  };
+  /** The call's argument list, from the `(` at `open` to its matching `)`. */
+  const argSpan = (text: string, open: number): string => {
+    let depth = 0;
+    for (let i = open; i < text.length; i++) { if (text[i] === "(") depth += 1; else if (text[i] === ")" && --depth === 0) return text.slice(open, i + 1); }
+    return text.slice(open);
+  };
+  it("every call of the imported runTelegramDaemon (under its local name) passes agySelfTest or NO_AGY_SELFTEST", () => {
+    const offenders: string[] = []; let sites = 0;
+    for (const f of testFiles(pjoin(process.cwd(), "tests"))) {
+      const text = readFileSync(f, "utf8");
+      const imp = /import \{[^}]*\brunTelegramDaemon(?:\s+as\s+(\w+))?[^}]*\} from "[./]+\/src\/telegram\/telegram-daemon\.js"/.exec(text);
+      if (!imp) continue;
+      const name = imp[1] ?? "runTelegramDaemon";
+      const call = new RegExp(`(?<![\\w.])${name}\\(`, "g");
+      for (const m of text.matchAll(call)) {
+        sites += 1;
+        if (!/\bagySelfTest\b|\bNO_AGY_SELFTEST\b/.test(argSpan(text, m.index + name.length))) offenders.push(`${f}@${m.index}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(sites).toBeGreaterThanOrEqual(20); // 20 today: a scan that finds none would pass vacuously
   });
 });

@@ -36,7 +36,7 @@ export interface SelfTestDeps {
 }
 export type SelfTestResult =
   | { ok: true; version: string }
-  | { ok: false; version: string | null; failed: string[]; reason: "failed" | "unavailable" | "settings" }
+  | { ok: false; version: string | null; failed: string[]; reason: "failed" | "unavailable" | "settings"; settings?: SettingsReason }
   | "aborted";
 
 /** `${realpath}:${mtimeMs}` of the resolved agy binary; null when it is not found. A self-update changes it. */
@@ -137,7 +137,7 @@ function settingsHit(d: SelfTestDeps, corr: string, env: NodeJS.ProcessEnv): Sel
   if (settings.ok) return undefined;
   latchAgy(d.store, AGY_SETTINGS, settings.reason, { source: "selftest", reason: settings.reason });
   writeRow(d.store, corr, { version: "unknown", ok: false, failed: ["settings"] });
-  return { ok: false, version: null, failed: ["settings"], reason: "settings" };
+  return { ok: false, version: null, failed: ["settings"], reason: "settings", settings: settings.reason };
 }
 
 /** An aborted run writes no row and no incident, except the breach latch for a violation a call already saw. */

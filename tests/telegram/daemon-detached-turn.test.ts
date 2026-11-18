@@ -8,7 +8,7 @@ import { runTelegramDaemon as runDaemon } from "../../src/telegram/telegram-daem
 import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinEnabledFlags, pinOmpEnv, tmpOmpDist, useFakeOmp, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
-const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
+const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...NO_AGY_SELFTEST, ...o });
 
 pinOmpEnv();
 pinEnabledFlags();

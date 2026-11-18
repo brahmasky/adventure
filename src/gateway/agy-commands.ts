@@ -1,8 +1,8 @@
 import { escapeForTelegram } from "../capabilities/text-hygiene.js";
 import { errorCode } from "../domain/error-code.js";
 import type { TypedTaskEvent } from "../domain/types.js";
-import { AGY_BREACH, AGY_SETTINGS, clearAgyLatch } from "../llm/providers/agy-guard.js";
-import { AGY_UNAVAILABLE, newestSelfTest, type SelfTestResult } from "../llm/providers/agy-selftest.js";
+import { AGY_BREACH, AGY_SETTINGS, clearAgyLatch, openAgyLatchIds } from "../llm/providers/agy-guard.js";
+import { AGY_UNAVAILABLE, newestSelfTest, runAgySelfTest, type SelfTestResult } from "../llm/providers/agy-selftest.js";
 import { ALERT_REOPEN_QUIET_MS, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
 import { formatInstantInZone, resolveDisplayZone } from "../run/schedule-spec.js";
@@ -23,6 +23,25 @@ export type AgySelfTestRun = (signal?: AbortSignal) => Promise<SelfTestResult>;
 export const AGY_SELFTEST_TICK_MS = 24 * 60 * 60_000;
 export const AGY_CLEAR_CHECKING_TEXT = "🔎 checking agy (three short calls)…";
 export const AGY_CLEAR_BUSY_TEXT = "⏳ already checking agy; the verdict follows.";
+export const AGY_NEW_BREACH_TEXT = "❌ not cleared: a new breach was recorded during the check.";
+
+/** The production self-test on `store`. */
+export const agySelfTestOn = (store: RunStore): AgySelfTestRun => (signal) => runAgySelfTest({ store, ...(signal ? { signal } : {}) });
+
+/**
+ * One self-test in flight per process (controller ruling, Task 13 review): the daily tick and `/agy clear` join the run
+ * already started (three calls, one row), so a clear that joins the tick's run still gets that run's verdict. A joiner's
+ * own signal is not used: every caller in the daemon passes the daemon's stop.
+ */
+export function singleFlightAgy(run: AgySelfTestRun): AgySelfTestRun {
+  let inflight: Promise<SelfTestResult> | undefined;
+  return (signal) => {
+    if (inflight) return inflight;
+    const p = run(signal).finally(() => { if (inflight === p) inflight = undefined; });
+    inflight = p;
+    return p;
+  };
+}
 
 const LATCH_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
 const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
@@ -47,21 +66,25 @@ export function handleAgy(store: RunStore, deps: AgyClearDeps, event: TypedTaskE
       return ok();
     }
     replyTo(store, event, "agy_checking", AGY_CLEAR_CHECKING_TEXT);
-    deps.track(clearThenReply(store, deps, event));
+    deps.track(clearThenReply(store, deps, event, openAgyLatchIds(store)));
     return ok();
   });
 }
 
-/** The self-test, then (on a pass only) the latch and `agy_unavailable` resolved, then the verdict. Never rejects. */
-async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent): Promise<void> {
+/**
+ * The self-test, then the verdict. Only a pass resolves, and only the latch incidents open when the clear started (`seen`)
+ * plus `agy_unavailable`: a latch opened during the check (a leg's breach) resolves nothing and is named. Never rejects.
+ */
+async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent, seen: ReadonlySet<string>): Promise<void> {
   try {
     const r = await deps.run(deps.signal);
     if (r === "aborted" || deps.signal?.aborted) return; // the daemon is stopping: nothing cleared, nothing said
+    if (r.ok && [...openAgyLatchIds(store)].some((id) => !seen.has(id))) return replyTo(store, event, "agy_verdict", AGY_NEW_BREACH_TEXT);
     if (r.ok) {
-      clearAgyLatch(store);
+      clearAgyLatch(store, seen);
       resolveOpenIncidents(store, new Set([AGY_UNAVAILABLE]));
     }
-    replyTo(store, event, "agy_verdict", verdictText(store, r));
+    replyTo(store, event, "agy_verdict", verdictText(r));
   } catch (e) {
     console.error(`[agy] /agy clear failed: ${errorCode(e)}`);
     try { replyTo(store, event, "agy_verdict", "❌ not cleared: the check could not run; the latch stays. Try /agy clear again."); }
@@ -71,12 +94,10 @@ async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedT
 
 const code = (s: string): string => `\`${escapeForTelegram(s)}\``;
 
-export function verdictText(store: RunStore, r: Exclude<SelfTestResult, "aborted">): string {
+/** The verdict of this run: a settings hit names the reason this run hit, not every open settings incident. */
+export function verdictText(r: Exclude<SelfTestResult, "aborted">): string {
   if (r.ok) return `✅ cleared, agy ${code(r.version)}: the Google reader is on again.`;
-  if (r.reason === "settings") {
-    const reasons = store.listOpenIncidents().filter((i) => i.kind === AGY_SETTINGS).map((i) => SETTINGS_REASON_TEXT[i.subject] ?? "an agy settings file was widened");
-    return `❌ not cleared: ${reasons.length > 0 ? [...new Set(reasons)].join("; ") : "an agy settings file was widened"}. The latch stays.`;
-  }
+  if (r.reason === "settings") return `❌ not cleared: ${(r.settings && SETTINGS_REASON_TEXT[r.settings]) ?? "an agy settings file was widened"}. The latch stays.`;
   const failed = r.failed.join(", ");
   if (r.reason === "unavailable") return `❌ not cleared: agy could not run the self-test (${failed}). The latch stays.`;
   return `❌ not cleared: self-test call${r.failed.length === 1 ? "" : "s"} ${failed} failed. The latch stays.`;

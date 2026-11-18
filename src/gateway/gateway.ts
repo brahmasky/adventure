@@ -52,8 +52,7 @@ import { handleImprovementTap } from "./improvement-commands.js";
 import { handleJevAcceptTap } from "./jev-accept-commands.js";
 import { handleInbox, handleMail, handleMailTap, handleMailUndo } from "./mail-commands.js";
 import { handleModelTierTap, type TierTapDeps } from "./model-tier-commands.js";
-import { handleAgy, type AgyClearDeps, type AgySelfTestRun } from "./agy-commands.js";
-import { runAgySelfTest } from "../llm/providers/agy-selftest.js";
+import { agySelfTestOn, handleAgy, singleFlightAgy, type AgyClearDeps, type AgySelfTestRun } from "./agy-commands.js";
 import type { ProbeFn } from "../omp/model-probe.js";
 import { decideSync } from "../decisions/decide.js";
 import { TURN_CONTRACT } from "../decisions/entries/turn-contract.js";
@@ -194,6 +193,7 @@ export class Gateway {
   private readonly agyClears = new Set<Promise<void>>();
   whenAgyClearsSettled(): Promise<void> { return Promise.all([...this.agyClears]).then(() => undefined); }
   private trackAgyClear = (p: Promise<void>): void => { this.agyClears.add(p); void p.finally(() => this.agyClears.delete(p)); };
+  private readonly agyRun: AgySelfTestRun;
 
   constructor(
     private readonly runStore: RunStore,
@@ -201,12 +201,13 @@ export class Gateway {
     projectRoot?: string,
     hooks?: GatewayHooks,
     private readonly options: { dataDir?: string; roles?: ModelsRoles; decisionRecorder?: DecisionRecorder; modelProbe?: ProbeFn; stopSignal?: AbortSignal;
-      /** Tests only: the `/agy clear` self-test (no suite may run agy). Prod omits it and gets `runAgySelfTest` on this store. */
+      /** The `/agy clear` self-test: the daemon passes its one shared (single-flight) run, so a clear joins the daily tick's; tests pass a fake. Default: `runAgySelfTest` on this store. */
       agySelfTest?: AgySelfTestRun } = {}
   ) {
     this.caps = caps ?? resolveGlobalBudgetCaps(process.env);
     this.projectRoot = projectRoot ?? process.cwd();
     this.hooks = hooks ?? {};
+    this.agyRun = singleFlightAgy(this.options.agySelfTest ?? agySelfTestOn(runStore));
   }
 
   private tierTapDeps(): TierTapDeps {
@@ -215,8 +216,7 @@ export class Gateway {
   }
 
   private agyClearDeps(): AgyClearDeps {
-    const run: AgySelfTestRun = this.options.agySelfTest ?? ((signal) => runAgySelfTest({ store: this.runStore, ...(signal ? { signal } : {}) }));
-    return { run, busy: () => this.agyClears.size > 0, track: this.trackAgyClear, ...(this.options.stopSignal ? { signal: this.options.stopSignal } : {}) };
+    return { run: this.agyRun, busy: () => this.agyClears.size > 0, track: this.trackAgyClear, ...(this.options.stopSignal ? { signal: this.options.stopSignal } : {}) };
   }
 
   intake(inbound: TypedTaskEvent, now: string = new Date().toISOString()): GatewayIntakeResult {

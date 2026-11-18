@@ -14,7 +14,7 @@ import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp, NO_A
 import { until } from "../helpers/omp-worker.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
-const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
+const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...NO_AGY_SELFTEST, ...o });
 
 pinOmpEnv();
 
