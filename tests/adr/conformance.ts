@@ -61,3 +61,13 @@ export function triageModes(jevFlagsSrc: string): string[] {
 export function retiredNameFiles(files: readonly { path: string; text: string }[], names: readonly string[]): string[] {
   return files.filter((f) => names.some((n) => f.text.includes(n))).map((f) => f.path).sort();
 }
+
+/**
+ * ADR 0032 7.11: the executable lines that still name omp's Google provider (`google-antigravity`) or one of its retired
+ * tiers (`opus@antigravity`, `sonnet@antigravity`). A whole-line comment is skipped (it may record history); a trailing
+ * comment on a code line is not. Each hit is `path:line`.
+ */
+export function googleOmpLines(files: ReadonlyArray<{ path: string; text: string }>): string[] {
+  return files.flatMap((f) => f.text.split("\n").flatMap((l, i) =>
+    !/^\s*(\/\/|\/?\*)/.test(l) && /google-antigravity|@antigravity\b/.test(l) ? [`${f.path}:${i + 1}`] : []));
+}
