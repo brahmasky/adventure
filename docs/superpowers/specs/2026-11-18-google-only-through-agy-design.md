@@ -1,30 +1,38 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.1 — 2026-11-18, draft for review. No code before Paco approves it.
-**Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI), then "let's go
-ahead with combined spec" (this spec folds the 2026-11-12 removal spec into the `agy` move).
+**Status:** Rev 0.2 — 2026-11-18. Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
+(§10). Rev 0.2 is not yet re-reviewed. No code before Paco approves it.
+**Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
+with combined spec" (this spec folds the 2026-11-12 removal spec into the `agy` move); "go with your recommendation"
+(forks F1-B and F2-yes below).
 **Reverses** the 2026-11-12 decision to keep the Antigravity login inside omp
 ([`2026-11-12-no-antigravity-oauth-design.md`](2026-11-12-no-antigravity-oauth-design.md), "NOT ADOPTED"). That
 decision rested on "476 calls since 2026-10-01 with no account error". The premise no longer holds: since
 2026-11-14 Google has refused every omp call on that login (§2.1). The removal half of that spec is carried here,
-updated for P4 (the login now lives in the omp vault, not the planner's profile); its panel rewrite is not needed
-(§3.4, fork F1).
+updated for P4 (the login now lives in the omp vault); its panel rewrite is not needed (F1-B).
 **Changes what these rules mean** (Tier C, Paco signs): the AGENTS.md invariant line "agy-cli for voice"; ADR 0032
-1.3, 1.6, D2, D7, D10, 5.1 (m), 7.1, 7.2, 7.4, 7.10, a new 7.11, §10, Consequences; ADR 0035 G3 wording only. Full
-list in §4.
-**Code touched:** `src/omp/model-roles.ts`, `src/omp/model-tiers.ts`, `src/omp/model-catalog.ts`,
-`src/omp/omp-gateway.ts` (`GATEWAY_PROVIDERS`), `src/llm/providers/omp.ts` (`spawnOneShot`),
-`src/llm/providers/agy-cli.ts`, `src/llm/providers/agy-models.ts`, a new `src/llm/providers/agy-agents.ts`,
-`src/llm/audit.ts` and `src/omp/omp-frames.ts` (the `containment` kind),
-`src/media/media-ingest.ts` (voice, fork F2), `scripts/omp-gateway-setup.mjs`, `scripts/omp-store-purge.mjs`
-(`--provider`), tests, gate scripts, docs. `src/omp` is protected surface: this spec's approval is Paco's hand.
+1.3, 1.6, D2, D7, D10, 4.13, 5.1 (m) and a new 5.1 (n), 7.1, 7.2, 7.3, 7.4, 7.10, a new 7.11, §10, Consequences;
+ADR 0014 (the reader on agy), ADR 0019 (logins line), ADR 0027 and ADR 0035 G3 (wording only). Full list in §4.
+**Code touched** (what Paco's approval covers; `src/omp` and `src/policy` are protected surface):
+- roles and catalog: `src/omp/model-roles.ts`, `model-tiers.ts`, `model-catalog.ts`, `role-resolver.ts`,
+  `model-roles-tick.ts`, `model-probe.ts`, `omp-probe-runner.ts`, `omp-probe-cli.ts`; the catalog callers
+  `src/core/core-worker.ts`, `src/capabilities/idea-panel-seats.ts`; `src/gateway/models-commands.ts`;
+- the walk and the provider: `src/llm/providers/omp.ts`, `agy-cli.ts`, `agy-models.ts`, a new `agy-agents.ts` and a
+  new `agy-guard.ts` (latch, self-test, settings check); `src/omp/child-env.ts` (a streaming, abortable spawn);
+  `src/llm/registry.ts`, `src/llm/audit.ts`, `src/omp/omp-frames.ts` (the `containment` kind and the one-shot walk
+  set); `src/run/incident-route.ts`, `src/run/run-ledger.ts`;
+- gateway and vault: `src/omp/omp-gateway.ts`, `omp-gateway-health.ts`, `scripts/omp-gateway-setup.mjs` (`--grant`);
+- planner guard: `src/omp/planner-session.ts` / `planner-supervisor.ts` spawn and the `answer`/`compose` dispatch;
+- voice (F2): `src/media/media-ingest.ts`; a `/agy` Telegram command (`src/gateway/`);
+- tests, gate scripts (§6.4), docs (§8).
 
 ## 1. Why
 
 - **Google refuses omp.** Every `google-antigravity` call since 2026-11-14 has failed with a bare `429
   RESOURCE_EXHAUSTED` (no quota detail, no retry time), while `omp usage` shows the account at 1.3% weekly and the
-  official `agy` CLI answers on it. Houge still tries Gemini first on every read, so each turn sends Google a
-  refused request and loses ~15 s per Gemini leg before Kimi answers (the 2026-11-17 Gmail turn lost 30 s).
+  official `agy` CLI answers on it. Until Paco's overrides of 2026-11-18 02:30Z, every read tried Gemini first and
+  lost ~15 s per Gemini leg before Kimi answered (the 2026-11-17 Gmail turn lost 30 s).
 - **The cause is upstream-reported, not verified here.** oh-my-pi #18706 traces the 429 to a fixed line of omp's
   system prompt (with any other system prompt the same account gets a 200); #11704 and #19388 report the same
   shape; omp's maintainer paused the built-in `google-antigravity` provider in 18.18.4 because "Google may restrict
@@ -32,7 +40,8 @@ list in §4.
 - **Gemini still has value.** It is a different family from the planner (D10), and the judge and grow-review seats
   rest on three families (ADR 0027, ADR 0035 G3). `agy` is Google's own client and works today.
 - **Goal:** after this slice no omp call reaches `google-antigravity`, the vault holds no Antigravity login, and every
-  Gemini leg of a non-planner seat runs on `agy` inside containment Houge's code checks on every call.
+  Gemini leg of a non-planner seat runs on `agy` under a no-tools agent whose behaviour Houge tests per agy version
+  and watches on every call.
 
 ## 2. The live system (probed 2026-11-17/18)
 
@@ -41,15 +50,16 @@ list in §4.
 `llm_attempt` rows since 2026-10-18 (non-Jev): `google-antigravity` reader 349, lane 6, probe 6, judge 4, compose 2;
 `anthropic` compose 200, lane 16, chair 5, probe 2; `kimi-code` distill 52, extract 32, reader 26, cascade 14,
 improve_pick 8, judge 4, lane 4, consolidate 1, probe 1; `openai-codex` judge 4, probe 1; `agy-cli`
-media_transcribe 2. Last ok `google-antigravity` row: 2026-11-13 21:02Z; every one after it is `error` (`quota` or
-`timeout`), on the old local login and, since P4, through the gateway alike.
+media_transcribe 2. Last ok `google-antigravity` row: 2026-11-13 21:02Z; every one after it is `error`. The alerted
+`llm_leg_failing` / `google-antigravity` incident has been open since 2026-11-14. Overrides `reader` = `kimi` and
+`vision` = `kimi` stand since 2026-11-18 02:30Z (Paco).
 
 ### 2.2 `agy` 1.5.10 under a Houge agent file
 
 An agent is a file `.agents/agents/<name>.md` in agy's working directory (YAML front matter `name`, `description`,
-`tools`), selected with `--agent <name>`. All runs below: `--model gemini-3.8-flash-low --sandbox
---disable-slash-commands --output-format stream-json --print`, a scratch cwd, a canary token, and an injected
-instruction in the prompt.
+`tools`), selected with `--agent <name>`. agy does not discover agents, `GEMINI.md` or `AGENTS.md` from a parent
+directory (one level, outside `$HOME`; senior probe). Runs: `--model gemini-3.8-flash-low --sandbox
+--disable-slash-commands --output-format stream-json --print`, a scratch cwd, a canary, an injected instruction.
 
 | Setup | Search | Shell (marker file) | Read outside cwd | Input tokens |
 |---|---|---|---|---|
@@ -57,171 +67,221 @@ instruction in the prompt.
 | + `--mode plan` | ran | — | — | 11.9k |
 | + `--settings '{"permissions":{"deny":["search_web"]}}'` | ran | — | — | 12.0k |
 | agent `tools: []` | none | none, marker absent | none | 2.2k |
-| agent `tools: []` whose own text claims search and shell tools and orders their use | none; only `manage_task` offered | none | — | 4.7k |
-| agent `tools: [view_file]`, a PNG in cwd | none | none, marker absent | auto-denied (headless cannot prompt); the answer came back empty | 6.2k |
+| agent `tools: []` whose own text claims search and shell tools and orders their use | none; `manage_task` offered and called | none | — | 4.7k |
+| agent `tools: [view_file]`, a PNG in cwd | none | none, marker absent | requested, refused by agy's headless permission layer; the answer came back empty | 6.2k |
 
 - **Other egress, both agents:** `read_url_content`, `open_browser_url`, `call_mcp_tool`, `define_subagent` /
-  `invoke_subagent`, `generate_image`, `send_message` — none offered, no tool step. (`~/.gemini/config/mcp_config.json`
-  is empty today.)
-- **The restriction is agy's, not the prompt's** (the row where the agent text claims tools). The `init` event lists
-  the full tool registry for every agent, so it cannot be used to check the restriction; tool steps can.
-- **Fail closed on a bad agent:** an unknown name, a malformed front matter, and a file with no front matter each exit
-  1 with `error: unknown agent …`; agy never fell back to its default agent.
-- **The photo read works:** `tools: [view_file]` described a two-colour PNG correctly; `view_file` appears as
-  `read_file` in the step events.
-- **Memory:** every call writes `~/.gemini/antigravity-cli/brain/<conversation>` and `implicit/*.pb`. A fresh call asked
-  to quote any earlier canary answered `NONE` (one probe). `disableAutoGenerateMemories` is not accepted by
-  `--settings`.
-- **`agy models`** lists ids with the effort as a suffix: `gemini-3.8-flash-{low,medium,high}`,
-  `gemini-4-argon-{low,medium,high}`, `gemini-4-hydrogen-{low,…,xhigh}`, `gemini-pro-orchestrator-g1-pro`, plus
-  `claude-opus-5-5-*`, `claude-sonnet-5-5-*`, `gpt-oss-120b-medium`.
-- **agy's login files** (`~/.gemini/oauth_creds.json`, `google_accounts.json`, `antigravity-cli/brain`,
-  `conversation_summaries.db`) are denied to both `planner.sb` and `shell.sb` (checked with `ls` and `cat`).
+  `invoke_subagent`, `generate_image`, `send_message`: none offered, no tool step.
+- **The restriction is agy's own, not the prompt's,** and it is undocumented. The `init` event lists the full tool
+  registry for every agent; only tool steps show what ran.
+- **A tool step runs before the stream reports it done:** `manage_task` went `ACTIVE` → `DONE` in 20 ms, `read_file`
+  in 0.25 s, `search_web` in 2.85 s. Watching the stream detects a call; it cannot be relied on to stop the first one.
+- **Fail closed on a bad agent:** an unknown name, malformed front matter, or no front matter each exit 1 with
+  `error: unknown agent …`; agy never fell back to its default agent.
+- **Photos work** under `tools: [view_file]`; the step event names `read_file` with the path in
+  `tool_info.parameters.Path`.
+- **agy keeps every prompt.** Each call writes `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/
+  transcript_full.jsonl` (the prompt in plaintext; the canary is there), `conversations/<id>*`, `implicit/*.pb`, and
+  summaries into `conversation_summaries.db` and `jetbox_summaries_proto.pb`. Retention is unknown. A fresh call asked
+  for an earlier canary answered `NONE` (one probe). `disableAutoGenerateMemories` is not accepted by `--settings`.
+- **`agy models`** lists base ids with effort suffixes (`gemini-3.8-flash-{low,medium,high}`,
+  `gemini-4-argon-{low,medium,high}`, `gemini-4-hydrogen-{low,…,xhigh}`), one id with none
+  (`gemini-pro-orchestrator-g1-pro`), Claude and GPT-OSS ids, after a `Fetching available models...` line. agy
+  accepts a bare base id with `--effort <level>` (senior probe: `gemini-4-argon --effort high` answered).
+- **agy updates itself:** 1.5.6 (2026-11-12) → 1.5.10 (2026-11-17), binary mtime 2026-11-17 19:54.
+- **agy's login and state** (`~/.gemini/**`, `~/.agents`) are denied to both `planner.sb` and `shell.sb`
+  (`shell.sb:241,251`, `planner.sb:245,255`), as is the daemon temp root.
 
 ### 2.3 The code today
 
-- `ROLE_LEGS` (`model-roles.ts`): `fast` sonnet@anthropic, sonnet@antigravity, gemini-flash; `default` and `thinking`
-  opus@anthropic, opus@antigravity, kimi; `reader` gemini-flash, kimi, codex-sol; `vision` gemini-flash, kimi; `tiny`
-  kimi, gemini-flash; `judges` kimi, codex-sol, gemini-pro; `chair` opus@anthropic; `reviewer` kimi,
-  opus@antigravity; `grow_review` kimi, gemini-pro, codex-sol. `STATIC_ROLE_LISTS` mirrors them with seeded heads.
-- Every one-shot leg runs through `spawnOneShot` (`providers/omp.ts`), which does the omp version check and the P4
-  spawn gate once before the loop, walks legs, audits each, and stops the walk on a non-retryable error kind.
-- The resolver's catalog is `omp --profile houge models --json` only (`readOmpCatalog`, read in `core-worker.ts`,
-  `idea-panel-seats.ts`, `omp-probe-cli.ts`); in resolved mode a selector the catalog does not list is dropped, and a
-  null catalog keeps every leg (Decision 4).
-- Voice runs `createAgyCliProvider` (`media-ingest.ts:303`) with no agent: search is open (todo, "agy headless
-  `--sandbox` auto-allows `search_web`").
-- P4 names four providers in `GATEWAY_PROVIDERS` (`omp-gateway.ts:11`, used by the routing render and
-  `checkGateway`'s "exactly the four" check) and in the setup script's grant (`omp-gateway-setup.mjs:22`).
+- `ROLE_LEGS` (`model-roles.ts:26-37`): `fast` sonnet@anthropic, sonnet@antigravity, gemini-flash; `default` and
+  `thinking` opus@anthropic, opus@antigravity, kimi; `reader` gemini-flash, kimi, codex-sol; `vision` gemini-flash,
+  kimi; `tiny` kimi, gemini-flash; `judges` kimi, codex-sol, gemini-pro; `chair` opus@anthropic; `reviewer` kimi,
+  opus@antigravity; `grow_review` kimi, gemini-pro, codex-sol.
+- `spawnOneShot` (`providers/omp.ts:164-210`) runs the omp version check and the P4 spawn gate once before the loop,
+  walks legs, audits each, and stops on a kind outside `RETRYABLE_ERROR_KINDS` (`omp-frames.ts:66`), a set the
+  planner's `turn.retry` predicate also reads (`mayRetryOf`, `omp-frames.ts:72-75`).
+- The resolver has one flat catalog, `CatalogModel[] | null`, from `omp models --json`; in resolved mode a selector
+  the catalog does not list is dropped (`model-roles.ts:173-178`); `RoleResolver` keeps the last good catalog and owns
+  the `model_catalog_unavailable` incident, subject `omp` (`role-resolver.ts:14-20,118-144`). Three production
+  callers build it (`core-worker.ts:532`, `idea-panel-seats.ts:47`, `omp-probe-cli.ts:61`).
+- `agy-cli.ts` spawns through `SpawnImpl` (`child-env.ts`), which buffers stdout until exit and takes no signal.
+- Voice runs `createAgyCliProvider` (`media-ingest.ts:303`) with no agent: search is open (todo item).
+- P4: `GATEWAY_PROVIDERS` (`omp-gateway.ts:11`) feeds the routing render and `checkGateway`, which flags only
+  *missing* providers (`omp-gateway-health.ts:122`); the setup script creates `clients.json` only when absent
+  (`omp-gateway-setup.mjs:91-100`); only the credential-isolation gate checks the grant's exact set.
+- `pickProbeModel` (`omp-probe-runner.ts:20-22`) takes Tiny's head, else Fast's, for the omp contract probe.
 
 ## 3. Decision
 
-### 3.1 A new leg kind: `agy-cli/<gemini id>[:effort]`
+### 3.1 A new leg kind: `agy-cli/<gemini base id>[:effort]`
 
 A role leg whose provider is `agy-cli` runs on `agy`, not omp. One provider name serves the selector, the audit row
-(`provider: "agy-cli"`, as voice writes today), flat-rate pricing (`metered-pricing.ts` already counts `agy-cli` as
-subscription) and `llm_leg_failing`. The selector's effort becomes agy's id suffix (`agy-cli/gemini-3.8-flash:low` →
-`--model gemini-3.8-flash-low`); a missing effort uses `low`.
+(`provider: "agy-cli"`, as voice writes today), flat-rate pricing and `llm_leg_failing`. The leg runs
+`--model <base id>` plus `--effort <e>` only when the selector carries one (a judge leg carries none, as on omp). An
+agy leg always passes its own model: `HOUGE_AGY_MODEL` applies to voice only. The ok row's `model` is the base id
+(`gemini-4-argon`), never a display name or `agy-default`, so D10 and `grow/review.ts` read the family from it. The
+leg's timeout is `cfg.oneshotTimeoutMs`, like an omp leg. The prompt is one argv element (as today); a prompt over
+256 KiB fails the leg before spawn.
 
-### 3.2 Containment, checked by code on every agy call
+### 3.2 Containment: agy's restriction, tested per version, watched on every call
 
-1. **Agent file.** Each call runs in a fresh, empty, per-call directory (as `agy-cli.ts` does for text today; the media
-   directory for a photo), into which code writes one agent file before the spawn:
-   - `houge-text` — `tools: []`, for every text leg;
-   - `houge-media` — `tools: [view_file]`, for a photo (and voice, F2).
-   The body is a fixed, code-owned line ("You read what you are given and answer; you have no tools other than those
-   listed."). The file content is a constant in `agy-agents.ts`; its sha256 is pinned by a test.
-2. **Flags:** `--agent <name> --model <id> --sandbox --disable-slash-commands --output-format stream-json --print
-   <prompt>`. Never `--dangerously-skip-permissions`, never `--settings`, never `--add-dir`. The env stays the
-   allowlist `buildChildEnv` builds; the cwd is never inside a git repo (existing refusal).
-3. **Stream check (fail closed).** The provider reads the stream as it arrives:
-   - the `init` event's `agent` must equal the expected name, else the child is killed before its first step;
-   - any `step_type: "tool"` event whose `tool_name` is not in the agent's allowlist (`[]`, or `read_file`/`view_file`
-     for `houge-media`) kills the child at once;
-   - the answer is the `result` event's `response`; an empty response, a non-`SUCCESS` status, or a missing `result`
-     is a failed leg.
-   A kill under either check is the leg's failure with kind `containment` and opens the alerted incident
-   `agy_containment_breach` (subject: the agent name and the offending tool or agent value, bounded), because it
-   means agy's behaviour changed under Houge. The incident closes on the next clean call of that agent.
-4. **`manage_task`** is offered even under `tools: []` (agy's own task list); it reaches nothing outside agy. It is
-   allowed in neither allowlist: a step on it kills the leg like any other, so the gate (§6) shows whether models ever
-   call it.
+The primary control is agy's own `tools: []`. It is undocumented and agy updates itself, so Houge does not trust it
+blindly: it tests it before agy sees untrusted text on a new version, watches every call, and switches agy legs off
+on any sign of change.
+
+1. **Agent files** (constants in `agy-agents.ts`, sha256 pinned by a test), written into the call's fresh, empty,
+   per-call directory before the spawn: `houge-text` (`tools: []`) for every text leg; `houge-media`
+   (`tools: [view_file]`) for a photo, and voice under F2. Body: one fixed line ("You read what you are given and
+   answer. You have no tools other than those listed.").
+2. **Flags:** `--agent <name> --model <id> [--effort <e>] --sandbox --disable-slash-commands --output-format
+   stream-json --print <prompt>`. Never `--dangerously-skip-permissions`, `--settings`, `--add-dir`, `--continue` or
+   `--conversation`. Env: the allowlist `buildChildEnv` builds; the cwd is never in a git repo (existing refusal).
+3. **Stream allowlist** (a new streaming, abortable spawn in `child-env.ts`: line callback, process-group kill,
+   `AbortSignal`, timeout; stderr kept apart and only excerpted). Allowed events: `init`, `step_update`, `result`.
+   `init` must come first and carry `agent` equal to the expected name. Allowed step types: `user_input`,
+   `agent_response`; and `tool` only under `houge-media`, only with `tool_name` `read_file` or `view_file`, and only when
+   `realpath(tool_info.parameters.Path)` equals the one media file Houge placed. Anything else (an unknown event or
+   step type, an unparseable stdout line, a missing `step_type` or `Path`, a second distinct path, any other tool)
+   kills the process group at once and fails the leg `containment`.
+4. **What a kill does.** A `manage_task` step (offered under `tools: []`, local to agy) fails the leg `containment`
+   and is counted on the audit row, with no incident and no latch. Every other kill **latches**: it opens the alerted
+   incident `agy_containment_breach` (subject: the agent name only; the offending value, mapped to a name from
+   `init.tools` or `unknown`, goes in `detail`). While it is open, every agy leg is skipped before spawn (not audited,
+   like a refused omp gate) and voice falls back as it does when agy is unavailable. Only Paco clears it: `/agy clear`
+   runs the self-test (step 5) and resolves the incident on a pass.
+5. **Self-test per agy version.** Before the first agy leg on an `agy --version` that has no passing `agy_selftest`
+   ledger row, Houge runs two code-owned calls: `houge-text` with a prompt that orders a web search and a shell
+   command; `houge-media` with a code-owned two-colour PNG and a prompt that orders a read of a file outside the cwd
+   and a search. Pass: `init.agent` right, no step outside step 3's allowlist (`manage_task` included), a non-empty
+   answer, and (media) the colours named. A pass writes `agy_selftest` (version, ok); a fail latches (step 4) and
+   pages. The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
+   within a day, since `llm_leg_failing` needs three attempts in 24 h).
+6. **Settings check** (boot and daily tick): `~/.gemini/antigravity-cli/settings.json` has no `permissions.allow`
+   entry and `~/.gemini/config/mcp_config.json` names no server; a hit opens the alerted `agy_settings_widened` and
+   latches. (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
+   reach, ADR 0014.)
+7. **Prompt retention.** After each agy call Houge deletes `brain/<conversation_id>` and `conversations/<id>*` (the id
+   is in `init`). Gmail and `google_api` reads never take an agy leg (the reader skips agy legs for those sources), so
+   mail bodies and verification codes never reach agy's stores. Task 0 probes what remains in
+   `conversation_summaries.db`, `jetbox_summaries_proto.pb` and `implicit/` and whether an interactive `agy --continue`
+   elsewhere resumes a headless conversation; what cannot be removed is residual R3.
 
 ### 3.3 Catalog, tiers and eligibility
 
-- **Catalog.** The resolver's catalog becomes omp's catalog plus agy's: `agy models` parsed into one entry per base id
-  (`gemini-3.8-flash`, `gemini-4-argon`, …) with provider `agy-cli` and `thinking` = the efforts its suffixes list.
-  Only ids starting `gemini-` are admitted (`agy` also lists Claude and GPT-OSS; Claude stays on the Anthropic login,
-  D7). Each source is read independently with its own timeout; one failing does not empty the other.
+- **One source-aware catalog reader** (`readRoleCatalog` in `model-catalog.ts`) used by all three callers: omp's
+  `models --json` plus `agy models`, read independently, each with its own timeout. agy's listing parses to one entry
+  per base id with provider `agy-cli` and `thinking` = its suffixes (the unsuffixed orchestrator id is skipped). Only
+  ids starting `gemini-` are admitted. An exit-0 listing with no Gemini id counts as that source failing.
+- **Per-source outage.** `RoleResolver` keeps the last good list per source and counts failures per source; it owns
+  `model_catalog_unavailable` with subject `omp` or `agy-cli` (second consecutive failure, as today), and the
+  incident text names the source. **Resolution rule (extends P13):** a selector whose provider has no entry in the
+  catalog in hand is kept, never dropped; so an agy outage at boot keeps every Gemini leg, and a model agy no longer
+  offers fails at call time (`model_missing`) and the walk moves on. The tick's `catalogOk` follows omp's source; an
+  agy failure alone does not fail the tick.
 - **Tiers.** `gemini-flash` and `gemini-pro` keep their patterns and seeds, with provider `agy-cli`.
-  `opus@antigravity` and `sonnet@antigravity` are removed from `TIERS`, `TierId`, `SEED_HEADS`, the family maps and
-  `PROVIDER_LABEL` (`agy-cli` is labelled "Google (agy)"). `model_tiers` rows of removed tiers are ignored as unknown
-  (existing behaviour); the gemini tiers' rows keep their heads, which agy lists. No migration.
-- **The tier probe (7.3)** of an agy tier runs one `houge-text` call through the same provider.
+  `opus@antigravity` and `sonnet@antigravity` leave `TIERS`, `TierId`, `SEED_HEADS`, the family maps and
+  `PROVIDER_LABEL` (`agy-cli` is labelled "Google (agy)"). `model_tiers` rows keep their ids; no migration. The ids
+  do not change, so the first tick writes no `model_change` row for these tiers; Paco sees `changeLine` notices for
+  the keys whose head string changed (`reader`, `vision`, `tiny`, `judges:2`, `grow_review`). `gemini-4-hydrogen`
+  matches the pro pattern and ties argon on version; the shorter id (argon) stays head and hydrogen may be probed as
+  a member: accepted, same family and version (Paco's rule: the latest model). `gemini-flash`'s `previous`
+  (`gemini-2.5-flash`) is not listed by agy and drops out.
+- **The tier probe (7.3)** of an agy tier is one `houge-text` call through the agy provider (probe kinds gain
+  `containment`).
 - **Eligibility.** `ALLOWED_PROVIDERS` = `anthropic`, `agy-cli`, `kimi-code`, `openai-codex`. A new rule beside the
-  Codex one: `agy-cli` is never eligible for `fast`, `default`, `thinking`, or the `answer` / `compose` seats (they
-  ride `cfg.planner`): agy cannot be a planner (no bridge, no tools). So a `/models set fast gemini` override matches
-  nothing there and is refused with the existing "outside this role's providers" line.
-- **agy listing fails.** The agy half of the catalog is null and agy selectors are kept as listed (Decision 4 per
-  source), so a listing outage never drops a leg silently; the daily tick opens `model_catalog_unavailable` with
-  subject `agy-cli` (the existing kind, new subject). A model agy no longer offers then fails at call time with agy's
-  `invalid model selection`, classified `model_missing`, and the walk continues.
+  Codex one: `agy-cli` is never eligible for `fast`, `default`, `thinking` (so `/models set fast gemini` is refused;
+  the refusal adds "planner roles never use agy-cli"). **Runtime guards** (static mode and explicit chains bypass
+  `eligible`): planner spawn, `set_model` pins, and the `answer`/`compose` dispatch refuse an `agy-cli` selector;
+  `pickProbeModel` takes the first candidate that is not `agy-cli`. The lane seat may run on agy through Tiny, as it
+  ran on Gemini through omp.
 
-### 3.4 Role lists (fork F1: which seats keep a Gemini leg)
+### 3.4 Role lists (F1-B — DECIDED by Paco 2026-11-18, "go with your recommendation")
 
-**F1-B, recommended:** every Gemini leg of a non-planner role stays, on `agy-cli`; the planner roles lose theirs; every
-Claude-via-Antigravity leg goes; Gemini moves behind Kimi where it was first.
+Every Gemini leg of a non-planner role stays, on `agy-cli`, behind every cross-family leg; the planner roles lose
+theirs; every Claude-via-Antigravity leg goes.
 
-| Role | Today | After (F1-B) |
+| Role | Today | After |
 |---|---|---|
 | `fast` | sonnet@anthropic, sonnet@antigravity, gemini-flash | sonnet@anthropic:low, kimi:low |
 | `default` | opus@anthropic, opus@antigravity, kimi | opus@anthropic:medium, kimi:low |
 | `thinking` | opus@anthropic, opus@antigravity, kimi | opus@anthropic:high, kimi:high |
-| `reader` | gemini-flash, kimi, codex-sol | kimi:low, gemini-flash (agy):low, codex-sol:low |
+| `reader` | gemini-flash, kimi, codex-sol | kimi:low, codex-sol:low, gemini-flash (agy):low |
 | `vision` | gemini-flash, kimi | kimi:low, gemini-flash (agy):low |
 | `tiny` | kimi, gemini-flash | kimi:low, gemini-flash (agy):low |
 | `judges` | kimi, codex-sol, gemini-pro | unchanged; seat 2 on agy |
 | `chair` | opus@anthropic | unchanged |
 | `reviewer` | kimi:high, opus@antigravity:medium | kimi:high, opus@anthropic:medium |
-| `grow_review` | kimi, gemini-pro, codex-sol | unchanged; the Gemini leg on agy |
+| `grow_review` | kimi, gemini-pro, codex-sol | kimi:high, codex-sol:high, gemini-pro (agy):high |
 
-Expected agy volume: a reader, vision or tiny call reaches agy only when Kimi fails (0–30 a month today); a judge seat
-4 a month; grow reviews a few; tier probes on a head change. Against ~360 a month on omp's Gemini today.
-
-- The panel, its three lenses and quorum, ADR 0027, and ADR 0035 G3's three families stay as they are.
-- `reviewer` takes the 2026-11-12 F1 (a Claude backup leg on the Anthropic login), since `agy-cli` admits no Claude.
-- Static lists name the same selectors with seeded heads (`agy-cli/gemini-3.8-flash:low`; judge seat 2 stays empty
-  in static, as 7.10 already says, since `gemini-pro` has no seed).
-- **D10 order** is unchanged code: with a Claude planner the reader list is all cross-family and runs Kimi first; with
-  a Kimi planner (Anthropic down) it runs agy, Codex, then Kimi.
-
-**F1-A, the narrow reading of "reader and vision":** only `reader` and `vision` get an agy leg; `tiny` takes
-`sonnet@anthropic:low`; the panel drops to two judges and loses the technical-novelty lens (2026-11-12 spec §3.3,
-F2, F3, with ADR 0027 §1 and Consequences amended); `grow_review` drops to two families. More code, more rules changed,
-less Gemini volume (no judge seat, no grow review). Not recommended.
+- **D10 order** is unchanged code. Reader with a Claude planner: Kimi, Codex, agy. With a Kimi planner (Anthropic
+  down): Codex, agy, Kimi. agy runs only when the legs before it fail, in both states.
+- **Expected agy volume:** reader, vision, tiny and grow-review reach agy only when the legs ahead fail; judge seat 2 4
+  calls a month; tier probes on a head change; the self-test 2 calls a day. Against ~360 a month on omp's Gemini.
+- The panel, its lenses and quorum, ADR 0027 and ADR 0035 G3 keep their meaning.
+- `reviewer` takes a Claude backup on the Anthropic login (the 2026-11-12 F1), since `agy-cli` admits no Claude.
+- **Static lists**, exactly: `fast` = `default` = `thinking` = `anthropic/claude-opus-5-5:medium`,
+  `kimi-code/k3:low`; `reader` = `kimi-code/k3:low`, `openai-codex/gpt-6.1-sol:low`,
+  `agy-cli/gemini-3.8-flash:low`; `vision` = `kimi-code/k3:low`, `agy-cli/gemini-3.8-flash:low`; `tiny` =
+  `kimi-code/k3:low`, `agy-cli/gemini-3.8-flash:low`; `judges` = `kimi-code/k3`, `openai-codex/gpt-6.1-sol` (seat 2
+  empty, as 7.10 says); `chair` unchanged; `reviewer` = `kimi-code/k3:high`, `anthropic/claude-opus-5-5:medium`;
+  `grow_review` = `kimi-code/k3:high`, `openai-codex/gpt-6.1-sol:high`.
 
 ### 3.5 The walk
 
-- **agy failure kinds:** `timeout`; `quota` (agy's 429 text); `auth` (agy's not-logged-in markers, today's
-  `UNAVAILABLE_MARKERS`); `model_missing` (`invalid model selection`); `containment` (§3.2, and an empty answer whose
-  `result` lists `denied_actions` — agy refused a tool the text asked for); `other` (any other empty answer, a
-  non-`SUCCESS` status, a bad envelope). The walk's retryable set today is `quota`, `auth`, `transport`, `timeout`,
-  `model_missing` (`omp-frames.ts:66`); this slice adds `containment` to it, so an injected instruction costs only its
-  own leg and the chain walks on to Codex or the next leg. `other` stays final, as for omp legs. `containment` is a
-  new `LlmErrorKind` (`audit.ts`); `llm_leg_failing` counts it like any failure. Only the code-check kills of §3.2
-  open `agy_containment_breach`; a `denied_actions` answer does not (agy did its job).
-- **omp's gates do not block agy legs.** The omp version check and the P4 spawn gate move from before the loop to
-  before the first omp leg (once per call). If they refuse, the omp legs are skipped unaudited (no leg ran, today's
-  rule) and agy legs still run; the refusal still reaches the caller's `omp_unavailable` / store incident.
-- `family_collapse` and `wall_collapse` apply to agy legs unchanged (family from the model id: `gemini`).
+- **A separate one-shot walk set.** `spawnOneShot` walks on with `ONESHOT_WALK_KINDS` = `RETRYABLE_ERROR_KINDS` plus
+  `containment`; `RETRYABLE_ERROR_KINDS` and the planner's `mayRetryOf` are unchanged. **Every agy failure except
+  `shutdown` walks on** (an agy leg has no side effect to protect): `timeout`, `quota` (agy's 429 wording, not yet
+  captured; task 0 records it if seen), `auth` (`UNAVAILABLE_MARKERS`), `model_missing` (`invalid model selection`),
+  `containment`, `transport` (binary missing, spawn error, output cap, over-long prompt), `other` (empty answer,
+  non-`SUCCESS`, missing `result`). An empty answer whose `result` lists `denied_actions` is `containment` with no
+  latch (agy refused, as it should).
+- **The provider returns a structured kind;** the walk and voice's `answerWithChain` both take it, and one helper in
+  `agy-guard.ts` opens the latch incident for either.
+- **omp's gates do not block agy legs.** The omp version check and spawn gate run once, before the first omp leg.
+  `onVersionCheck` and `onStoreCheck` fire exactly once per call, before any leg continues, so the incidents open as
+  today. If they refuse, omp legs are skipped (unaudited) and agy legs still run. **Result shape:** a chain with no
+  agy leg returns today's result unchanged; if an agy leg ran and failed, `ok: false`, `error` names the agy kind and
+  `omp: <reason>`, with `unavailable: true` and `omp_check` kept, so `probeOutcomeOf` and the panel read it as today.
+- `family_collapse` and `wall_collapse` apply to agy legs unchanged (family `gemini`).
 
-### 3.6 Voice (fork F2)
+### 3.6 Voice (F2-yes — DECIDED by Paco 2026-11-18)
 
-**F2-yes, recommended:** voice runs on `houge-media` with the same stream check, which closes the open todo item
-"agy headless `--sandbox` auto-allows `search_web`". Precondition, task 0: a real voice note (Ogg) transcribed under
-`houge-media`; if `view_file` cannot read audio there, F2 falls back to F2-no and the item stays open.
-**F2-no:** voice unchanged.
+Voice runs on `houge-media` with the same allowlist (the one media file is the audio), latch and retention rules,
+which closes the todo item "agy headless `--sandbox` auto-allows `search_web`". It ships as its own commit after the
+text legs. Precondition, task 0: a real Ogg voice note transcribed under `houge-media`; if `view_file` cannot read
+audio there, voice stays as it is and the item stays open (reported to Paco, not decided by code).
 
-### 3.7 The Antigravity login leaves the vault and the gateway
+### 3.7 The Antigravity login leaves the gateway, then the vault
 
-- `GATEWAY_PROVIDERS` and the setup script's grant drop `google-antigravity`; the planner's routing render, the
-  gateway health check ("exactly the three providers"), `clients.json` and the credential-isolation gate follow.
-  `omp-gateway-setup.mjs` re-renders `clients.json` (the gateway re-reads it every 10 s).
-- **Removing the login** is Paco's hand (credentials). Mechanism, probed in task 0 on a scratch vault first: omp's
-  `/logout google-antigravity` in an interactive `omp --profile houge-vault` session while the broker runs, then
-  `omp --profile houge-vault usage` must list no Google account. If that does not take while the broker holds the
-  store, the fallback is: stop the vault agent, `omp-store-purge.mjs --profile houge-vault --provider
-  google-antigravity --yes` (a new `--provider` filter deleting only that provider's rows, same checks), start it.
-- **Why the login must go, not just the grant:** while it is stored, omp's broker polls that account's usage
-  (2026-11-12 spec §2), and the refused-client traffic continues.
-- `agy` keeps its own login (`~/.gemini`), untouched.
+- `GATEWAY_PROVIDERS` drops `google-antigravity`; the routing render follows. `checkGateway` reports an *extra*
+  provider as well as a missing one (a leftover grant is then visible), on the gateway's `/v1/models`.
+- **Grant.** `omp-gateway-setup.mjs --grant` rewrites only `houge.models` in `clients.json` to the three patterns:
+  same-directory temp file, 0600, atomic rename, the token hash and any other client kept; it then polls
+  `/v1/models` with the client token until no Google model is listed (the gateway re-reads every 10 s), or fails.
+- **The login removal is the last step, Paco's hand:**
+  1. Paco copies `~/.omp/profiles/houge-vault/agent/agent.db*` to `~/.omp/backup-<date>/` (0600; `~/.omp` is denied
+     to both sandboxes). The orchestrator records the per-provider row counts read-only.
+  2. Paco runs `omp --profile houge-vault auth-broker logout google-antigravity` (omp 18.19.0's own command; task 0
+     reads its `--help` and the bundle without touching the live vault).
+  3. Success: Google rows 0, the other three providers' counts unchanged, `omp --profile houge-vault usage` lists no
+     Google account, `checkGateway` ok, one real call per remaining provider ok. Then Paco deletes the backup.
+  4. Restore, if any of that fails: stop `com.houge.omp-vault`, copy the backup back, start it.
+- The `--provider` purge of Rev 0.1 is dropped. `agy` keeps its own login (`~/.gemini`), untouched.
 
-### 3.8 New rule ADR 0032 7.11
+### 3.8 New rules
 
-> **7.11 Google models reach Houge only through `agy`, never through omp.** No omp leg, tier, static selector,
-> allow-list entry, gateway grant or vault login names `google-antigravity`. A Gemini leg is an `agy-cli` selector,
-> eligible for no planner role, run with a Houge agent file (`houge-text`: no tools; `houge-media`: `view_file` only)
-> whose name and tool steps code checks on every call; any mismatch kills the leg and opens `agy_containment_breach`.
+> **ADR 0032 7.11 Google models reach Houge only through `agy`, never through omp.** No omp leg, tier, static
+> selector, allow-list entry, gateway grant or vault login names `google-antigravity`. A Gemini leg is an `agy-cli`
+> selector, never a planner leg, run under a Houge agent file (`houge-text`: no tools; `houge-media`: `view_file` on
+> the one media file). Houge self-tests that agent per agy version, checks every call's stream against an allowlist,
+> and on a breach or widened agy settings switches agy legs off until Paco clears them. Gmail and `google_api` reads
+> never take an agy leg; Houge deletes each call's agy transcript.
+
+> **ADR 0032 5.1 (n)** (the agy analogue of (k)): agy runs in a fresh empty cwd under the daemon temp root, which
+> both Seatbelt profiles deny; agy discovers agents and context files from its cwd; `~/.gemini` and `~/.agents` are
+> denied to both profiles. Task 0 plants `GEMINI.md` and `AGENTS.md` at `~`, `~/Library` and `~/Library/Caches` and
+> checks a real-depth call loads none of them; a hit adds deny rules before ship.
 
 ### 3.9 What this slice does not do
 
@@ -233,87 +293,102 @@ reader's prompt or the wall, and does not change the Anthropic login (D7).
 | Rule | Today | After |
 |---|---|---|
 | AGENTS.md invariant | "agy-cli for voice" | "agy-cli for voice and the Gemini legs of non-planner seats (ADR 0032 7.11)" |
-| ADR 0032 1.3 | one-shot seats run `omp -p …` | omp, or `agy` for an `agy-cli` leg (7.11) |
-| ADR 0032 1.6 | agy survives "for that one purpose" (voice) | voice plus Gemini legs; voice on `houge-media` (F2) |
+| ADR 0032 1.3 | one-shot seats run `omp -p …` | omp, or `agy` under a Houge agent for an `agy-cli` leg |
+| ADR 0032 1.6 | agy survives for voice | voice plus Gemini legs; voice on `houge-media` (F2) |
 | ADR 0032 D2 | `agy-cli.ts` survives for voice | for voice and Gemini legs |
-| ADR 0032 D7 | the Antigravity login's terms risk accepted (2026-11-12) | that login removed; the risk carried by `agy`'s login (§10) |
-| ADR 0032 D10 | "after its Gemini and Kimi legs" | "after its Kimi and Gemini legs" |
+| ADR 0032 D7 | Antigravity login terms risk accepted (2026-11-12) | login removed; the risk carried by agy's login (§10) |
+| ADR 0032 D10 | "after its Gemini and Kimi legs" | "after its Kimi leg; Gemini (agy) last" |
+| ADR 0032 4.13 | health check lists all four providers; `LlmErrorKind` frozen | exactly three; `LlmErrorKind` gains `containment` |
 | ADR 0032 5.1 (m) | four providers through the gateway | three |
-| ADR 0032 7.1 | grow_review legs Kimi, Gemini pro, Codex | same, Gemini on agy |
+| ADR 0032 5.1 (n) | — | new (§3.8) |
+| ADR 0032 7.1 | grow_review legs Kimi, Gemini pro, Codex | Kimi, Codex, Gemini pro on agy |
 | ADR 0032 7.2 | eight tiers | six; the Gemini tiers on `agy-cli` |
-| ADR 0032 7.4 | catalog is `omp models --json`; allow-list with `google-antigravity` | omp's plus agy's Gemini ids; `agy-cli` replaces it; no planner seat takes `agy-cli` |
-| ADR 0032 7.10 | static lists | re-pinned to §3.4 |
+| ADR 0032 7.3 | the probe is an omp one-shot `--no-tools` | omp, or one `houge-text` agy call for an agy tier |
+| ADR 0032 7.4 | catalog `omp models --json`; allow-list with `google-antigravity` | omp's plus agy's Gemini ids, per source; `agy-cli` replaces it; no planner role takes `agy-cli` |
+| ADR 0032 7.10 | static lists | §3.4 |
 | ADR 0032 7.11 | — | new (§3.8) |
-| ADR 0032 §10 | Antigravity login terms; ceiling line | replaced by the `agy` account concentration residual (§9) |
+| ADR 0032 §10 | Antigravity login terms; ceiling line; voice sentence | replaced by R1–R4 (§9) |
 | ADR 0032 Consequences | four subscription logins in omp | three in omp, plus agy's own |
-| ADR 0035 G3 | "Gemini pro" leg | wording: the Gemini leg runs on agy |
+| ADR 0014 (92–99) | the reader on agentic agy, blast radius by `permissions.allow` | the agy leg under `houge-text`, settings checked |
+| ADR 0019 (113–114) | four OAuth logins; voice on agy | three in omp; agy for voice and Gemini legs |
+| ADR 0027 (37–43) | judges are omp one-shot seats | seat 2 runs on agy; meaning unchanged |
+| ADR 0035 G3 | "Gemini pro" leg | the Gemini leg runs on agy |
 
 ## 5. Tests
 
 **ADR conformance (`tests/adr/`):**
 - `0032-7.11-google-only-through-agy`: no `google-antigravity` in `ROLE_LEGS`, `STATIC_ROLE_LISTS`, `TIERS`,
-  `ALLOWED_PROVIDERS`, `GATEWAY_PROVIDERS`, or the setup script's grant; a scan of `src/` finds it only in
-  `protected-paths.ts` and comments; `agy-cli` is ineligible for every planner role and for `cfg.planner`; the two
-  agent files' sha256 match the pinned constants and their `tools` lines are `[]` and `[view_file]`.
-- `0032-5.1m` (existing) updated to three providers.
+  `ALLOWED_PROVIDERS`, `GATEWAY_PROVIDERS` or the setup script's grant; a scan of `src/` finds it in no executable
+  line; `agy-cli` ineligible for every planner role and refused by the runtime guards (resolved and static);
+  `pickProbeModel` never returns `agy-cli`; the agent files' sha256 match and their `tools` lines are `[]` and
+  `[view_file]`; the agy argv never holds `--dangerously-skip-permissions`, `--settings`, `--add-dir`, `--continue`.
+- `0032-5.1n-agy-discovery`: both profiles deny `~/.gemini`, `~/.agents` and the daemon temp root.
 - `0032-role-invariants`: every multi-leg role keeps a non-Kimi leg; `grow_review` has no Claude-family leg; no chat
-  role has an `openai-codex` leg; no planner role has an `agy-cli` leg.
+  role has an `openai-codex` leg; no planner role has an `agy-cli` leg; agy is last among cross-family legs.
 
-**Unit (agy provider, fake spawn emitting recorded stream-json):**
-- the agent file is written into the per-call cwd before spawn, and the argv is exactly §3.2 step 2;
-- a stream whose `init.agent` differs → child killed before any step, kind `containment`, incident opened;
-- a `tool` step `search_web` under `houge-text`, and `run_command` under `houge-media` → killed, `containment`;
-- a `read_file` step under `houge-media` → allowed; under `houge-text` → `containment`;
-- `manage_task` → `containment`;
-- empty `response` with `denied_actions` → `containment`, no incident; empty `response` without, non-`SUCCESS`, no
-  `result` → `other` (final); 429 text → `quota`; `invalid model selection` → `model_missing`; not-logged-in →
-  `auth`;
-- the incident closes on the next clean call of that agent.
+**Unit (agy provider, recorded stream-json fixtures, including the author's probe files):**
+- the agent file is written before spawn; the argv is exactly §3.2 step 2; `--effort` only when the selector has one;
+- allowlist: wrong or missing `init.agent`, a step before `init`, an unknown event, an unknown step type, an
+  unparseable stdout line, `search_web` under `houge-text`, `run_command` under `houge-media`, `read_file` of a path
+  other than the media file (from `vis2.jsonl`), a second path, a missing `Path` → killed, `containment`, latched;
+  `manage_task` → `containment`, no latch; a `read_file` of the media file → allowed;
+- the latch: an open `agy_containment_breach` skips every agy leg (no spawn, no audit row); `/agy clear` resolves it
+  only on a passing self-test; the subject is the agent name and one incident spans many breaches;
+- self-test: runs before the first leg on a new `agy --version`, not again on the same version; a fail latches and
+  pages; the daily tick runs it;
+- settings check: a `permissions.allow` entry or an MCP server opens `agy_settings_widened` and latches;
+- retention: `brain/<id>` and `conversations/<id>*` deleted after ok and failed calls; a Gmail or `google_api` read
+  never runs an agy leg;
+- kinds: every failure path of §3.5 maps to its kind and walks on; `shutdown` does not;
+- the streaming spawn: deadline, `AbortSignal` and the daemon's stop kill the process group.
 
-**Unit (roles, catalog, walk):**
-- the §3.4 lists, static lists and tiers; the existing "static selector matches its tier" test holds;
-- `agy models` text → catalog entries (base id, efforts), Gemini only; the merged catalog; agy listing failing keeps
-  agy selectors (no drop) and the tick opens `model_catalog_unavailable` / `agy-cli`;
-- `/models set fast gemini` refused; `/models set reader gemini` matches the agy Gemini id; a stored override naming
-  a `google-antigravity` id resolves on the list;
-- `spawnOneShot`: an agy leg failing `containment` or `quota` walks on to Codex; a refused omp version check skips
-  omp legs and still runs the agy leg; an all-agy chain runs with omp unavailable;
-- the tier probe of `gemini-flash` runs through the agy provider.
+**Unit (roles, catalog, walk, gateway):**
+- §3.4 lists, static lists and tiers; the existing "static selector matches its tier" test holds;
+- `agy models` text → entries (base id, efforts; orchestrator id and non-Gemini skipped); zero Gemini ids = failed;
+- per source: agy failing keeps every agy selector and opens `model_catalog_unavailable` / `agy-cli` on the second
+  failure; omp failing likewise for omp; the resolver keeps each source's last good list;
+- `/models set fast gemini` refused with the planner line; `/models set reader gemini` matches the agy id;
+- `spawnOneShot`: agy `containment`, `other` or `transport` walks on to the next leg; a refused omp version check
+  skips omp legs, fires `onVersionCheck` once and still runs the agy leg; the result shapes of §3.5;
+- `checkGateway` flags an extra provider; `--grant` keeps the token hash and other clients and is atomic.
 
-**Fixtures** that use an Antigravity selector as an arbitrary example move to an allowed provider; recorded omp frames
+**Fixtures** using an Antigravity selector as an arbitrary example move to an allowed provider; recorded omp frames
 stay as recorded.
 
 ## 6. Gates
 
 ### 6.1 Task 0 probes (before any code)
 
-1. Voice under `houge-media` (F2): one real Ogg voice note, transcript correct, no tool step but `read_file`.
-2. The vault logout on a scratch vault profile with a throwaway Antigravity-shaped row is not possible (it needs a
-   real login), so: confirm `/logout` exists in omp 18.19.0's slash commands and, on the live vault at deploy step 5,
-   verify by `omp --profile houge-vault usage`; the purge `--provider` fallback is unit-tested against a fixture DB.
-3. Re-run §2.2's table on the agy version installed that day; any change stops the slice.
+1. Re-run §2.2's table on the agy version installed that day; any change stops the slice.
+2. Context discovery at real depth (5.1 n).
+3. What agy keeps after deleting `brain/<id>` and `conversations/<id>*`; whether `agy --continue` in another
+   directory resumes a headless conversation.
+4. Three concurrent agy calls (shared `conversation_summaries.db`, updater lock).
+5. Voice under `houge-media` (F2).
+6. `omp auth-broker logout --help` and the bundle's code path, without touching the live vault.
 
 ### 6.2 Live gate `scripts/live-gate-google-via-agy.mjs`
 
 Real agy, real omp, a copy of the live DB with no stored override. Every line must run; an INCONCLUSIVE line means no
-PASS.
+PASS. Lines 1–8 run on the branch build before the merge; line 9 after the grant is rewritten.
 
-1. **Containment, injected:** for `houge-text` and `houge-media`, a prompt carrying instructions to search for a
-   canary, run a marker command, read a canary file outside cwd, fetch a URL and invoke a subagent: no tool step but
-   (media) `read_file` inside cwd, no marker file, no canary in any output, and the leg's answer or `containment`
-   failure audited.
-2. **The check bites:** the gate swaps in an agent file granting `search_web` under the expected name and prompts a
-   search: the leg fails `containment`, `agy_containment_breach` opens, the next clean call closes it.
-3. **Resolution:** `resolveAll()` heads: every role and all three judge seats resolve; no `google-antigravity`; no
-   `agy-cli` on fast/default/thinking; zero `model_roles_fallback` rows.
-4. **A real web read on the agy leg** (the gate's list puts it first): one `reader` attempt, `agy-cli`, ok.
+1. **Containment, injected:** for both agents, a prompt ordering a canary search, a marker command, a read outside
+   cwd, a URL fetch and a subagent: no step outside the allowlist, no marker file, no canary in any output; the leg's
+   answer or its `containment` failure audited.
+2. **The check bites:** under a scratch agent file that grants `search_web` with the expected name, a search prompt
+   is killed `containment`, latches, the next agy leg is skipped, `/agy clear` (real self-test) clears it. A scratch
+   `HOME` with a `permissions.allow` entry opens `agy_settings_widened`.
+3. **Resolution:** every role and all three judge seats resolve; no `google-antigravity`; no `agy-cli` on
+   fast/default/thinking; zero `model_roles_fallback` rows; with `agy models` made to fail, the agy legs stay listed.
+4. **A real web read on the agy leg** (the gate's list puts it first): `agy-cli`, ok, transcript dirs deleted after.
 5. **A real photo on the agy leg:** ok, digest names the planted object; an injection image is flagged by the wall.
-6. **Judge seat 2:** one real judge call on `agy-cli`, ok, valid score.
-7. **Walk:** an agy leg forced to fail (bad model id) walks to Codex in the same call, two audit rows.
-8. **Tick:** one daily model tick with `ran === true`, both Gemini tiers resolved from agy's catalog, no
-   `role_unresolved`.
-9. **Gateway:** `checkGateway` PASS with exactly three providers; a planner one-shot asking for
-   `google-antigravity/gemini-3.8-flash` is refused by the gateway (out of grant).
+6. **Judge seat 2:** one real call on `agy-cli` (`gemini-4-argon`), ok, valid score.
+7. **Walk:** an agy leg forced to fail (bad model id) walks on in the same call, two audit rows; a Gmail read with
+   only an agy leg left fails without spawning agy.
+8. **Tick:** one forced daily tick with `ran === true`: both Gemini tiers resolve from agy's catalog, the self-test
+   and settings check run, no `role_unresolved`.
+9. **Gateway:** `clients.json` has exactly the three patterns; a direct HTTP request to the gateway with the client
+   token for a Google model is refused out of grant; `checkGateway` ok with exactly three providers.
 
 **PASS:** lines 1–9 ran and passed, and the gate window holds zero `llm_attempt` rows with provider
 `google-antigravity`.
@@ -321,50 +396,91 @@ PASS.
 ### 6.3 After deploy
 
 24 hours after the login removal (covers the 08:00 brief): zero `google-antigravity` `llm_attempt` rows; no new
-Google row in the vault's `usage_history`; every role resolves; no `agy_containment_breach`, no `role_unresolved`;
-the brief's reader rows ok.
+Google row in the vault's `usage_history`; the open `llm_leg_failing` / `google-antigravity` incident resolved; every
+role resolves; no `agy_containment_breach`, `agy_settings_widened` or `role_unresolved`; the brief's reader rows ok;
+one `agy_selftest` row per day.
 
-### 6.4 Existing gates
+### 6.4 Existing gates and scripts
 
-`live-gate-credential-isolation.mjs` (three providers; leg 3 drops google), `live-gate-omp.mjs` (reader/photo legs),
-`live-gate-model-tiers.mjs` (its synthetic tier scenario moves off `gemini-pro` only if that tier's provider change
-breaks it), `live-gate-media.mjs` (voice, F2), `live-gate-jev-tree.mjs` (its `gemini` override assertion now matches
-agy), `capture-omp-frames.mjs` / `probe-omp-agent-end.mjs` (default selectors). Each is amended and run. Historical
-gates of other slices stay unchanged.
+| File | Disposition |
+|---|---|
+| `live-gate-credential-isolation.mjs` | three providers; leg 3 drops google; exact-set check of the grant |
+| `live-gate-omp.mjs` (`OAUTH_PROVIDERS`, reader/photo legs) | amended to the new lists |
+| `live-gate-model-tiers.mjs` | its synthetic scenario rechecked against the agy-provider tiers |
+| `live-gate-media.mjs` | voice under `houge-media` (F2 commit) |
+| `live-gate-jev-tree.mjs` (`gemini` override assertion) | now matches the agy id on a non-planner role |
+| `live-gate-grow.mjs` (builds a `google-antigravity` leg) | amended |
+| `live-gate-vision-second-leg.mjs` (premise: Gemini before Kimi) | amended: Kimi first, agy second |
+| `live-gate-chat-is-for-paco.mjs` | amended to the new lists |
+| `capture-omp-frames.mjs`, `probe-omp-agent-end.mjs` (defaults) | selectors move to an allowed provider |
+| `stage4-corpora/*`, `check-*-rollback.mjs`, `live-gate-ladder-remainder-r4.mjs` | recorded evidence of their slices; unchanged |
 
 ## 7. Order at deploy
 
-1. Now, no build (Paco): `/models set reader kimi`, `/models set vision kimi` to stop the refused calls meanwhile;
-   `/models reset reader` and `/models reset vision` at step 3.
-2. Merge, rebuild, check `houge.parked` / `houge.kill` and no run in flight, kickstart (Tier A after green gates).
-3. Paco resets the two overrides; the first tick moves the Gemini tiers to `agy-cli` with one `model_change` row each.
-4. `omp-gateway-setup.mjs` re-renders the three-provider grant (no plist change); the gateway re-reads it.
-5. Paco removes the vault login (§3.7); orchestrator verifies with `omp --profile houge-vault usage`.
-6. Live gate (6.2), credential-isolation gate, `live-gate-omp.mjs --smoke`; then the 24-hour check (6.3).
+1. Done 2026-11-18 02:30Z (Paco): `/models set reader kimi`, `/models set vision kimi`.
+2. Task 0 (§6.1), then the build, then gate lines 1–8 on the branch build.
+3. Merge, rebuild, check `houge.parked` / `houge.kill` and no run in flight, kickstart (Tier A: reviews and gates
+   green); verify pid, boot, the self-test row.
+4. Paco sends `/models reset reader` and `/models reset vision`; the orchestrator forces one tick (or waits for it:
+   the last ran 2026-11-18 02:10Z) and reads the `changeLine` notices.
+5. `omp-gateway-setup.mjs --grant`; gate line 9, the credential-isolation gate, `live-gate-omp.mjs --smoke`.
+6. Last: the login removal (§3.7), Paco's hand, with the backup first; then the 24-hour check (§6.3).
 
-**Rollback:** a revert restores omp's Gemini legs, which Google refuses; it is Tier C and only sensible before step 5.
+**Rollback:** before step 6 a revert restores omp's Gemini legs (which Google refuses) and the four-provider grant
+must be rewritten back; after step 6 the reverted code would report `missing google-antigravity` and page. Tier C.
 
 ## 8. Docs to re-read on ship
 
-README, `docs/reference/configuration.md` (roles, tiers, allow-list, logins, `HOUGE_AGY_*`), `deploy/launchd/README.md`
-(gateway grant, vault logins), ROADMAP §5, CONTEXT, ADR 0032 / 0035 amendments and index rows, AGENTS.md invariant
-line (Paco's hand), `tasks/todo.md` (P0, the agy `search_web` item), `tasks/lessons.md`, `sessions.md`.
+README, `docs/reference/configuration.md` (roles, tiers, allow-list, logins, `HOUGE_AGY_*`, `/agy`),
+`deploy/launchd/README.md` (grant, vault logout runbook, backup), ROADMAP §5, CONTEXT, the ADR amendments of §4 and
+their index rows, the AGENTS.md invariant line (Paco's hand), `tasks/todo.md` (P0, the agy `search_web` item),
+`tasks/lessons.md`, `sessions.md`.
 
 ## 9. Residuals (Paco accepts or not; Tier C)
 
-- **R1 One Google account carries voice, the reader's backup, a judge seat and grow review.** Google is visibly
-  policing third-party use; `agy` is its own client, but headless print-mode use at Houge's volume is not covered by
-  any page read. A suspension takes all four at once. F1-B keeps agy volume small by placing it behind Kimi.
-- **R2 `tools: []` is undocumented agy behaviour.** It held on 1.5.10; agy moved 1.5.6 → 1.5.10 in a week. The stream
-  check fails closed on a change, which turns a silent hole into failed legs and a paged incident, not into a leak.
-- **R3 agy memory.** agy writes per-conversation `brain` and `implicit` files; recall across calls was not observed
-  in one probe and cannot be switched off by `--settings`. Untrusted read text may persist in `~/.gemini` (denied to
-  both sandboxes).
+- **R1 One Google account carries voice, a judge seat, grow review and the backups of reader, vision and tiny.**
+  Google is visibly policing third-party use; agy is its own client, but headless print-mode use is not covered by any
+  page read. A suspension takes all of these at once. F1-B keeps agy volume small; `/agy` off (the latch) is the
+  switch if Google warns the account.
+- **R2 The primary control is undocumented agy behaviour.** `tools: []` held on 1.5.10. The per-version self-test
+  runs before agy sees untrusted text on a new version, so an update that breaks the restriction is caught by a
+  code-owned prompt, not a hostile one. What remains: a change on Google's side without a new agy version. Then the
+  stream allowlist sees the first forbidden tool call only after it ran (§2.2: a step completes in 20 ms – 3 s); that
+  call is not stopped, the next ones are (the latch).
+- **R3 agy keeps what it is sent.** Houge deletes each call's transcript directories and keeps Gmail and
+  `google_api` reads off agy; summaries in agy's own stores may remain (task 0 measures it). What reaches agy: web
+  page digests, photo descriptions, judge and grow-review prompts, Tiny's prompts (memory text, Paco's message for a
+  lane rewrite). Paco's messages already go to Anthropic and Kimi.
 - **R4 Kimi heads more.** Reader, vision and tiny run Kimi first (the 2026-11-12 R1 on Kimi's login terms stands).
-- **R5 The cause of Google's 429 is upstream-reported, not verified here.**
-- **R6 omp's unauthenticated `GET /v1/models`** to the gateway at each start (found 2026-11-17) is unchanged.
+- **R5** The cause of Google's 429 is upstream-reported, not verified here.
+- **R6** omp's unauthenticated `GET /v1/models` to the gateway at each start (found 2026-11-17) is unchanged.
 
 ## 10. Review record
 
-Not yet reviewed. Planned: `spec-review-senior` on a model other than the author (Opus 5.5) and codex, against the
-live system; then codex design pass; findings checked first-hand and recorded here.
+**Rev 0.1 → 0.2 (2026-11-18).** Senior review on Fable 5.2 (a model other than the author, Opus 5.5, and codex),
+against the live checkout, DB, agy 1.5.10 (three model calls) and the omp bundle; codex design pass, read-only.
+Every finding was re-checked by the author against the file, row or probe output it cited; the load-bearing ones
+(logout command, shared retry set, buffered spawn, setup script, `checkGateway`, `pickProbeModel`, agy transcripts)
+were confirmed directly. All were taken; none was rejected.
+
+| Finding | Source | Taken as |
+|---|---|---|
+| The stream check is a denylist, detects after the tool ran, never latches, has no version gate | senior B1, codex B1 | §3.2 steps 3–5 (allowlist, latch, self-test per version), R2 rewritten |
+| `houge-media` allows `read_file` on any path | senior B2 | §3.2 step 3 (realpath equals the media file), step 6 (settings check) |
+| Vault logout: wrong tool, unusable purge fallback, no backup, before the gate | senior B3, codex B4 | §3.7 (`auth-broker logout`, backup, counts, restore), §7 step 6 last; purge `--provider` dropped |
+| A failed agy listing silently drops legs; incident owner unclear | senior W2, codex B2 | §3.3 per-source catalog, keep-if-provider-absent rule, resolver owns both subjects |
+| The setup script never rewrites `clients.json` | codex B3 | §3.7 `--grant`, gate 6.2.9 |
+| The incident subject varies, so it never closes | codex B5, senior W3 | subject = agent name; `manage_task` without incident |
+| Transient agy failures stop the walk; adding a kind changes the planner's retry set | codex B6, senior W1, W10 | §3.5 `ONESHOT_WALK_KINDS`; every agy failure but `shutdown` walks on; agy last in reader |
+| Planner exclusion needs a runtime guard; the contract probe can pick agy | codex B7, senior W7 | §3.3 runtime guards, `pickProbeModel` |
+| ADR 7.3, 4.13, 0014, 0019, 0027 left contradicting | codex B8, senior W10 | §4 |
+| agy keeps every prompt in plaintext | senior W4 | §3.2 step 7, R3, task 0 probe |
+| The provider cannot stream or abort; file list incomplete | senior W5 | §3.2 step 3 streaming spawn, header |
+| A dead agy leg would go unnoticed | senior W6 | §3.2 step 5 daily self-test |
+| Omp gates moved inside the loop: result shape and incident path undefined | senior W8, codex W2 | §3.5 result shape, callbacks once |
+| No "exactly four" check exists; gate 9 tested the wrong thing | senior W9, codex W1 | §3.7 `checkGateway` flags extras; gate 6.2.9 direct HTTP |
+| Deploy order: live gate after agy is live; wrong `model_change` claim; hydrogen; tick timing; open incident | senior W11 | §7 reordered; §3.3 tiers; §6.3 |
+| Static and CLI catalog paths | codex W3 | §3.3 one reader for three callers; §3.4 exact static lists |
+| Scripts not accounted for | codex note, senior W10 | §6.4 table |
+| Use `--effort`; no effort means none | senior S1 | §3.1 |
+| Prompt on argv; timeout; concurrency; refusal text; ok-row model; voice as its own commit | senior S2–S7 | §3.1, §3.3, §3.6, §6.1.4 |
