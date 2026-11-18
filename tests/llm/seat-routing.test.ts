@@ -82,8 +82,8 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
   // leg hand the user a second full leg, and cutting the leg from outside would audit it as `shutdown`, which the
   // llm_leg_failing sweep ignores. The chain deadline times the leg out honestly and starts no later leg.
   it("deadlineMs bounds the whole chain: the hung leg is audited timeout at the deadline and no later leg starts", { timeout: 20_000 }, async () => {
-    const cfg = fakeCfg({ "kimi-code/k3": { sleepMs: 30_000, text: "late" }, "google-antigravity/gemini-3.8-flash": { text: "never asked" } });
-    const tiny = { ...cfg, oneshotTimeoutMs: 5_000, ticks: parseModelChain("kimi-code/k3:low,google-antigravity/gemini-3.8-flash:low") };
+    const cfg = fakeCfg({ "kimi-code/k3": { sleepMs: 30_000, text: "late" }, "openai-codex/gpt-6.1-sol": { text: "never asked" } });
+    const tiny = { ...cfg, oneshotTimeoutMs: 5_000, ticks: parseModelChain("kimi-code/k3:low,openai-codex/gpt-6.1-sol:low") };
     const t0 = Date.now();
     const r = await oneShotAdapter(store, tiny, { correlation_id: "cli:cascade", role: "cascade" }, undefined, { deadlineMs: 1_500 })
       .answer({ question: "Q", system: "S" });
@@ -98,12 +98,12 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
   // (the planner's supervisor stamps only the first; a lane's compose may fall through to its second Fast candidate).
   it("routed_by rides on every leg's attempt row", async () => {
     const cfg = fakeCfg({ "anthropic/claude-sonnet-5-5": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
-      "google-antigravity/gemini-3.8-flash": { text: "ok" } });
-    const chain = parseModelChain("anthropic/claude-sonnet-5-5:low,google-antigravity/gemini-3.8-flash:low");
+      "kimi-code/k3": { text: "ok" } });
+    const chain = parseModelChain("anthropic/claude-sonnet-5-5:low,kimi-code/k3:low");
     const r = await oneShotAdapter(store, cfg, { correlation_id: "cli:lane", role: "lane" }, undefined, { chain, routed_by: "jv_1" }).answer({ question: "Q" });
     expect(r).toMatchObject({ ok: true, answer: "ok" });
     const rows = store.getLedgerEventsByCorrelation("cli:lane").filter((e) => e.event_type === "llm_attempt").map((e) => e.payload);
-    expect(rows.map((p) => [p.role, p.model, p.outcome, p.routed_by])).toEqual([["lane", "claude-sonnet-5-5", "error", "jv_1"], ["lane", "gemini-3.8-flash", "ok", "jv_1"]]);
+    expect(rows.map((p) => [p.role, p.model, p.outcome, p.routed_by])).toEqual([["lane", "claude-sonnet-5-5", "error", "jv_1"], ["lane", "k3", "ok", "jv_1"]]);
   });
   // Spec 2026-11-18 §3.3: answer/compose answer Paco directly like a planner turn; a hand-set chain must never reach agy-cli.
   it("answer with an explicit agy-only chain spawns nothing and fails", async () => {
@@ -223,8 +223,8 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
   // D10 skip rule (spec 2026-10-06 §8): a cross-family reader leg would run first, so the collapse needs a reader chain
   // whose every candidate shares the planner's family.
   it("a reader whose every candidate is on the planner's family still answers and records family_collapse + a wall_collapse event (D10)", async () => {
-    const cfg = { ...fakeCfg({ "*": { text: "digest" } }), reader: parseModelChain("google-antigravity/gemini-3.8-flash:low") };
-    const r = await oneShotAdapter(store, cfg, { correlation_id: "tick:w", role: "reader" }, "gemini").answer({ question: "q" });
+    const cfg = { ...fakeCfg({ "*": { text: "digest" } }), reader: parseModelChain("kimi-code/k3:low") };
+    const r = await oneShotAdapter(store, cfg, { correlation_id: "tick:w", role: "reader" }, "kimi").answer({ question: "q" });
     expect(r.ok).toBe(true);
     const events = store.getLedgerEventsByCorrelation("tick:w");
     expect(events.find((e) => e.event_type === "llm_attempt")?.payload).toMatchObject({ family_collapse: true });

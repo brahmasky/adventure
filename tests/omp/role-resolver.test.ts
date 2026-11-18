@@ -153,7 +153,7 @@ describe("RoleResolver", () => {
   it("a catalog that empties Fast returns no candidate (the supervisor steps up); Default and Thinking fall back to their static list", async () => {
     const store = RunStore.openInMemory();
     // A catalog where every provider is listed and no planner list model is.
-    const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => m.provider === "google-antigravity" && m.id === "gemini-3.1-pro"), ...STILL_LISTED]);
+    const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => m.provider === "agy-cli" && m.id === "gemini-3.1-pro"), ...STILL_LISTED]);
     expect(roles.candidates("fast")).toEqual([]);
     expect(fmt(roles.candidates("default"))).toEqual([...STATIC_ROLE_LISTS.default]);
     expect(fmt(roles.candidates("thinking", { effort: "high" }))).toEqual([...STATIC_ROLE_LISTS.thinking]); // unfiltered, unclamped

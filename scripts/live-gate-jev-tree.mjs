@@ -98,7 +98,7 @@ async function loadModules() {
   const m = Object.assign({}, ...mods);
   const need = ["loadHougeEnv", "DISARM_FLAGS", "CoreWorker", "buildTypedTaskEvent", "Gateway", "RunStore", "createJevClient", "toJevQuestion", "CALIBRATED_ROWS", "TREE_QUESTIONS",
     "isProposal", "criteriaHash", "JEV_INCIDENT_SUBJECT", "runTreeReplay", "detectViolations", "checkJevSkipRate", "JEV_NOT_ATTEMPT_REASONS",
-    "JEV_SILENT_SKIP_REASONS", "ROLE_NAMES", "JUDGE_SEATS", "roleSelectors", "tierHeadsOf", "ALLOWED_PROVIDERS", "CHAT_ROLES", "matchOverride", "clampEffort", "STEP_UP", "readOmpCatalog",
+    "JEV_SILENT_SKIP_REASONS", "ROLE_NAMES", "JUDGE_SEATS", "roleSelectors", "tierHeadsOf", "ALLOWED_PROVIDERS", "CHAT_ROLES", "matchOverride", "clampEffort", "STEP_UP", "readRoleCatalog",
     "RoleResolver", "resolveOmpConfig", "runModelRolesTick", "treeArmed", "TREE_STATUS_ARM_ID", "calibrationRows", "checkOmpVersion", "CASCADE_TIMEOUT_MS", "CATEGORIES",
     "TREE_ANSWER_ARM_ID", "TREE_LOOKUP_ARM_ID", "LANE_WHYS", "treeArmingFor"];
   const missing = need.filter((n) => m[n] === undefined);
@@ -527,9 +527,12 @@ function caseRoleHeads(g, catalog) {
 
 /** 9b: allow-list before matching, seat eligibility and the effort clamp, on the real catalog. */
 function caseRoleRules(g, catalog) {
-  const flash = g.m.matchOverride("gemini-3.8-flash", "fast", catalog);
-  check("9 roles: a gemini pattern never matches google/ (allow-list before matching)", flash.length > 0 && flash.every((c) => c.provider === "google-antigravity"),
+  // ADR 0032 7.11: Gemini is an agy-cli id, eligible on a non-planner role only (allow-list before matching)
+  const flash = g.m.matchOverride("gemini-3.8-flash", "reader", catalog);
+  check("9 roles: a gemini pattern on a non-planner role matches only agy-cli ids", flash.length > 0 && flash.every((c) => c.provider === "agy-cli"),
     flash.map((c) => key(c.provider, c.id)).join(","));
+  const planner = g.m.matchOverride("gemini", "fast", catalog);
+  check("9 roles: a gemini pattern matches nothing on a planner role (planner roles never use agy-cli)", planner.length === 0, planner.map((c) => key(c.provider, c.id)).join(",") || "none");
   const chat = ["fast", "default", "thinking", "vision", "tiny"].flatMap((role) => g.roles.candidates(role));
   check("9 roles: no chat seat candidate is openai-codex", chat.length > 0 && chat.every((c) => c.provider !== "openai-codex"));
   const k3 = g.m.clampEffort({ provider: "kimi-code", model: "k3" }, "medium", catalog, "resolved");
@@ -763,9 +766,12 @@ async function setup(args) {
   const version = m.checkOmpVersion(cfg); // an unrunnable or silent omp refuses every planner spawn (no pin: Decision 13)
   if (!version.ok) throw new Error(`omp startup check failed (${version.kind}): ${version.reason}`);
   // Codex plan review 4: the whole config, so the read runs under the production child env (envPassthrough included)
-  const catalog = await m.readOmpCatalog(cfg);
-  if (!catalog || catalog.length === 0) throw new Error(`omp --profile ${cfg.profile} models --json returned no catalog`);
-  const roles = new m.RoleResolver({ store, readCatalog: () => m.readOmpCatalog(cfg) });
+  // the daemon's own reader (spec 2026-11-18 §3.3): omp's models --json and agy's Gemini ids, per source
+  const read = await m.readRoleCatalog(cfg, { env: process.env });
+  if (!read.omp || read.omp.length === 0) throw new Error(`omp --profile ${cfg.profile} models --json returned no catalog`);
+  if (!read.agy || read.agy.length === 0) throw new Error("agy models returned no Gemini id: the agy-cli legs cannot be checked");
+  const catalog = [...read.omp, ...read.agy];
+  const roles = new m.RoleResolver({ store, readCatalog: () => m.readRoleCatalog(cfg, { env: process.env }) });
   if (!(await roles.refreshCatalog())) throw new Error("RoleResolver.refreshCatalog failed against the real omp");
   const h = harness(m, store, repo, root, roles);
   const g = { m, store, h, root, dbPath, livePath: live, roles, chat: `-1000${Date.now() % 100000}`, worker: h.makeWorker(), runIds: [], triageOnly: new Set(),

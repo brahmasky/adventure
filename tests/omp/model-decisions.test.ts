@@ -62,7 +62,7 @@ describe("turn.model rows — the first leg (spec R6 §4.3)", () => {
     expect(rows(h.store, r)).toEqual([["fallback", "refused", "rule"]]);
     expect(attempts(h.store, r).filter((a) => a.error_kind === "model_missing")).toHaveLength(1);
     expect(h.tm()).toBe(1);
-    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]);
+    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]);
   });
   it("3. a routed Fast turn with every Fast leg refused steps up to Default: fallback/stepped_up, routed_escalation", async () => {
     const h = withRecorder(pins({ 1: "refuse", 2: "refuse" }), routed("fast")); const r = await turn(h);
@@ -95,7 +95,7 @@ describe("turn.model rows — the first leg (spec R6 §4.3)", () => {
     const r1 = await turn(h); const r2 = await turn(h);
     expect(rows(h.store, r1)).toEqual([["fallback", "refused", "rule"]]);
     expect(rows(h.store, r2)).toEqual([]);
-    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]);
+    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]);
     expect(h.tm()).toBe(2);
   });
   it("10. the turn aborted while setModel is held: no turn.model consult", async () => {
@@ -141,7 +141,7 @@ describe("turn.model rows — the retry leg (spec R6 §4.3)", () => {
   it("7. a retry after an earlier leg's refusal counts next_leg, not refused (P14-6)", async () => {
     const h = withRecorder(failing(["429 quota"], { 1: "refuse" })); const r = await turn(h);
     expect(rows(h.store, r)).toEqual([["fallback", "refused", "rule"], ["fallback", "next_leg", "rule"]]);
-    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6", "kimi-code/k3"]);
+    expect(h.session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6", "kimi-code/k3"]);
     expect(h.tm()).toBe(2);
   });
   it("8. the retry pin fails in transport: none/pin_failed, run failed retry_failed", async () => {

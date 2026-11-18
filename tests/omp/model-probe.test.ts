@@ -18,7 +18,7 @@ const ok = () => ({ ok: true as const, version: "18.4.4" });
 
 describe("probeKindOf / probeOutcomeOf", () => {
   it("reads the leg's kind from the aggregate text; falls back to classifyOmpError", () => {
-    expect(probeKindOf("all probe legs failed — google-antigravity/gemini-3.1-pro: model_missing")).toBe("model_missing");
+    expect(probeKindOf("all probe legs failed — agy-cli/gemini-3.1-pro: model_missing")).toBe("model_missing");
     expect(probeKindOf("all probe legs failed — kimi-code/k3.1-pro: quota")).toBe("quota");
     expect(probeKindOf("Model \"x/y\" not found")).toBe("model_missing");
     expect(probeKindOf("all probe legs failed — a/b: deadline")).toBe("other");
@@ -33,10 +33,10 @@ describe("probeKindOf / probeOutcomeOf", () => {
 
 describe("ompProbe through the real one-shot seat (fake omp binary)", () => {
   it("a model omp refuses at start is model_missing; the leg is audited under role probe", async () => {
-    useFakeOmp({ rpcBadModelAtStart: ["google-antigravity/gemini-3.1-pro"], "*": { text: "OK" } }, tmp());
+    useFakeOmp({ rpcBadModelAtStart: ["openai-codex/gpt-9-gone"], "*": { text: "OK" } }, tmp());
     const store = RunStore.openInMemory();
     const probe = ompProbe(store, resolveOmpConfig(process.env), { versionCheck: ok });
-    expect(await probe("google-antigravity/gemini-3.1-pro")).toEqual({ result: "model_missing", kind: "model_missing" });
+    expect(await probe("openai-codex/gpt-9-gone")).toEqual({ result: "model_missing", kind: "model_missing" });
     const roles = store.getLedgerEvents().filter((e) => e.event_type === "llm_attempt").map((e) => (e.payload as { role: string; error_kind?: string }));
     expect(roles.map((r) => [r.role, r.error_kind])).toEqual([["probe", "model_missing"]]);
     store.close();

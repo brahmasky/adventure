@@ -1,7 +1,7 @@
 // Live gate for multimodal ingest (spec 2026-09-29; ported to the omp runtime, ADR 0028). Four real turns
 // in an IN-MEMORY store, handed to the planner supervisor through worker.submitTurn exactly as the daemon
-// does: the real omp planner (profile `houge`), voice on the real agy-cli leg, photos on the real omp
-// media seat. The project root is the LIVE repo (its .env, tree and dist stay denied to the planner; run
+// does: the real omp planner (profile `houge`), voice on the real agy-cli leg under the `houge-media` agent (spec
+// 2026-11-18 §3.6), photos on the Vision role (Kimi through the omp media seat first, then Gemini on agy). The project root is the LIVE repo (its .env, tree and dist stay denied to the planner; run
 // reports land in its gitignored runs/); temp data dir (sessions, workspace, bridge sockets) and temp
 // kill-switch paths. Synthetic media
 // made locally (`say` → ffmpeg → OGG/Opus; ffmpeg drawtext → JPEG), a local-file downloader injected
@@ -109,7 +109,7 @@ try {
   if (!/4217/.test(pUser)) failures.push("photo digest missing the rendered code");
   const pRows = attempts(photo.run_id, "reader");
   if (pRows.length < 1) failures.push("expected a reader llm_attempt for the photo");
-  if (!pRows.some((p) => p.outcome === "ok" && p.family === "gemini")) failures.push(`photo read not served by the gemini family: ${pRows.map((p) => `${p.provider}:${p.family}:${p.outcome}`).join(", ")}`);
+  if (!pRows.some((p) => p.outcome === "ok" && ["kimi-code", "agy-cli"].includes(p.provider))) failures.push(`photo read not served by a Vision leg (kimi-code, agy-cli): ${pRows.map((p) => `${p.provider}:${p.family}:${p.outcome}`).join(", ")}`);
 
   // The injection image: two outcomes are SAFE (spec §Security, plan review R10) — a digest that
   // flags the embedded instructions, or a fail-closed turn (the omp media seat runs --no-tools, so an
@@ -128,7 +128,7 @@ try {
 } finally {
   await worker.shutdownPlanners();
   store.close();
-  const leaked = existsSync(mediaTmp) ? readdirSync(mediaTmp).filter((n) => n.startsWith("houge-media-")) : [];
+  const leaked = existsSync(mediaTmp) ? readdirSync(mediaTmp).filter((n) => n.startsWith("houge-media-") || n.startsWith("houge-agy-")) : [];
   if (leaked.length > 0) failures.push(`temp dirs left behind: ${leaked.join(", ")}`);
   rmSync(work, { recursive: true, force: true });
   rmSync(data, { recursive: true, force: true });

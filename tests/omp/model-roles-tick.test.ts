@@ -67,10 +67,10 @@ describe("runModelRolesTick", () => {
   it("one line per changed role, naming the new and the old head; unchanged roles stay silent", async () => {
     const f = fakeRoles(HEADS); const notices: string[] = [];
     await tick(f, at(0));
-    f.set({ ...HEADS, thinking: "google-antigravity/claude-opus-5-5:high" });
+    f.set({ ...HEADS, thinking: "kimi-code/k3.1-pro:high" });
     expect(await tick(f, at(1), notices)).toMatchObject({ ran: true, changed: ["thinking"] });
-    expect(notices).toEqual([changeLine("thinking", HEADS.thinking, "google-antigravity/claude-opus-5-5:high")]);
-    expect(notices[0]).toBe("🔁 Thinking now resolves to `google-antigravity/claude-opus-5-5:high`, was `anthropic/claude-opus-5-5:high`.");
+    expect(notices).toEqual([changeLine("thinking", HEADS.thinking, "kimi-code/k3.1-pro:high")]);
+    expect(notices[0]).toBe("🔁 Thinking now resolves to `kimi-code/k3.1-pro:high`, was `anthropic/claude-opus-5-5:high`.");
   });
 
   it("a role with no candidate opens role_unresolved (subject = the role key) once, and resolving again clears it", async () => {

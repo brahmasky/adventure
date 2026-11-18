@@ -38,12 +38,14 @@ const NEEDS_TICK = [3, 4, 5, 6].some(want);
 
 const STUB_CHAT = "-1003";
 const MIGRATION = "2026-11-02-loud-degradation";
-const PLANTED = { provider: "google-antigravity", id: "gemini-3.1-pro", thinking: null };
+// 2026-11-18 (ADR 0032 7.11): the Gemini tiers are agy-cli; the planted id is one agy lists nowhere, so its head probe (one houge-text call) ends model_missing
+const PLANTED = { provider: "agy-cli", id: "gemini-3.1-pro", thinking: null };
 const PLANTED_SELECTOR = `${PLANTED.provider}/${PLANTED.id}`;
 const PROPOSAL = "gemini-4-argon";
 const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the planted gemini-3.1-pro only; argon falls out of the tier and becomes a proposal
-/** Spec §4.2 bootstrap, literal (Global Constraints): the heads that matched each tier and ran on 2026-11-01. */
-const LITERAL_SEED = { "opus@anthropic": "claude-opus-5-5", "opus@antigravity": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5", "sonnet@antigravity": "claude-sonnet-5-5",
+/** Spec §4.2 bootstrap, literal (Global Constraints): the heads that matched each tier and ran on 2026-11-01, less the two
+ *  Claude-via-Antigravity tiers that left on 2026-11-18 (spec 2026-11-18 §3.3: a fresh migration seeds the six TIER_IDS). */
+const LITERAL_SEED = { "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5",
   "gemini-flash": "gemini-3.8-flash", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3" };
 const SET_PINS = ["HOUGE_TOMBSTONE_PATH", "HOUGE_DISARM_PATH", "HOUGE_TELEGRAM_CHAT_ID"];
 const DELETE_PINS = ["HOUGE_SCHEDULER_ENABLED", "HOUGE_RADAR_ENABLED", "HOUGE_RADAR_PANEL_ENABLED", "HOUGE_MEDIA_INGEST_ENABLED", "HOUGE_LLM_MEDIA_PROVIDERS",
@@ -229,15 +231,15 @@ async function line6() {
     idempotency_key: key, source_reference: `${key}:ref`, metadata: { tier: "gemini-pro", model_hash: G.d.tierModelHash(PROPOSAL) } }));
   await gw.whenTierTapsSettled();
   const probes = probesAfter(mark); const last = probes[probes.length - 1];
-  const wantRow = { tier: "gemini-pro", selector: `google-antigravity/${PROPOSAL}`, purpose: "tap", result: "pass", kind: "ok" };
+  const wantRow = { tier: "gemini-pro", selector: `agy-cli/${PROPOSAL}`, purpose: "tap", result: "pass", kind: "ok" };
   const override = G.store.latestModelRoleOverrides().get("judges:2");
   const head = G.roles.resolveAll().find((x) => x.key === "judges:2")?.head;
   const replies = outboxByKey(`${key}:%`).map((x) => x.payload.text);
   const wantReplies = [`🔎 Checking \`${PROPOSAL}\` with one short prompt…`,
     `✅ \`${PROPOSAL}\` passed its check; judges:2 now uses it (an override: /models reset judges 2 undoes it).`];
   const okReplies = replies.length === 2 && canon([...replies].sort()) === canon([...wantReplies].sort());
-  const ok = r.ok && probes.length === 1 && canon(last) === canon(wantRow) && override === PROPOSAL && head === `google-antigravity/${PROPOSAL}` && okReplies;
-  return { ok, detail: `intake_ok=${r.ok} tap_probe_rows=${probes.length} (want 1) row_exact=${canon(last) === canon(wantRow)} kind=${last?.kind ?? "none"} override_written=${override === PROPOSAL} judges2_head_is_proposal=${head === `google-antigravity/${PROPOSAL}`} reply_rows=${replies.length} (want 2) replies_exact=${okReplies}` };
+  const ok = r.ok && probes.length === 1 && canon(last) === canon(wantRow) && override === PROPOSAL && head === `agy-cli/${PROPOSAL}` && okReplies;
+  return { ok, detail: `intake_ok=${r.ok} tap_probe_rows=${probes.length} (want 1) row_exact=${canon(last) === canon(wantRow)} kind=${last?.kind ?? "none"} override_written=${override === PROPOSAL} judges2_head_is_proposal=${head === `agy-cli/${PROPOSAL}`} reply_rows=${replies.length} (want 2) replies_exact=${okReplies}` };
 }
 
 // ---- main ----
@@ -269,7 +271,7 @@ async function loadDistModules() {
     isTierId: tiers.isTierId, roleSelectors: mroles.roleSelectors, staticRoleChains: mroles.staticRoleChains, planTier: step.planTier, applyProbe: step.applyProbe,
     ompProbe: probe.ompProbe, runModelRolesTick: tick.runModelRolesTick, failedLine: tick.failedLine, enqueueTierCard: cmds.enqueueTierCard, tierCardText: cmds.tierCardText,
     tierCallbackData: cmds.tierCallbackData, tierModelHash: cmds.tierModelHash, Gateway: gw.Gateway, resolveOmpConfig: ocfg.resolveOmpConfig,
-    resolveOmpCatalogConfig: ocfg.resolveOmpCatalogConfig, judgeSeat: reg.judgeSeat, readOmpCatalog: cat.readOmpCatalog, formatInstantInZone: sched.formatInstantInZone,
+    resolveOmpCatalogConfig: ocfg.resolveOmpCatalogConfig, judgeSeat: reg.judgeSeat, readRoleCatalog: cat.readRoleCatalog, formatInstantInZone: sched.formatInstantInZone,
     resolveDisplayZone: sched.resolveDisplayZone, buildTypedTaskEvent: rr.buildTypedTaskEvent };
   for (const [k, v] of Object.entries(d)) if (!v) throw new SetupError(`${k} missing from dist: rebuild`);
   return d;
@@ -297,8 +299,10 @@ async function setup() {
     G.store.writeModelTier({ tier: "gemini-pro", adopted: null, previous: null, adopted_at: null, rejected_selector: null, rejected_at: null }, new Date().toISOString());
     note("gemini-pro tier put back to unadopted on the copy");
   }
-  G.catalog = await G.d.readOmpCatalog(G.d.resolveOmpCatalogConfig(process.env));
-  if (!G.catalog || G.catalog.length === 0) throw new SetupError("catalog unavailable");
+  // the daemon's reader (spec 2026-11-18 §3.3): omp's list plus agy's Gemini ids; the proposal (gemini-4-argon) is an agy id
+  const read = await G.d.readRoleCatalog(G.d.resolveOmpCatalogConfig(process.env), { env: process.env });
+  if (!read.omp || read.omp.length === 0 || !read.agy || read.agy.length === 0) throw new SetupError(`catalog unavailable (omp=${read.omp ? read.omp.length : "failed"} agy=${read.agy ? read.agy.length : "failed"})`);
+  G.catalog = [...read.omp, ...read.agy];
   G.roles = new G.d.RoleResolver({ store: G.store, env: () => process.env, readCatalog: async () => [...G.catalog, PLANTED] });
   if (!(await G.roles.refreshCatalog())) throw new SetupError("catalog refresh failed");
   const last = G.store.latestModelRolesResolved();

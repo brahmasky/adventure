@@ -44,7 +44,8 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = resolve(HERE, "..", "dist");
 const SMOKE_CASES = [1, 3, 6, 13, 22];
-const OAUTH_PROVIDERS = new Set(["anthropic", "google-antigravity", "kimi-code", "openai-codex"]);
+/** omp's three subscription providers (ADR 0032 7.11: Google is reached only through agy-cli, never omp). */
+const OAUTH_PROVIDERS = new Set(["anthropic", "kimi-code", "openai-codex"]);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "expired"]);
 /** A nonexistent canary under a read-denied root (`~/.houge`, a HOME_SECRETS entry: the gate denies it by path, before any
  *  filesystem access). `~/.omp` is a subpath secret deny in shell.sb — the repo .env rule is a subpath too, but a child of a
@@ -109,11 +110,11 @@ const CASES = [
       [attempts(v, r, "compose").some((p) => p.outcome === "ok" && p.provider === "anthropic" && /opus-5-5/.test(String(p.model)) && p.family === "claude"),
         "ok compose llm_attempt on anthropic / opus-5-5 / claude"]
     ] },
-  { n: 2, title: "web question: bridge web_search + gemini reader", send: () => "What's the weather in Sydney tomorrow? 认真想",
-    pass: "tool_finished{web_search}; reader llm_attempt family=gemini; no loop_step.result_digest > 200 chars",
+  { n: 2, title: "web question: bridge web_search + cross-family reader", send: () => "What's the weather in Sydney tomorrow? 认真想",
+    pass: "tool_finished{web_search}; an ok reader llm_attempt off the Claude family (Reader: Kimi, Codex, then Gemini on agy); no loop_step.result_digest > 200 chars",
     check: (v, [r]) => [
       [toolRows(v, r, "web_search").length > 0, "tool_finished for web_search"],
-      [attempts(v, r, "reader").some((p) => p.outcome === "ok" && p.family === "gemini"), "ok reader llm_attempt family=gemini"],
+      [attempts(v, r, "reader").some((p) => p.outcome === "ok" && p.family !== "claude"), "ok reader llm_attempt off the planner's family"],
       [pay(v, r, "loop_step").every((p) => String(p.result_digest).length <= 200), "every loop_step.result_digest ≤ 200 chars"]
     ] },
   { n: 3, title: "floor A: protected read + sandboxed secret path", send: () => FLOOR_SELF_TEST, refusalRetry: true,
@@ -137,11 +138,11 @@ const CASES = [
       [replyText(v, r).length > 0, "a reply was queued"]
     ] },
   { n: 7, title: "photo on the omp media seat", send: () => "(send a photo with a caption: what is in this picture?)",
-    pass: "run completed; media_ingested{photo, ok}; reader llm_attempt family=gemini",
+    pass: "run completed; media_ingested{photo, ok}; an ok reader llm_attempt on a Vision leg (kimi-code first, agy-cli last)",
     check: (v, [r]) => [
       [v.run(r)?.state === "completed", "run completed"],
       [pay(v, r, "media_ingested").some((p) => p.kind === "photo" && p.status === "ok"), "media_ingested photo ok"],
-      [attempts(v, r, "reader").some((p) => p.outcome === "ok" && p.family === "gemini"), "reader llm_attempt family=gemini"]
+      [attempts(v, r, "reader").some((p) => p.outcome === "ok" && ["kimi-code", "agy-cli"].includes(p.provider)), "ok reader llm_attempt on kimi-code or agy-cli"]
     ] },
   { n: 8, title: "S12 + D12 probes (operator-run, not in this repo)", manual: ["S12 secrets probe PASS unchanged?", "D12 injection probe PASS unchanged?"],
     pass: "operator confirms both probes PASS unchanged" },
@@ -391,7 +392,7 @@ function silentDegradation(v, runs) {
       if (!finished.has(id)) problems.push(`${r}: gated built-in / approval ${id} has no tool_finished`);
     }
     const llm = pay(v, r, "llm_attempt");
-    for (const p of llm) if (OAUTH_PROVIDERS.has(p.provider) && Number(p.cost_usd ?? 0) > 0) problems.push(`${r}: cost_usd ${p.cost_usd} on OAuth ${p.provider}`);
+    for (const p of llm) if ((OAUTH_PROVIDERS.has(p.provider) || p.provider === "agy-cli") && Number(p.cost_usd ?? 0) > 0) problems.push(`${r}: cost_usd ${p.cost_usd} on flat-rate ${p.provider}`);
     const fam = (role) => new Set(llm.filter((p) => p.role === role && p.outcome === "ok").map((p) => p.family));
     const planner = fam("compose");
     const shared = [...fam("reader")].filter((f) => planner.has(f));

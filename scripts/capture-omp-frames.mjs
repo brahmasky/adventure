@@ -10,7 +10,7 @@ const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowliste
 const OUT = new URL("../tests/fixtures/omp-frames/", import.meta.url);
 mkdirSync(OUT, { recursive: true });
 const base = ["--profile", "houge", "--no-skills", "--no-rules", "--no-extensions"];
-const model = "google-antigravity/gemini-3.8-flash:low";
+const model = "kimi-code/k3:low"; // an omp provider: Google is reached only through agy since 2026-11-18 (ADR 0032 7.11); the recorded fixtures keep their provider
 
 function json(name, extra, prompt) {
   const r = spawnSync("omp", [...base, "-p", "--mode", "json", "--no-session", ...extra], {
@@ -24,7 +24,7 @@ function json(name, extra, prompt) {
 
 json("json-ok.jsonl", ["--no-tools", "--model", model], "Reply with exactly: OK");
 json("json-tool.jsonl", ["--tools", "read", "--model", model], "Read the file /etc/hosts and reply with its first word.");
-json("json-error-bad-model.jsonl", ["--no-tools", "--model", "google-antigravity/no-such-model"], "hi");
+json("json-error-bad-model.jsonl", ["--no-tools", "--model", "kimi-code/no-such-model"], "hi");
 
 function rpc(name, commands, { persist = false } = {}) {
   return new Promise((resolve) => {

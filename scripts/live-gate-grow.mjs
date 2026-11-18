@@ -575,8 +575,9 @@ async function line11() {
 // ---- line 8 ----
 const P8 = (name) => `Operator test. Write yourself a short procedure named ${name} for converting running paces between minutes per kilometre and minutes per mile, from your own knowledge, and submit it with grow_submit (numbered prose steps). Use no other tool. Tell me whether it is saved or staged.`;
 function bogusChain(authors) {
-  const all = [["gemini", { provider: "google-antigravity", model: "gemini-9-gate-missing" }], ["gpt", { provider: "openai-codex", model: "gpt-9-gate-missing" }],
-    ["kimi", { provider: "kimi-code", model: "kimi-9-gate-missing" }], ["claude", { provider: "anthropic", model: "claude-9-gate-missing" }]];
+  // omp legs first: a refused omp model costs one gateway request; Gemini is an agy-cli leg since 2026-11-18 (ADR 0032 7.11), last
+  const all = [["gpt", { provider: "openai-codex", model: "gpt-9-gate-missing" }], ["kimi", { provider: "kimi-code", model: "kimi-9-gate-missing" }],
+    ["claude", { provider: "anthropic", model: "claude-9-gate-missing" }], ["gemini", { provider: "agy-cli", model: "gemini-9-gate-missing" }]];
   const pick = all.find(([fam]) => !authors.includes(fam));
   return pick ? [pick[1]] : [];
 }

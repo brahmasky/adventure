@@ -131,7 +131,7 @@ describe("PlannerSupervisor — detached turns (spec §7)", () => {
     const { store, sup, outcome } = harness(session); const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
     // the fresh child is pinned to its spawn leg first (item 6), then the quota error moves it to the next string
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]);
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]);
     expect(session.prompts).toEqual(["hi", RETRY_NOTE]); // the next model is told to continue, never sent a blank prompt
     expect(outcome.done[0]).toMatchObject({ text: "from 4.6" });
     const kinds = store.getLedgerEvents(run_id).filter((e) => e.event_type === "llm_attempt").map((e) => (e.payload as { error_kind?: string }).error_kind);
@@ -250,7 +250,7 @@ describe("PlannerSupervisor — detached turns (spec §7)", () => {
     const { store, sup } = harness(session);
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6", "anthropic/claude-opus-5-5"]);
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6", "anthropic/claude-opus-5-5"]);
   });
 
   it("refuses to start when omp cannot report a version, failing the run with an incident instead of hanging", async () => {
@@ -474,7 +474,7 @@ describe("PlannerSupervisor — model errors, incidents, crash guard (fix round 
     const { store, sup, outcome } = harness(session); const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
     expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "model_error", error_ref: "model_refusal" });
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]); // the spawn pin, then one fallback
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]); // the spawn pin, then one fallback
     expect(outcome.incidents).toEqual([]);
   });
 
@@ -529,7 +529,7 @@ describe("PlannerSupervisor — model errors, incidents, crash guard (fix round 
     expect(outcome.done.find((d) => (d as { run_id: string }).run_id === second)).toMatchObject({ text: "ok" });
     expect(incidentKinds(outcome)).toContain("planner_model_reset_failed");
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5"]);
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5"]);
   });
 });
 
@@ -619,7 +619,7 @@ describe("PlannerSupervisor — resolveMessage hook (Task 13: voice/photo ingest
 });
 
 describe("PlannerSupervisor — omp rejects the model at spawn (live fix, omp 18.4.4)", () => {
-  const TOP = "anthropic/claude-opus-5-5"; const SECOND = "google-antigravity/claude-opus-4-6"; const THIRD = "kimi-code/k3";
+  const TOP = "anthropic/claude-opus-5-5"; const SECOND = "anthropic/claude-opus-4-6"; const THIRD = "kimi-code/k3";
   const spawnedModels = (f: Fake) => f.options.map((o) => `${o.model.provider}/${o.model.model}`);
   const attempts = (store: RunStore, run: string) => store.getLedgerEvents(run).filter((e) => e.event_type === "llm_attempt").map((e) => e.payload as Record<string, unknown>);
 
@@ -786,7 +786,7 @@ describe("PlannerSupervisor — omp error frames and aborted ends (final review 
     } });
     const { store, sup, outcome } = harness(session); const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]); // the spawn pin, then the fallback
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]); // the spawn pin, then the fallback
     expect(outcome.done[0]).toMatchObject({ run_id, text: "from 4.6" });
     expect(attempts(store, run_id).map((a) => [a.outcome, a.error_kind])).toEqual([["error", "quota"], ["ok", undefined]]);
   });
@@ -867,7 +867,7 @@ describe("PlannerSupervisor — gateway failures are named and trigger the healt
   });
 
   // Review I1: the mark follows the leg that ends the turn.
-  const three = () => fakeRoles({ default: ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-4-6", "kimi-code/k3"] });
+  const three = () => fakeRoles({ default: ["anthropic/claude-opus-5-5:medium", "anthropic/claude-opus-4-6", "kimi-code/k3"] });
   const walking = (texts: string[]) => { let n = 0; return fakeSession({ onPrompt: (_t, e) => { e({ type: "turn_start" }); e({ type: "error", error: texts[Math.min(n++, texts.length - 1)]! }); e({ type: "agent_end" }); } }); };
   it("a gateway leg then provider quota legs: the turn is quota, no gateway mark or notice, the hook fired once for the earlier leg", async () => {
     const onGatewayFailure = vi.fn();
@@ -1187,7 +1187,7 @@ describe("PlannerSupervisor — the planner runs the configured model after a se
     const { store, sup } = harness(session);
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["google-antigravity/claude-opus-4-6"]);
+    expect(session.models).toEqual(["anthropic/claude-opus-4-6"]);
     expect(store.getLedgerEvents(run_id).filter((e) => e.event_type === "llm_attempt").at(-1)?.payload).toMatchObject({ model: "claude-opus-4-6" });
   });
 
@@ -1661,7 +1661,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup } = harness(session, {}, routed("default", "low"));
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.pins).toEqual(["anthropic/claude-opus-5-5:low", "google-antigravity/claude-opus-4-6:low"]);
+    expect(session.pins).toEqual(["anthropic/claude-opus-5-5:low", "anthropic/claude-opus-4-6:low"]);
     const rows = attempts(store, run_id);
     expect(rows.map((r) => [r.model, r.error_kind, r.routed_by, r.effort]))
       .toEqual([["claude-opus-5-5", "quota", "jv_1", "low"], ["claude-opus-4-6", undefined, undefined, "low"]]);
@@ -1680,7 +1680,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
 
   it("every Default candidate refused at spawn: no_planner_leg, each row with its selector's effort, and one catalog refresh asked", async () => {
     // plan F7 (d): the catalog may have moved since the last read; the resolver rate-limits the re-read
-    const session = fakeSession({ badModels: ["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6", "kimi-code/k3"] });
+    const session = fakeSession({ badModels: ["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6", "kimi-code/k3"] });
     const roles = fakeRoles();
     const { store, sup, outcome } = harness(session, {}, { roles });
     const run_id = createQueuedTurnRun(store);
@@ -1731,14 +1731,14 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup, outcome } = harness(session, {}, { roles, ...routed("fast") });
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "google-antigravity/gemini-3.8-flash"]);
+    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "kimi-code/k2"]);
     expect(attempts(store, run_id).map((r) => [r.model, r.error_kind, r.routed_by])).toEqual([
-      ["claude-sonnet-5-5", "model_missing", "jv_1"], ["gemini-3.8-flash", undefined, undefined]
+      ["claude-sonnet-5-5", "model_missing", "jv_1"], ["k2", undefined, undefined]
     ]);
     expect(outcome.incidents).toEqual([]);
     expect(outcome.routeEnds[0]).toMatchObject({ handler_outcome: "planner_done", pin_failed: false });
     sup.submit(req(createQueuedTurnRun(store))); await sup.whenIdle(); // same child, same route
-    expect(session.models).toHaveLength(2); // already on gemini; the refused sonnet is never tried again
+    expect(session.models).toHaveLength(2); // already on k2; the refused sonnet is never tried again
     expect(roles.calls.filter((c) => c.role === "fast").at(-1)?.refused).toEqual(["anthropic/claude-sonnet-5-5"]);
   });
 
@@ -1758,7 +1758,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup, outcome } = harness(session, {}, routed("fast"));
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "google-antigravity/gemini-3.8-flash", "anthropic/claude-opus-5-5"]);
+    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "kimi-code/k2", "anthropic/claude-opus-5-5"]);
     expect(session.prompts).toEqual(["hi", RETRY_NOTE, RETRY_NOTE]);
     expect(escalations(store, run_id)).toEqual([{ from: "fast", to: "default", kind: "quota" }]);
     expect(outcome.done[0]).toMatchObject({ run_id, text: "ok" });
@@ -1770,7 +1770,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup, outcome } = harness(session, {}, routed("default"));
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6"]);
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6"]);
     expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "model_error", error_ref: "other" });
     expect(outcome.routeEnds[0]).toMatchObject({ handler_outcome: "planner_failed" });
   });
@@ -1825,7 +1825,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
     expect(session.pins).toEqual([
-      "anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-4-6:medium", "kimi-code/k3:low", "anthropic/claude-opus-5-5:high"
+      "anthropic/claude-opus-5-5:medium", "anthropic/claude-opus-4-6:medium", "kimi-code/k3:low", "anthropic/claude-opus-5-5:high"
     ]);
     expect(escalations(store, run_id)).toEqual([{ from: "default", to: "thinking", kind: "quota" }]);
     expect(outcome.done[0]).toMatchObject({ run_id, text: "ok" });
@@ -1839,7 +1839,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup, outcome } = harness(session, {}, { roles, ...routed("default") });
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-4-6", "kimi-code/k3"]); // the fresh child's first pin, then the walk
+    expect(session.models).toEqual(["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-6", "kimi-code/k3"]); // the fresh child's first pin, then the walk
     expect(session.prompts).toEqual(["hi", RETRY_NOTE, RETRY_NOTE]);
     expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "no_planner_leg", error_ref: "quota" });
     expect(incidentKinds(outcome)).toEqual(["planner_no_leg"]);
@@ -1882,7 +1882,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
   it("a refused pin that exhausts the chain after a quota failure ledgers the step-up with the walk's cause, not model_missing", async () => {
     let calls = 0;
     const session: Fake = fakeSession({
-      setModel: async (n) => { if (n === 2) throw new PlannerRpcError("command_failed:set_model", "Model not found: google-antigravity/gemini-3.8-flash"); },
+      setModel: async (n) => { if (n === 2) throw new PlannerRpcError("command_failed:set_model", "Model not found: kimi-code/k2"); },
       onPrompt: (_t, e) => {
         e({ type: "turn_start" });
         if (calls++ === 0) session.assistant("", { stopReason: "error", errorMessage: "429 quota" }); else session.assistant("ok");
@@ -1892,7 +1892,7 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     const { store, sup, outcome } = harness(session, {}, routed("fast"));
     const run_id = createQueuedTurnRun(store);
     sup.submit(req(run_id)); await sup.whenIdle();
-    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "google-antigravity/gemini-3.8-flash", "anthropic/claude-opus-5-5"]);
+    expect(session.models).toEqual(["anthropic/claude-sonnet-5-5", "kimi-code/k2", "anthropic/claude-opus-5-5"]);
     expect(escalations(store, run_id)).toEqual([{ from: "fast", to: "default", kind: "quota" }]);
     expect(outcome.done[0]).toMatchObject({ run_id, text: "ok" });
   });
@@ -2109,7 +2109,8 @@ describe("PlannerSupervisor — settles only on a terminal agent_end (P7, spec �
       expect(text).toContain(`\n  - ${id}\n`);
     }
     // not a model provider: disabling one of those would take a planner leg away
-    for (const model of ["anthropic", "google-antigravity", "kimi-code", "openai-codex"]) expect(text).not.toContain(`  - ${model}\n`);
+    // model providers, never discovery ids (google-antigravity kept: omp still knows the name though Houge no longer routes it, ADR 0032 7.11)
+    for (const model of ["anthropic", "google-antigravity", "kimi-code", "openai-codex", "agy-cli"]) expect(text).not.toContain(`  - ${model}\n`);
   });
 });
 

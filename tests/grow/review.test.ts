@@ -7,7 +7,7 @@ import type { OneShotInput } from "../../src/llm/providers/omp.js";
 import type { LlmResult } from "../../src/llm/types.js";
 
 const fields = { name: "unit-convert", description: "converting recipe amounts between metric and US cups", example: "convert 2 cups of flour to grams", body: "1. Multiply cups by 236.6 to get mL.\n".repeat(8) };
-const chain = ["kimi-code/k3:high", "google-antigravity/gemini-3.9-pro:high", "openai-codex/gpt-6.1-sol:high"].map(parseModelString);
+const chain = ["kimi-code/k3:high", "openai-codex/gpt-6.1-sol:high", "agy-cli/gemini-3.9-pro:high"].map(parseModelString); // the role's order since 2026-11-18
 const base = { fields, previous: null, exemplar: "EXEMPLAR", index: "- other — something", undoReasons: [], chain, correlationId: "grow_review:1:1", scrub: (s: string) => s };
 const answer = (text: string): LlmResult => ({ ok: true, provider: "kimi-code", model: "k3", answer: text });
 
@@ -39,7 +39,7 @@ describe("grow review", () => {
   });
 
   it("never reviews with the author's own family", () => {
-    expect(reviewerChain(chain, ["kimi"]).map((m) => m.provider)).toEqual(["google-antigravity", "openai-codex"]);
+    expect(reviewerChain(chain, ["kimi"]).map((m) => m.provider)).toEqual(["openai-codex", "agy-cli"]);
     expect(reviewerChain(chain, ["kimi", "gemini", "gpt"])).toEqual([]);
   });
 

@@ -168,9 +168,9 @@ export function sink(store: RunStore): Outcome {
 
 /** The role lists the supervisor tests run on: Default is today's planner chain (the pre-stage-A seat). */
 export const TEST_ROLES: Record<TurnRole, string[]> = {
-  default: ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-4-6:medium", "kimi-code/k3:low"],
-  fast: ["anthropic/claude-sonnet-5-5:low", "google-antigravity/gemini-3.8-flash:low"],
-  thinking: ["anthropic/claude-opus-5-5:high", "google-antigravity/claude-opus-4-6:high"]
+  default: ["anthropic/claude-opus-5-5:medium", "anthropic/claude-opus-4-6:medium", "kimi-code/k3:low"],
+  fast: ["anthropic/claude-sonnet-5-5:low", "kimi-code/k2:low"],
+  thinking: ["anthropic/claude-opus-5-5:high", "anthropic/claude-opus-4-6:high"]
 };
 export type Roles = SupervisorDeps["roles"] & { calls: Array<{ role: string; effort: string | null; refused: string[] }>; refreshes: number };
 /** A resolver stand-in: the role's list minus the refused set; a routed effort replaces the list's (resolved mode, no clamp). */

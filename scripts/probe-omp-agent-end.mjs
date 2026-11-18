@@ -16,7 +16,7 @@ import { ompChildEnv, ompRoot } from "../dist/omp/omp-gateway.js";
 const ENV = ompChildEnv(resolveOmpConfig(process.env), ompRoot()); // allowlisted env only: omp reads the gateway client token from the planner profile file (task 14)
 
 const OUT = new URL("../tests/fixtures/omp-frames/agent-end-late-steer.jsonl", import.meta.url);
-const MODEL = process.env.PROBE_MODEL ?? "google-antigravity/gemini-3.8-flash:low";
+const MODEL = process.env.PROBE_MODEL ?? "kimi-code/k3:low"; // an omp provider (ADR 0032 7.11: Google only through agy)
 const DELAYS_MS = [0, 1, 2, 5, 10, 20, 40, 80, 160];
 const TIMEOUT_MS = 60_000;
 const DATA = mkdtempSync("/tmp/hg-p7-");

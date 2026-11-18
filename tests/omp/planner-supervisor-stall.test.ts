@@ -54,7 +54,7 @@ describe("PlannerSupervisor — a child wedged after a quota error (omp agent_en
     expect(session.options).toHaveLength(2); // the wedged child was replaced, not prompted again
     expect(session.options[1]!.sessionDir).toBe(session.options[0]!.sessionDir); // the new child resumes the same transcript
     expect(session.prompts).toEqual(["hi", RETRY_NOTE]); // the resumed transcript holds the question: continue it
-    expect(session.models.at(-1)).toBe("google-antigravity/claude-opus-4-6"); // the quota-failed leg is skipped
+    expect(session.models.at(-1)).toBe("anthropic/claude-opus-4-6"); // the quota-failed leg is skipped
     expect(outcome.failed).toEqual([]);
     expect(outcome.done[0]).toMatchObject({ run_id, text: "from 4.6" });
     expect(outcome.incidents).toContainEqual(expect.objectContaining({ k: "planner_error_stall" }));

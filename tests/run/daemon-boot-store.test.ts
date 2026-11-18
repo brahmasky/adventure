@@ -66,7 +66,7 @@ describe("RunStore last planner model for a chat (houge_status fallback when the
     store.recordChatTurn({ chat_id: "555", run_id: r1, role: "user", text: "one" });
     store.llmAuditSink({ run_id: r1, role: "compose" }).record({ provider: "anthropic", role: "", outcome: "ok", model: "claude-opus-5-5", request_key: `${r1}:1` });
     store.llmAuditSink({ run_id: r1, role: "compose" }).record({ provider: "kimi-code", role: "", outcome: "error", model: "k3", request_key: `${r1}:2`, error_kind: "quota" });
-    store.llmAuditSink({ run_id: r1, role: "reader" }).record({ provider: "google-antigravity", role: "", outcome: "ok", model: "gemini-3.8-flash", request_key: `${r1}:r` });
+    store.llmAuditSink({ run_id: r1, role: "reader" }).record({ provider: "agy-cli", role: "", outcome: "ok", model: "gemini-3.8-flash", request_key: `${r1}:r` });
     expect(store.lastPlannerModel("555")).toEqual({ provider: "anthropic", model: "claude-opus-5-5" });
     expect(store.lastPlannerModel("999")).toBeNull();
     store.close();

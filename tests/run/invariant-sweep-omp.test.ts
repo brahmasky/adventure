@@ -39,7 +39,7 @@ describe("disk_free_low — free bytes on the data volume under 2 GB", () => {
 describe("wall_collapsed — any wall_collapse row since the previous sweep (D10)", () => {
   const collapse = (n: number) =>
     store.llmAuditSink({ correlation_id: `tick:r${n}`, role: "reader" })
-      .record({ provider: "google-antigravity", role: "", outcome: "ok", model: "gemini-3.8-flash", family: "gemini", family_collapse: true, request_key: `tick:r${n}:0` });
+      .record({ provider: "agy-cli", role: "", outcome: "ok", model: "gemini-3.8-flash", family: "gemini", family_collapse: true, request_key: `tick:r${n}:0` });
 
   it("opens while reads collapse onto the planner's family and resolves on the first sweep with none", () => {
     runInvariantSweep({ store, now: at(-60), env: ARMED });

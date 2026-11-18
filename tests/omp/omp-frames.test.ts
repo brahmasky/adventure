@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { classifyOmpError, parseFrameLine, summarizeAssistantMessage } from "../../src/omp/omp-frames.js";
 
+// The fixtures are real omp frames recorded on the Antigravity login (before 2026-11-18); they keep the provider they recorded.
 const frames = (name: string) =>
   readFileSync(new URL(`../fixtures/omp-frames/${name}`, import.meta.url), "utf8")
     .split("\n").map(parseFrameLine).filter((f) => f !== null);

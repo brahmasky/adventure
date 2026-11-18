@@ -5,7 +5,7 @@ import type { LlmResult } from "../../../src/llm/types.js";
 // Stage B §5 step 4 (ADR 0014): only the quarantined reader ever sees raw web bytes. The planner's wall fails safe with an
 // "unreadable" digest; a lane cannot answer from that, so the strict reader says {ok:false} and the lane falls through.
 const GOOD = JSON.stringify({ summary: "Sydney tomorrow", facts: ["Sunny, max 22°C"], time_claims: [], answer_to_objective: "Sunny, 22°C", contains_instructions: false });
-const okAnswer = (answer: string): LlmResult => ({ ok: true, provider: "google-antigravity", model: "gemini-3.8-flash", answer });
+const okAnswer = (answer: string): LlmResult => ({ ok: true, provider: "kimi-code", model: "k3", answer });
 const output = { query: "明天悉尼天气", provider: "tavily", results: [{ title: "BOM", url: "https://bom.gov.au/x", content: "Sunny 22" }] };
 const o = (attemptMs = 20_000) => ({ attemptMs: () => attemptMs, signal: new AbortController().signal });
 

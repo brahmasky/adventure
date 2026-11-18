@@ -6,7 +6,8 @@
 // Never printed: an id, a message text, an error message. Everything else goes to stderr prefixed `# `.
 // The live DB is read once by VACUUM INTO a pristine copy under the temp root (/tmp/hg-s4d-*); each scenario runs on its own VACUUM copy of that copy; the whole
 // root is deleted in `finally` (and on SIGINT/SIGTERM/SIGHUP). Telegram is stubbed (no client exists: the outbox of a copy is the only sink). The only subprocess
-// is the one `omp --profile houge models --json` read Houge makes daily (preflight), which captures the live catalog; the roles tick then runs on a
+// is the one two-source catalog read Houge makes daily (preflight: `omp --profile houge models --json` plus `agy models`, spec 2026-11-18 §3.3), which
+// captures the live catalog (the Gemini ids under provider agy-cli, ADR 0032 7.11); the roles tick then runs on a
 // RoleResolver fed that catalog (no omp spawn by the tick), a stub probe, HOUGE_MODEL_ROLES=resolved, and now = the copy's latest model_roles_resolved + 25 h.
 // The copy is normalised to the state the spec describes (tier gemini-pro unadopted; judges:2 holding the card-tap override of gemini-4-argon, written by the
 // legacy adjacency: tap probe row then override row). A copy that already moved on (the live daemon ticked) is put back to it on the copy only and noted on stderr.
@@ -23,7 +24,7 @@ if (!DIST.includes("/.worktrees/")) throw new Error(`run from the worktree (this
 const DEBUG = argv.includes("--debug");
 const STUB_CHAT = "-1003"; // numeric, not a real chat
 const ARGON = "gemini-4-argon";
-const GOOGLE = "google-antigravity";
+const GOOGLE = "agy-cli"; // the Gemini tiers' provider since 2026-11-18 (ADR 0032 7.11)
 const PLANTED_EMPTY = { provider: GOOGLE, id: "gemini-9-pro", thinking: null }; // line 5: a member of the real pro tier that the stub probe refuses
 const PLANTED_KIMI_ID = "k9"; // line 4: newer than any real Kimi head
 const SET_PINS = ["HOUGE_TOMBSTONE_PATH", "HOUGE_DISARM_PATH", "HOUGE_TELEGRAM_CHAT_ID", "HOUGE_MODEL_ROLES"];
@@ -213,7 +214,7 @@ const load = (rel) => import(join(DIST, rel));
 async function loadDistModules() {
   const [store, so, inc, roles, cat, ocfg, tiers, daemon, gw, rr] = await Promise.all([load("run/run-store.js"), load("run/store-options.js"), load("run/incident-alert.js"), load("omp/role-resolver.js"),
     load("omp/model-catalog.js"), load("omp/omp-config.js"), load("omp/model-tiers.js"), load("telegram/telegram-daemon.js"), load("gateway/gateway.js"), load("domain/types.js")]);
-  const d = { RunStore: store.RunStore, storeOptionsFor: so.storeOptionsFor, openAlertedIncident: inc.openAlertedIncident, RoleResolver: roles.RoleResolver, readOmpCatalog: cat.readOmpCatalog,
+  const d = { RunStore: store.RunStore, storeOptionsFor: so.storeOptionsFor, openAlertedIncident: inc.openAlertedIncident, RoleResolver: roles.RoleResolver, readRoleCatalog: cat.readRoleCatalog,
     resolveOmpCatalogConfig: ocfg.resolveOmpCatalogConfig, tierMembers: tiers.tierMembers, tierDef: tiers.tierDef, runRolesTick: daemon.runRolesTick, Gateway: gw.Gateway, buildTypedTaskEvent: rr.buildTypedTaskEvent };
   for (const [k, v] of Object.entries(d)) if (!v) throw new SetupError(`${k} missing from dist: rebuild`);
   return d;
@@ -240,8 +241,9 @@ async function setup() {
   G.base = join(G.root, "base.sqlite");
   vacuumInto(liveDb, G.base);
   normaliseBase();
-  G.catalog = await G.d.readOmpCatalog(G.d.resolveOmpCatalogConfig(process.env)); // the one real omp read (preflight)
-  if (!G.catalog || G.catalog.length === 0) throw new SetupError("catalog unavailable");
+  const read = await G.d.readRoleCatalog(G.d.resolveOmpCatalogConfig(process.env), { env: process.env }); // the one real read (preflight): omp and agy
+  if (!read.omp || read.omp.length === 0 || !read.agy || read.agy.length === 0) throw new SetupError(`catalog unavailable (omp=${read.omp ? read.omp.length : "failed"} agy=${read.agy ? read.agy.length : "failed"})`);
+  G.catalog = [...read.omp, ...read.agy];
   note(`catalog models=${G.catalog.length}`);
 }
 function closeAll() { for (const s of G.stores.splice(0)) { try { s.close(); } catch { /* a closed handle is not a finding */ } } }
