@@ -245,8 +245,9 @@ calls (a text call that must use no tool; a media call that may read only its PN
 refuse), run before the first agy leg on each new `agy --version`, once a day from the daemon, and by `/agy clear`; it writes
 one `agy_selftest` ledger row (`version`, `ok`), and its calls are audited under role `probe`, correlation
 `agy_selftest:<uuid>` (excluded from `llm_leg_failing`). A breach in the self-test latches; a self-test that cannot run at
-all (agy missing, no login, every call timing out) opens `agy_unavailable` (subject `agy`, pages, no latch, the agy legs
-skipped for 10 minutes). A `manage_task` step fails the leg `containment` without a latch. Two consecutive failed `agy models`
+all (agy missing, no login, every call timing out, a `manage_task` step) opens `agy_unavailable` (subject `agy`, pages
+once, no latch); while it is open the agy legs are skipped, unaudited, until a fresh self-test passes and resolves it (a
+leg-started run that failed waits 10 minutes before the next). A `manage_task` step fails a leg `containment` without a latch. Two consecutive failed `agy models`
 reads open `model_catalog_unavailable` with subject `agy-cli` (change log). No env var; `/agy` shows the state.
 
 | Variable | Default | Purpose |
