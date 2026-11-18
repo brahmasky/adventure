@@ -366,3 +366,30 @@ describe("runAgyLeg: guard order latched -> prompt cap -> settings -> self-test 
     }
   });
 });
+
+// The walk hands the leg the chain's deadline: a lazy self-test inside the leg spends from the same budget, so the
+// spawn's timeout is what the deadline leaves after the gate, and a leg the self-test left no time for never spawns.
+describe("runAgyLeg: the chain deadline bounds the spawn after the self-test", () => {
+  it("the spawn's timeout is capped at what the deadline leaves once the self-test returned", async () => {
+    const calls: Captured[] = [];
+    const r = rig(replay("text-ok", {}, calls), { calls });
+    r.deps.ensureSelfTest = async () => { await new Promise((res) => setTimeout(res, 300)); return "pass"; };
+    const deadlineAt = Date.now() + 1_000;
+    const res = await runAgyLeg(input({ timeoutMs: 1_000, deadlineAt }), r.deps);
+    expect(res.ok).toBe(true);
+    expect(calls[0]!.opts.timeoutMs).toBeLessThanOrEqual(750);
+    expect(calls[0]!.opts.timeoutMs).toBeGreaterThan(0);
+  });
+  it("a self-test that used up the deadline ends the leg `timeout` without a spawn (audited, not skipped)", async () => {
+    const calls: Captured[] = [];
+    const r = rig(replay("text-ok", {}, calls), { calls });
+    r.deps.ensureSelfTest = async () => { await new Promise((res) => setTimeout(res, 120)); return "pass"; };
+    const tmpEntries = (): string[] => readdirSync(daemonTmpRoot()).filter((n) => n.startsWith("houge-agy-"));
+    const before = tmpEntries();
+    const res = await runAgyLeg(input({ timeoutMs: 5_000, deadlineAt: Date.now() + 100 }), r.deps);
+    expect(res).toMatchObject({ ok: false, kind: "timeout" });
+    expect(res.ok === false && res.skipped).toBeFalsy();
+    expect(calls).toHaveLength(0);
+    expect(tmpEntries()).toEqual(before);
+  });
+});

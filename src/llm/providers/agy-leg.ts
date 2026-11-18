@@ -153,13 +153,17 @@ export async function runAgyLeg(i: AgyLegInput, d: AgyLegRunDeps): Promise<AgyLe
   const body = i.media ? `${i.prompt}\n\n${mediaReadLine(i.media.path)}` : i.prompt;
   const gated = await gate(i, d, body, home, t0);
   if (gated) return gated;
+  // A lazy self-test spent from the chain's budget: the spawn gets what the deadline still leaves, never more.
+  const left = i.deadlineAt - Date.now();
+  if (left <= 0) return fail(t0, "timeout", "agy leg had no time left after the self-test");
+  const leg = { ...i, timeoutMs: Math.min(i.timeoutMs, left) };
   const real = i.media ? mediaReal(i.media.path) : undefined;
   if (real === null) return fail(t0, "transport", "agy media file could not be resolved");
   const dir = await prepareCwd(i);
   if ("error" in dir) return fail(t0, "transport", dir.error);
   let conversationId: string | undefined;
   try {
-    const { res, out } = await spawnAgy(i, d, dir.cwd, body, real, env);
+    const { res, out } = await spawnAgy(leg, d, dir.cwd, body, real, env);
     conversationId = out.conversationId;
     const v = classify(res, out, i.agent, d);
     if (v) return fail(t0, v.kind, v.error, { manageTask: out.manageTask });
