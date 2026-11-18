@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,6 +45,11 @@ describe("checkAgySettings", () => {
     put(h, ".agents/agents/houge-text.md", "x");
     expect(checkAgySettings(h)).toEqual({ ok: false, reason: "global_context" });
   });
+  it("a houge-*.md matches case-insensitively", () => {
+    const h = home();
+    put(h, ".agents/agents/Houge-Text.md", "x");
+    expect(checkAgySettings(h)).toEqual({ ok: false, reason: "global_context" });
+  });
   it("an unrelated global agent is fine", () => {
     const h = home();
     put(h, ".agents/agents/other.md", "x");
@@ -88,6 +93,13 @@ describe("latch", () => {
     expect(open(AGY_BREACH).map((i) => i.subject).sort()).toEqual(["houge-media", "houge-text"]);
     expect(agyLatched(store)).toBe(true);
   });
+  it("the only breach subjects ever opened are the two agent names", () => {
+    latchAgy(store, AGY_BREACH, "evil" as never, {});
+    latchAgy(store, AGY_BREACH, "houge-text", {});
+    latchAgy(store, AGY_SETTINGS, "bogus" as never, {});
+    expect(open(AGY_BREACH).map((i) => i.subject)).toEqual(["houge-text"]);
+    expect(open(AGY_SETTINGS)).toHaveLength(0);
+  });
   it("either kind latches; clear resolves both", () => {
     latchAgy(store, AGY_SETTINGS, "allow_rule", {});
     expect(agyLatched(store)).toBe(true);
@@ -116,6 +128,44 @@ describe("dropAgyConversation", () => {
     expect(existsSync(path.join(h, base, "conversations", `${ID}.json`))).toBe(false);
     expect(existsSync(path.join(h, base, "brain", SIB))).toBe(true);
     expect(existsSync(path.join(h, base, "conversations", `${SIB}.pb`))).toBe(true);
+  });
+  it("keeps a sibling whose id has the target id as a prefix", () => {
+    const h = home();
+    const base = ".gemini/antigravity-cli";
+    const LONGER = `${ID}-extra`;
+    for (const rel of [`brain/${LONGER}/a.txt`, `conversations/${LONGER}.db`, `conversations/${ID}.db`]) put(h, path.join(base, rel), "x");
+    expect(dropAgyConversation(h, ID)).toBe(true);
+    expect(existsSync(path.join(h, base, "conversations", `${ID}.db`))).toBe(false);
+    expect(existsSync(path.join(h, base, "conversations", `${LONGER}.db`))).toBe(true);
+    expect(existsSync(path.join(h, base, "brain", LONGER))).toBe(true);
+  });
+  it("still removes brain/<id> when conversations/ cannot be listed, and returns false", () => {
+    const h = home();
+    const base = ".gemini/antigravity-cli";
+    put(h, path.join(base, `brain/${ID}/a.txt`), "x");
+    put(h, path.join(base, "conversations/z"), "x");
+    chmodSync(path.join(h, base, "conversations"), 0o000);
+    try {
+      expect(dropAgyConversation(h, ID)).toBe(false);
+      expect(existsSync(path.join(h, base, "brain", ID))).toBe(false);
+    } finally { chmodSync(path.join(h, base, "conversations"), 0o700); }
+  });
+  it("returns false for a non-removable target and does not throw", () => {
+    const h = home();
+    const base = ".gemini/antigravity-cli";
+    put(h, path.join(base, `conversations/${ID}.db`), "x");
+    chmodSync(path.join(h, base, "conversations"), 0o500);
+    try { expect(dropAgyConversation(h, ID)).toBe(false); }
+    finally { chmodSync(path.join(h, base, "conversations"), 0o700); }
+  });
+  it("skips a symlink and leaves what it points at", () => {
+    const h = home();
+    const base = ".gemini/antigravity-cli";
+    put(h, "outside/keep.txt", "x");
+    mkdirSync(path.join(h, base, "brain"), { recursive: true });
+    symlinkSync(path.join(h, "outside"), path.join(h, base, "brain", ID));
+    expect(dropAgyConversation(h, ID)).toBe(false);
+    expect(existsSync(path.join(h, "outside/keep.txt"))).toBe(true);
   });
   it("refuses a traversal or malformed id", () => {
     const h = home();

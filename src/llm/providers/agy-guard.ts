@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import type { AgyAgentName } from "./agy-agents.js";
 import { openAlertedIncident, resolveOpenIncidents } from "../../run/incident-alert.js";
 import type { RunStore } from "../../run/run-store.js";
 
@@ -10,6 +11,8 @@ import type { RunStore } from "../../run/run-store.js";
  */
 export const AGY_BREACH = "agy_containment_breach";
 export const AGY_SETTINGS = "agy_settings_widened";
+const AGENT_NAMES: readonly string[] = ["houge-text", "houge-media"];
+const SETTINGS_REASONS: readonly string[] = ["allow_rule", "mcp_server", "global_context", "unreadable"];
 const AGY_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
 
 /** Either incident open: the Google reader is off until Paco's `/agy clear`. */
@@ -18,7 +21,11 @@ export function agyLatched(store: RunStore): boolean {
 }
 
 /** Open the latch (one incident per kind + subject, paged once). Never throws: a failed write is logged, the call still fails closed. */
+export function latchAgy(store: RunStore, kind: typeof AGY_BREACH, subject: AgyAgentName, detail: Record<string, unknown>): void;
+export function latchAgy(store: RunStore, kind: typeof AGY_SETTINGS, subject: SettingsReason, detail: Record<string, unknown>): void;
 export function latchAgy(store: RunStore, kind: typeof AGY_BREACH | typeof AGY_SETTINGS, subject: string, detail: Record<string, unknown>): void {
+  const allowed: readonly string[] = kind === AGY_BREACH ? AGENT_NAMES : SETTINGS_REASONS;
+  if (!allowed.includes(subject)) { console.warn(`[agy-guard] refusing to latch ${kind} with an unknown subject`); return; }
   try { openAlertedIncident(store, { kind, subject, detail }); }
   catch (e) { console.warn(`[agy-guard] could not open ${kind}/${subject}: ${e instanceof Error ? e.message : String(e)}`); }
 }
@@ -28,8 +35,9 @@ export function clearAgyLatch(store: RunStore): void {
   resolveOpenIncidents(store, AGY_KINDS);
 }
 
-export type SettingsVerdict = { ok: true } | { ok: false; reason: "allow_rule" | "mcp_server" | "global_context" | "unreadable" };
-type Bad = Exclude<SettingsVerdict, { ok: true }>["reason"];
+export type SettingsReason = "allow_rule" | "mcp_server" | "global_context" | "unreadable";
+export type SettingsVerdict = { ok: true } | { ok: false; reason: SettingsReason };
+type Bad = SettingsReason;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const code = (e: unknown): unknown => (e as NodeJS.ErrnoException).code;
@@ -67,7 +75,7 @@ function contextReason(home: string): Bad | undefined {
   try { lstatSync(path.join(home, ".gemini/GEMINI.md")); return "global_context"; }
   catch (e) { if (code(e) !== "ENOENT") return "unreadable"; }
   try {
-    return readdirSync(path.join(home, ".agents/agents")).some((n) => /^houge-.*\.md$/.test(n)) ? "global_context" : undefined;
+    return readdirSync(path.join(home, ".agents/agents")).some((n) => /^houge-.*\.md$/i.test(n)) ? "global_context" : undefined;
   } catch (e) { return code(e) === "ENOENT" ? undefined : "unreadable"; }
 }
 
@@ -79,25 +87,40 @@ export function checkAgySettings(home: string): SettingsVerdict {
 
 const CONVERSATION_ID = /^[A-Za-z0-9-]{8,64}$/;
 
-/** Delete one call's transcript: `brain/<id>` and `conversations/<id>*`. A malformed id is refused; never throws. */
-export function dropAgyConversation(home: string, conversationId: string): void {
-  if (!CONVERSATION_ID.test(conversationId)) { console.warn("[agy-guard] refusing to delete a conversation with a malformed id"); return; }
+/**
+ * Delete one call's transcript: `brain/<id>` and `conversations/<id>` or `<id>.*` (never another id that merely starts
+ * with it). A malformed id is refused. Symlinks are skipped. Returns true when every target found was removed (or none
+ * existed); never throws.
+ */
+export function dropAgyConversation(home: string, conversationId: string): boolean {
+  if (!CONVERSATION_ID.test(conversationId)) { console.warn("[agy-guard] refusing to delete a conversation with a malformed id"); return false; }
   const root = path.join(home, ".gemini/antigravity-cli");
   const brain = path.join(root, "brain");
   const convs = path.join(root, "conversations");
+  const targets = [path.join(brain, conversationId)];
+  let ok = true;
   try {
-    const targets = [path.join(brain, conversationId)];
-    for (const name of readConversationNames(convs)) if (name.startsWith(conversationId)) targets.push(path.join(convs, name));
-    for (const t of targets) {
-      const dir = path.dirname(t);
-      if (dir !== brain && dir !== convs) continue;
-      rmSync(t, { recursive: true, force: true });
-    }
-  } catch (e) { console.warn(`[agy-guard] could not delete conversation ${conversationId.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`); }
+    for (const name of readdirSync(convs)) if (name === conversationId || name.startsWith(`${conversationId}.`)) targets.push(path.join(convs, name));
+  } catch (e) { if (code(e) !== "ENOENT") { ok = false; warnDrop(conversationId, e); } }
+  for (const t of targets) if (!removeTarget(t, conversationId)) ok = false;
+  return ok;
 }
 
-function readConversationNames(dir: string): string[] {
-  try { return readdirSync(dir); } catch (e) { if (code(e) === "ENOENT") return []; throw e; }
+function removeTarget(target: string, id: string): boolean {
+  try {
+    const st = lstatSync(target);
+    if (st.isSymbolicLink()) { console.warn(`[agy-guard] skipping a symlink in place of conversation ${id.slice(0, 8)}`); return false; }
+    rmSync(target, { recursive: true, force: true });
+    return true;
+  } catch (e) {
+    if (code(e) === "ENOENT") return true;
+    warnDrop(id, e);
+    return false;
+  }
+}
+
+function warnDrop(id: string, e: unknown): void {
+  console.warn(`[agy-guard] could not delete conversation ${id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`);
 }
 
 export type SelfTestGate = "pass" | "latched" | "unavailable";
