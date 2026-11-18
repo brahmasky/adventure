@@ -152,7 +152,7 @@ describe("RoleResolver", () => {
   // provider whose auth lapses leaves `omp models`). Fast steps up; every other role must still have something to run.
   it("a catalog that empties Fast returns no candidate (the supervisor steps up); Default and Thinking fall back to their static list", async () => {
     const store = RunStore.openInMemory();
-    // A catalog with one model no planner list names.
+    // A catalog where every provider is listed and no planner list model is.
     const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => m.provider === "google-antigravity" && m.id === "gemini-3.1-pro"), ...STILL_LISTED]);
     expect(roles.candidates("fast")).toEqual([]);
     expect(fmt(roles.candidates("default"))).toEqual([...STATIC_ROLE_LISTS.default]);
@@ -292,15 +292,15 @@ describe("RoleResolver — two catalog sources, each with its own outage", () =>
     store.close();
   });
 
-  // Known limit (task 10 report): an override matches catalog entries only, so with omp unread and agy read the catalog is
-  // agy's alone and an omp-model override is not applied; the role runs its list whole (no omp entry: every omp leg kept).
-  it("omp unread, agy read: an override on an omp model is not applied; the role runs its whole list", async () => {
+  // Decision 4 per provider: with omp unread and agy read the catalog is agy's alone; an exact omp `provider/id` override of
+  // the role's own legs still serves first, as it does with no catalog at all.
+  it("omp unread, agy read: an exact override on an omp model is applied", async () => {
     const store = RunStore.openInMemory();
     const { s, roles } = twoSource(store);
     s.omp = null;
     store.recordModelRoleOverride({ key: "default", pattern: "kimi-code/k3", actor: "paco" });
     await roles.refreshCatalog();
-    expect(roles.resolveAll().find((r) => r.key === "default")).toMatchObject({ head: SEED_LISTS.default![0], source: "list" });
+    expect(roles.resolveAll().find((r) => r.key === "default")).toMatchObject({ head: "kimi-code/k3:low", source: "override" });
     store.close();
   });
 

@@ -115,6 +115,14 @@ describe("parseAgyCatalog — agy's listing as role-catalog entries", () => {
     ]);
   });
 
+  // agy's ids are third-party text that becomes a selector's model segment: an id that does not round-trip through
+  // `agy-cli/<id>` unchanged (a `:` read as an effort, a `/`, a space) is never an entry.
+  it("skips an id that does not round-trip as a selector model: a ':', a '/', a space; keeps the good ids", () => {
+    const listing = ["gemini-x:low-high\tA (High)", "gemini-3.8-flash:high-low\tB (Low)", "gemini-a/b-low\tC (Low)", "gemini-x -low\tD (Low)",
+      "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)", "gemini-3.8-flash-high\tGemini 3.8 Flash (High)"].join("\n");
+    expect(parseAgyCatalog(listing)).toEqual([{ provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "high"] }]);
+  });
+
   // An exit-0 listing with no Gemini id is that source failing (spec §3.3), not "agy offers nothing".
   it.each([["Fetching available models...\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"], [""], ["gemini-pro-orchestrator-g1-pro\tGemini Pro Orchestrator\n"]])(
     "is null with no usable Gemini entry: %j", (raw) => {
@@ -141,6 +149,20 @@ describe("readAgyCatalog — one bounded `agy models`, never the real agy home i
     ["no Gemini id", ok("claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n")]
   ])("is null on %s", async (_label, result) => {
     expect(await readAgyCatalog(async () => result as SpawnResult)).toBeNull();
+  });
+
+  // The two halves of one role-catalog read resolve from the same env (an injected env never mixes with process.env's agy).
+  it("takes agy's binary, home and passthrough from the env it is given", async () => {
+    const spawnImpl = vi.fn<SpawnImpl>(async () => ok(ROLE_LISTING));
+    // buildChildEnv takes values from the process env (as the omp half does); the passthrough NAMES come from the given env.
+    vi.stubEnv("HOUGE_TEST_AGY_PASS", "p1");
+    const env = { ...process.env, HOUGE_AGY_BIN: "/injected/agy-bin", HOUGE_AGY_HOME: "/injected/agy-home", HOUGE_AGY_ENV_PASSTHROUGH: "HOUGE_TEST_AGY_PASS" };
+    await readAgyCatalog(spawnImpl, env);
+    vi.unstubAllEnvs();
+    const [file, , opts] = spawnImpl.mock.calls[0]!;
+    expect(file).toBe("/injected/agy-bin");
+    expect(opts.env.HOME).toBe("/injected/agy-home");
+    expect(opts.env.HOUGE_TEST_AGY_PASS).toBe("p1");
   });
 
   it("is null, never a throw, when the spawn itself throws", async () => {

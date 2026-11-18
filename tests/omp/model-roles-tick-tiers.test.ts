@@ -199,6 +199,8 @@ describe("an agy-only outage (two-source catalog)", () => {
     agyOk = false;
     expect(await tick(r, probeBy(() => PASS), day(1))).toMatchObject({ ran: true });
     expect(store.latestModelRolesResolved()).toMatchObject({ resolved_at: day(1), catalog_ok: true }); // not an outage tick
+    // agy's last good list is kept: the day-1 plan still sees the Gemini tiers' members (a dropped list would plan none)
+    expect(r.catalog()?.filter((m) => m.provider === "agy-cli").map((m) => m.id)).toEqual(agyHalf().map((m) => m.id));
     expect(gemini().map((t) => t?.adopted)).toEqual(before.map((t) => t?.adopted));
   });
 });

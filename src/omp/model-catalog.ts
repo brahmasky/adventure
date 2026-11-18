@@ -28,12 +28,17 @@ function priceOf(cost: unknown): CatalogPrice | null {
   return { output, rates };
 }
 
+/** True when `provider/id` parses back to exactly this pair with no effort (an id with a `:` never does). */
+function roundTrips(provider: string, id: string): boolean {
+  try { const s = parseModelString(`${provider}/${id}`); return s.provider === provider && s.model === id && s.effort === undefined; } catch { return false; }
+}
+
 /** One catalog entry, or null. An id the selector syntax cannot carry (e.g. ollama's `name:tag`) is never a candidate. */
 function catalogEntry(raw: unknown): CatalogModel | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { provider, id, thinking, cost } = raw as Record<string, unknown>;
   if (typeof provider !== "string" || typeof id !== "string") return null;
-  try { parseModelString(`${provider}/${id}`); } catch { return null; }
+  if (!roundTrips(provider, id)) return null;
   const priced = (e: CatalogModel): CatalogModel => { const p = priceOf(cost); return p ? { ...e, price: p } : e; };
   if (thinking === null || thinking === undefined) return priced({ provider, id, thinking: null });
   if (!Array.isArray(thinking)) return null;
@@ -92,10 +97,11 @@ export interface RoleCatalogRead { omp: CatalogModel[] | null; agy: CatalogModel
 
 /**
  * The one role-catalog reader for every RoleResolver caller: omp and agy read in parallel, each bounded by its own
- * timeout, so one source's failure or stall never hides the other's list. Never throws.
+ * timeout, so one source's failure or stall never hides the other's list. `env` is what agy's half resolves from (the
+ * caller resolved `cfg` from the same env). Never throws.
  */
 export async function readRoleCatalog(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile" | "gatewayUrl">,
-  deps: { exec?: ExecFileAsync; agySpawn?: SpawnImpl } = {}): Promise<RoleCatalogRead> {
-  const [omp, agy] = await Promise.all([readOmpCatalog(cfg, deps.exec ?? execFileAsync), readAgyCatalog(deps.agySpawn)]);
+  deps: { exec?: ExecFileAsync; agySpawn?: SpawnImpl; env?: NodeJS.ProcessEnv } = {}): Promise<RoleCatalogRead> {
+  const [omp, agy] = await Promise.all([readOmpCatalog(cfg, deps.exec ?? execFileAsync), readAgyCatalog(deps.agySpawn, deps.env)]);
   return { omp, agy };
 }

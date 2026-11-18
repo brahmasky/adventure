@@ -36,6 +36,14 @@ describe("parseOmpCatalog — omp's catalog is validated, never trusted", () => 
       { provider: "anthropic", id: "claude-opus-5-5", thinking: null }
     ]);
   });
+  // omp's ids become selectors verbatim: an id that does not round-trip through `provider/id` (a ':' read as an effort) is dropped.
+  it("drops an entry whose provider/id does not round-trip as a selector", () => {
+    const c = parseOmpCatalog(JSON.stringify({ models: [
+      { provider: "kimi-code", id: "k3:high", thinking: null },
+      { provider: "kimi-code", id: "k3", thinking: null }
+    ] }));
+    expect(c).toEqual([{ provider: "kimi-code", id: "k3", thinking: null }]);
+  });
   it("drops an entry with a malformed thinking field and filters unknown levels out of a good one", () => {
     const c = parseOmpCatalog(JSON.stringify({ models: [
       { provider: "kimi-code", id: "k3", thinking: "high" },
@@ -144,6 +152,12 @@ describe("readRoleCatalog — omp and agy, read apart", () => {
     const r = await readRoleCatalog(cfg, { exec: ompOk, agySpawn: agyOk });
     expect(r.omp?.length).toBeGreaterThan(0);
     expect(r.agy).toEqual([{ provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "high"] }]);
+  });
+
+  it("hands its env to the agy half (the same env the omp half was resolved from)", async () => {
+    const spawn = vi.fn<SpawnImpl>(agyOk);
+    await readRoleCatalog(cfg, { exec: ompOk, agySpawn: spawn, env: { ...process.env, HOUGE_AGY_HOME: "/injected/home" } });
+    expect(spawn.mock.calls[0]![2].env.HOME).toBe("/injected/home");
   });
 
   it("one source failing leaves the other's list", async () => {

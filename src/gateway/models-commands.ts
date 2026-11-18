@@ -14,7 +14,7 @@ import { oncePerTrigger, replyTo } from "./memory-commands.js";
  * Overrides are append-only `model_role_override` rows read at each resolution (Task 7), so no restart.
  */
 
-export type ModelsRoles = Pick<RoleResolver, "resolveAll" | "catalog">;
+export type ModelsRoles = Pick<RoleResolver, "resolveAll" | "catalog" | "ompListInHand">;
 export const MODELS_REFUSED = "MODELS_REFUSED";
 export type ModelsRefusal = "role_judges" | "no_seat" | "catalog_unavailable" | "no_match" | "outside_allow_list" | "static_mode"
   | "bad_command" | "unavailable";
@@ -83,6 +83,7 @@ function setRefusal(roles: ModelsRoles, t: Target): ModelsRefusal | null {
   const catalog = roles.catalog();
   if (!catalog) return "catalog_unavailable";
   if (matchOverride(t.pattern, t.role, catalog).length > 0) return null;
+  if (!roles.ompListInHand()) return "catalog_unavailable"; // agy's list alone cannot say an omp pattern matches nothing
   return matchesUnfiltered(t.pattern, catalog) ? "outside_allow_list" : "no_match";
 }
 

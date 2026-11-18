@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  ALLOWED_PROVIDERS, CHAT_ROLES, clampEffort, isOverrideKey, matchOverride, resolveModelRolesMode, resolveRole, JUDGE_SEATS, ROLE_LEGS, ROLE_NAMES,
+  ALLOWED_PROVIDERS, CHAT_ROLES, clampEffort, isOverrideKey, matchOverride, overrideCandidates, resolveModelRolesMode, resolveRole, JUDGE_SEATS, ROLE_LEGS, ROLE_NAMES,
   roleSelectors, STATIC_ROLE_LISTS, staticRoleChains, STEP_UP, type ResolveInput, type RoleName
 } from "../../src/omp/model-roles.js";
 import { formatModelString, parseModelString, type ModelString } from "../../src/omp/model-string.js";
 import { tierDef } from "../../src/omp/model-tiers.js";
-import { fixtureCatalog, SEED_LISTS } from "../helpers/model-roles.js";
+import { AGY_FIXTURE_MODELS, fixtureCatalog, SEED_LISTS } from "../helpers/model-roles.js";
 
 const NONE: ReadonlySet<string> = new Set();
 const resolved = (i: Partial<ResolveInput> & Pick<ResolveInput, "role">): string[] =>
@@ -201,5 +201,21 @@ describe("resolution with a provider absent from the catalog", () => {
   it("clampEffort leaves a selector whose provider the catalog does not list exactly as written", () => {
     const leg = parseModelString("agy-cli/gemini-3.8-flash:low");
     expect(clampEffort(leg, "high", noAgy(), "resolved")).toEqual(leg);
+  });
+});
+
+// Decision 4 per provider (task 10 fix round 1): with no catalog an exact `provider/id` override of the role's own legs is
+// applied; the same holds for one provider absent from the catalog in hand (its source unread), whatever the other lists.
+describe("an exact override on a provider absent from the catalog", () => {
+  it("omp's providers absent (agy read only): an exact kimi-code/k3 override on Default still serves first", () => {
+    expect(resolved({ role: "default", catalog: [...AGY_FIXTURE_MODELS], override: "kimi-code/k3" })[0]).toBe("kimi-code/k3:low");
+    expect(overrideCandidates("default", undefined, "kimi-code/k3", [...AGY_FIXTURE_MODELS]).map(formatModelString)).toEqual(["kimi-code/k3:low"]);
+  });
+  it("agy absent (omp read only): an exact agy-cli/gemini-3.8-flash override on Vision serves first", () => {
+    const noAgy = fixtureCatalog().filter((m) => m.provider !== "agy-cli");
+    expect(overrideCandidates("vision", undefined, "agy-cli/gemini-3.8-flash", noAgy).map(formatModelString)).toEqual(["agy-cli/gemini-3.8-flash:low"]);
+  });
+  it("a substring pattern on an absent provider matches nothing (only an exact provider/id is checkable without its list)", () => {
+    expect(overrideCandidates("default", undefined, "k3", [...AGY_FIXTURE_MODELS])).toEqual([]);
   });
 });

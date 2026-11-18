@@ -61,7 +61,7 @@ function interrupted(d: ProbeCliDeps): number {
 }
 
 async function probeAndPrint(d: ProbeCliDeps, store: RunStore, signal: AbortSignal): Promise<number> {
-  const roles = new RoleResolver({ store, readCatalog: () => readRoleCatalog(resolveOmpCatalogConfig(d.env), d.agyCatalogSpawn ? { agySpawn: d.agyCatalogSpawn } : {}) });
+  const roles = new RoleResolver({ store, readCatalog: () => readRoleCatalog(resolveOmpCatalogConfig(d.env), { env: d.env, ...(d.agyCatalogSpawn ? { agySpawn: d.agyCatalogSpawn } : {}) }) });
   await roles.refreshCatalog();
   const cfg = resolveOmpConfig(d.env, roles.chains());
   // The daemon's data dir is its cwd (cli.ts telegram-poll): there is no data-dir variable.

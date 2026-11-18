@@ -45,8 +45,9 @@ const RESOLVED: ResolvedRole[] = [
   { key: "vision", head: null, candidates: [], source: "list" },
   { key: "judges:1", head: "openai-codex/gpt-6.1-sol", candidates: ["openai-codex/gpt-6.1-sol"], source: "list" }
 ];
-const stub = (catalog: CatalogModel[] | null = CATALOG, resolved: ResolvedRole[] = RESOLVED): ModelsRoles =>
-  ({ catalog: () => catalog, resolveAll: () => resolved });
+const stub = (catalog: CatalogModel[] | null = CATALOG, resolved: ResolvedRole[] = RESOLVED, ompListed = catalog !== null): ModelsRoles =>
+  ({ catalog: () => catalog, resolveAll: () => resolved, ompListInHand: () => ompListed });
+const AGY_ONLY = CATALOG.filter((m) => m.provider === "agy-cli");
 const gateway = (roles: ModelsRoles = stub()) => new Gateway(store, undefined, undefined, undefined, { roles });
 // The CLI's shape: no resolver at all (an explicit `undefined` argument would take the default above, hence a separate helper).
 const bareGateway = () => new Gateway(store);
@@ -129,7 +130,10 @@ describe("/models set", () => {
     ["/models set default nonexistent-model", stub(), "no_match"],
     ["/models set judges opus", stub(), "role_judges"],
     [`/models set judges ${JUDGE_SEATS} opus`, stub(), "no_seat"],
-    ["/models set thinking opus", stub(null), "catalog_unavailable"]
+    ["/models set thinking opus", stub(null), "catalog_unavailable"],
+    // omp's list unread, agy's in hand: a pattern that matches nothing there cannot be checked, so it is not "no match"
+    ["/models set thinking opus", stub(AGY_ONLY, RESOLVED, false), "catalog_unavailable"],
+    ["/models set thinking opus", stub(AGY_ONLY, RESOLVED, true), "no_match"]
   ];
   for (const [text, roles, reason] of refusals) {
     it(`refuses ${JSON.stringify(text)} with ${reason}, saves nothing, and is a handled denial`, () => {

@@ -92,6 +92,9 @@ export class RoleResolver {
 
   catalog(): readonly CatalogModel[] | null { return this.cat; }
 
+  /** omp's source has a last good list (a non-null catalog may be agy's alone). */
+  ompListInHand(): boolean { return this.last.omp !== null; }
+
   /**
    * The role's ordered candidates, efforts clamped (Decision 2). `effort` is the turn's routed effort; absent or null =
    * the list's own. A role the catalog emptied (F7): Fast returns [] so the supervisor steps up; every other role runs

@@ -145,17 +145,20 @@ export function matchOverride(pattern: string, role: RoleName, catalog: readonly
 /**
  * Step 2: the override's candidates. Each takes the effort the role's legs give that model, else the role's first
  * selector's effort (the clamp then fits it to the model). With no catalog (Decision 4) a pattern matches only an exact
- * `provider/id` of the role's own legs.
+ * `provider/id` of the role's own legs; the same holds per provider for one the catalog in hand lists nothing of (its
+ * source unread, spec 2026-11-18 §3.3), after the catalog's own matches.
  */
 export function overrideCandidates(role: RoleName, seat: number | undefined, override: string | null, catalog: readonly CatalogModel[] | null, tiers?: TierHeads): ModelString[] {
   const own = roleSelectors(role, seat, "resolved", tiers);
   const p = override?.trim().toLowerCase() ?? "";
   if (p.length === 0) return [];
-  if (catalog === null) return own.filter((m) => selectorKey(m).toLowerCase() === p);
-  return matchOverride(p, role, catalog).map((c) => {
+  const unlisted = (provider: string) => catalog === null || !catalog.some((c) => c.provider === provider);
+  const exact = own.filter((m) => unlisted(m.provider) && selectorKey(m).toLowerCase() === p);
+  if (catalog === null) return exact;
+  return [...matchOverride(p, role, catalog).map((c) => {
     const effort = own.find((m) => m.provider === c.provider && m.model === c.id)?.effort ?? own[0]?.effort;
     return effort ? { provider: c.provider, model: c.id, effort } : { provider: c.provider, model: c.id };
-  });
+  }), ...exact];
 }
 
 function dedupe(list: readonly ModelString[]): ModelString[] {

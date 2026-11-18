@@ -44,7 +44,7 @@ export interface OmpPanelSeatsInput {
  * (RoleResolver.chains), and records the resolver's usual `model_catalog_unavailable` note; static mode reads nothing.
  */
 export async function resolvedPanelChains(store: RunStore, env: NodeJS.ProcessEnv,
-  readCatalog: () => Promise<RoleCatalogRead | CatalogModel[] | null> = () => readRoleCatalog(resolveOmpCatalogConfig(env))): Promise<RoleChains> {
+  readCatalog: () => Promise<RoleCatalogRead | CatalogModel[] | null> = () => readRoleCatalog(resolveOmpCatalogConfig(env), { env })): Promise<RoleChains> {
   const roles = new RoleResolver({ store, env: () => env, readCatalog });
   await roles.refreshCatalog();
   return roles.chains();

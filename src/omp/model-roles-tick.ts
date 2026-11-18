@@ -9,8 +9,8 @@ import { compareVersions, isTierId, PROVIDER_LABEL, proposalsFor, TIER_IDS, tier
 import { applyProbe, planTier, selectorOf, type TierPlan, type TierState } from "./tier-step.js";
 
 /**
- * The daily model-roles tick (spec §4.1): re-read omp's catalog, resolve every role key, and tell Paco in one line per role
- * whose head moved. A role with no candidate is the `role_unresolved` incident (its turns step up meanwhile, Task 8); the
+ * The daily model-roles tick (spec §4.1): re-read the role catalog (omp and agy; catalogOk follows omp's source),
+ * resolve every role key, and tell Paco in one line per role whose head moved. A role with no candidate is the `role_unresolved` incident (its turns step up meanwhile, Task 8); the
  * tick alone opens and clears it (it is not a sweep kind). A changed resolution is a notice, never an incident.
  */
 export const MODEL_ROLES_TICK_INTERVAL_MS = 24 * 60 * 60 * 1000;
