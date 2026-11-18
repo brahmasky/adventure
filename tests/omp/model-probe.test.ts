@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ompProbe, probeKindOf, probeOutcomeOf, PROBE_PROMPT } from "../../src/omp/model-probe.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { RunStore } from "../../src/run/run-store.js";
+import { fakeAgy, replayAgy, type AgySpawnCall } from "../helpers/agy-deps.js";
 import { useFakeOmp } from "../helpers/omp-env.js";
 
 // Spec §4.2: the catalog is not the subscription. A model is adopted only after one short prompt answers through the same
@@ -63,6 +64,17 @@ describe("ompProbe through the real one-shot seat (fake omp binary)", () => {
     const p = ompProbe(store, resolveOmpConfig(process.env), { versionCheck: ok })("kimi-code/k3.1-pro", ac.signal);
     setTimeout(() => ac.abort(), 200);
     expect(await p).toBe("aborted");
+    store.close();
+  });
+  it("an agy tier probes through the injected agy deps (never the real agy), audited under role probe", async () => {
+    useFakeOmp({ "*": { text: "OK" } }, tmp());
+    const calls: AgySpawnCall[] = [];
+    const store = RunStore.openInMemory();
+    const out = await ompProbe(store, resolveOmpConfig(process.env), { versionCheck: ok, agy: fakeAgy(replayAgy("text-ok", calls)) })("agy-cli/gemini-3.8-flash:low");
+    expect(out).toEqual({ result: "pass", kind: "ok" });
+    expect(calls).toHaveLength(1);
+    const rows = store.getLedgerEvents().filter((e) => e.event_type === "llm_attempt").map((e) => (e.payload as { role: string; provider: string }));
+    expect(rows.map((r) => [r.role, r.provider])).toEqual([["probe", "agy-cli"]]);
     store.close();
   });
 });

@@ -60,7 +60,8 @@ import { composeSystemPrompt, memoryRootFor } from "../prompt/composer.js";
 import { resolveLocalTimeZone, resolveTimeZone } from "../prompt/tz-convert.js";
 import { resolveWebMaxResults } from "../web/registry.js";
 import type { WebResult } from "../web/types.js";
-import { llmToolAdapter, oneShotAdapter, reportOmpCheck, RUNNER_TIMEOUT_BUFFER_MS, seatBudgetMs } from "../llm/registry.js";
+import { llmToolAdapter, oneShotAdapter, reportOmpCheck, RUNNER_TIMEOUT_BUFFER_MS, seatBudgetMs, type OneShotAdapterOptions } from "../llm/registry.js";
+import type { OneShotDeps } from "../llm/providers/omp.js";
 import { agyLegDeps } from "../llm/providers/agy-selftest.js";
 import type { ModelFamily, ModelString } from "../omp/model-string.js";
 import type { LlmResult } from "../llm/types.js";
@@ -353,9 +354,14 @@ export interface OmpWorkerOptions {
   roles?: RoleResolver;
   /** Tests only: the default resolver's `agy models` spawn (no suite may run agy outside an injected spawn). */
   agyCatalogSpawn?: SpawnImpl;
+  /** Tests only: the agy guard and spawn every seat adapter hands the one-shot walk (no suite may run agy outside an injected spawn). */
+  agyDeps?: OneShotDeps["agy"];
   /** Live-gate seam only (scripts/live-gate-ladder-2b-hooks.mjs): holds inside judge_read and settle. */
   gateHold?: GateHold;
 }
+
+/** Quarantined reads whose output never reaches an agy-cli reader leg: Houge's own Google identity (spec 2026-11-18 §3.2 step 7). */
+export const AGY_EXCLUDED_TOOLS: ReadonlySet<string> = new Set(["gmail_read", "google_api"]);
 
 const OMP_CONFIG_INCIDENT: ReadonlySet<string> = new Set(["omp_config_invalid"]);
 const DAEMON_TMP_INCIDENT: ReadonlySet<string> = new Set(["daemon_tmp_in_git_repo"]);
@@ -1602,9 +1608,10 @@ export class CoreWorker {
   private llmAdapterFor(
     run_id: string,
     role: LlmCallRole,
-    plannerFamily?: ModelFamily
+    plannerFamily?: ModelFamily,
+    opts?: OneShotAdapterOptions
   ): (input: Record<string, unknown>) => Promise<ToolAdapterResult> {
-    return this.seatAdapter({ run_id, role }, plannerFamily);
+    return this.seatAdapter({ run_id, role }, plannerFamily, opts);
   }
 
   /**
@@ -1613,9 +1620,10 @@ export class CoreWorker {
    * returned as-is (it brings its own fakes). The config and the roles' chains are read per call
    * (an env edit or a /models override applies to the next call).
    */
-  private seatAdapter(scope: LlmAuditScope, plannerFamily?: ModelFamily): (input: Record<string, unknown>) => Promise<ToolAdapterResult> {
+  private seatAdapter(scope: LlmAuditScope, plannerFamily?: ModelFamily, opts: OneShotAdapterOptions = {}): (input: Record<string, unknown>) => Promise<ToolAdapterResult> {
     if (!this.llmAdapterIsDefault) return this.llmAdapter;
-    return (input) => llmToolAdapter(oneShotAdapter(this.runStore, this.ompConfig(), scope, plannerFamily))(input);
+    const withAgy: OneShotAdapterOptions = this.ompOptions.agyDeps ? { ...opts, agy: this.ompOptions.agyDeps } : opts;
+    return (input) => llmToolAdapter(oneShotAdapter(this.runStore, this.ompConfig(), scope, plannerFamily, withAgy))(input);
   }
 
   /** The runner's wall-clock cap for one seat call: every leg of the seat's chain may time out, plus headroom. */
@@ -2163,7 +2171,8 @@ export class CoreWorker {
    */
   private async ompQuarantine(claim: ClaimedRun, state: OmpTurnState, tool: string, output: Record<string, unknown>): Promise<ExternalReadResult> {
     // D10: the reader knows the planner's CURRENT family, so a collapse is audited (family_collapse + wall_collapse).
-    const reader = this.llmAdapterFor(claim.run_id, "reader", this.supervisors.get(this.chatOf(claim.run_id))?.plannerFamily());
+    const reader = this.llmAdapterFor(claim.run_id, "reader", this.supervisors.get(this.chatOf(claim.run_id))?.plannerFamily(),
+      { excludeProviders: AGY_EXCLUDED_TOOLS.has(tool) ? ["agy-cli"] : [] });
     const x = await this.quarantineExtract(reader, memoryRootFor(this.projectRoot), output, state.objective ?? claim.contract.objective);
     const trusted = typeof output.trusted_extract === "string" && output.trusted_extract.length > 0 ? output.trusted_extract : undefined;
     const digest = trusted ? `${x.digest}\n${trusted}` : x.digest;

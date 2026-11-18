@@ -34,11 +34,11 @@ export function probeOutcomeOf(r: LlmResult): ProbeOutcome | "aborted" {
   return { result: kind === "model_missing" ? "model_missing" : "inconclusive", kind };
 }
 
-/** The daemon's probe (plan P7): audited per leg under `probe:<uuid>`, role `probe`. `opts.versionCheck`: tests only. */
-export function ompProbe(store: RunStore, cfg: OmpConfig, opts: { versionCheck?: OneShotAdapterOptions["versionCheck"] } = {}): ProbeFn {
+/** The daemon's probe (plan P7): audited per leg under `probe:<uuid>`, role `probe`. `opts.versionCheck` and `opts.agy`: tests only. */
+export function ompProbe(store: RunStore, cfg: OmpConfig, opts: { versionCheck?: OneShotAdapterOptions["versionCheck"]; agy?: OneShotAdapterOptions["agy"] } = {}): ProbeFn {
   return async (selector, signal) => {
     const seat = oneShotAdapter(store, cfg, { correlation_id: `probe:${randomUUID()}`, role: "probe" }, undefined,
-      { chain: [parseModelString(selector)], deadlineMs: PROBE_DEADLINE_MS, ...(opts.versionCheck ? { versionCheck: opts.versionCheck } : {}) });
+      { chain: [parseModelString(selector)], deadlineMs: PROBE_DEADLINE_MS, ...(opts.versionCheck ? { versionCheck: opts.versionCheck } : {}), ...(opts.agy ? { agy: opts.agy } : {}) });
     try {
       return probeOutcomeOf(await seat.answer({ question: PROBE_PROMPT, ...(signal ? { signal } : {}) }));
     } catch (e) {
