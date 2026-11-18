@@ -1,6 +1,6 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.3 — **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+**Status:** Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
 (§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
 **Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
@@ -22,7 +22,8 @@ ADR 0014 (the reader on agy), ADR 0019 (logins line), ADR 0027 and ADR 0035 G3 (
   new `agy-guard.ts` (latch, self-test, settings check); `src/omp/child-env.ts` (a streaming, abortable spawn);
   `src/llm/registry.ts`, `src/llm/audit.ts`, `src/omp/omp-frames.ts` (the `containment` kind and the one-shot walk
   set); `src/run/incident-route.ts`, `src/run/run-ledger.ts`;
-- gateway and vault: `src/omp/omp-gateway.ts`, `omp-gateway-health.ts`, `scripts/omp-gateway-setup.mjs` (`--grant`);
+- gateway and vault: `src/omp/omp-gateway.ts`, `omp-gateway-health.ts`, `scripts/omp-gateway-setup.mjs` (`--grant`), a new
+  `scripts/omp-vault-drop-provider.mjs` (§3.7, added after task 0);
 - planner guard: `src/omp/planner-session.ts` / `planner-supervisor.ts` spawn and the `answer`/`compose` dispatch;
 - voice (F2): `src/media/media-ingest.ts`; a `/agy` Telegram command (`src/gateway/`);
 - tests, gate scripts (§6.4), docs (§8).
@@ -91,6 +92,23 @@ directory (one level, outside `$HOME`; senior probe). Runs: `--model gemini-3.8-
 - **agy updates itself:** 1.5.6 (2026-11-12) → 1.5.10 (2026-11-17), binary mtime 2026-11-17 19:54.
 - **agy's login and state** (`~/.gemini/**`, `~/.agents`) are denied to both `planner.sb` and `shell.sb`
   (`shell.sb:241,251`, `planner.sb:245,255`), as is the daemon temp root.
+
+### 2.4 Task 0 results (2026-11-18, agy 1.5.10, after approval)
+
+- **0.1** The §2.2 table was measured the same day on the same version; not re-run.
+- **0.2 Context discovery at real depth.** `GEMINI.md` and `AGENTS.md` planted at `~/Library`, `~/Library/Caches`,
+  `~/Library/Caches/houge-daemon` and `.../children` above a cwd at production depth: none loaded (removed after).
+  `~` itself was not planted (Paco's codex and Antigravity IDE sessions read it). **Found:** agy loads the global
+  `~/.gemini/GEMINI.md` into every call, even under `houge-text` (it quoted the file back). Today it holds a stale
+  156-byte stub from the removed claude-mem plugin. Hence §3.2 step 6: it must be absent.
+- **0.3 Retention.** After deleting `brain/<id>` and `conversations/<id>*`, no file under `~/.gemini` held the call's
+  canary right away or after four more calls, but `conversation_summaries.db` (`conversation_summaries.preview`, the
+  first 500 characters of the prompt) and `jetbox_summaries_proto.pb` still did. Hence §3.2 step 7's preamble.
+  `agy --continue` from another directory did not resume a Houge conversation.
+- **0.4 Concurrency.** Three simultaneous calls: all `SUCCESS`, ~6 s wall each.
+- **0.5 Voice (F2).** A synthesized Ogg voice note under `houge-media`: exact transcript; the only step was
+  `read_file` of `media.ogg`. F2 proceeds.
+- **0.6 Logout.** `omp auth-broker logout <provider>` exists; it is a soft delete on the vault's SQLite (§3.7).
 
 ### 2.3 The code today
 
@@ -162,13 +180,17 @@ on any sign of change.
       other tool step occurs (agy's headless permission layer refuses it, §2.2).
    A pass writes `agy_selftest` (version, ok); a fail latches (step 4) and pages. The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
    within a day, since `llm_leg_failing` needs three attempts in 24 h).
-6. **Settings check before every agy spawn** (two small file reads): `~/.gemini/antigravity-cli/settings.json` has no
-   `permissions.allow` entry and `~/.gemini/config/mcp_config.json` names no server; a hit refuses the spawn, opens the
+6. **Settings check before every agy spawn** (three small file reads): `~/.gemini/antigravity-cli/settings.json` has no
+   `permissions.allow` entry, `~/.gemini/config/mcp_config.json` names no server, and the global context file
+   `~/.gemini/GEMINI.md`, which agy loads into every call even under a Houge agent (task 0), is absent; a hit refuses the spawn, opens the
    alerted `agy_settings_widened` and latches. A missing or unreadable file other than absent-means-default also
    refuses. (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
    reach, ADR 0014.)
 7. **Prompt retention.** After each agy call Houge deletes `brain/<conversation_id>` and `conversations/<id>*` (the id
-   is in `init`). Gmail and `google_api` reads never take an agy leg, so mail bodies and verification codes never reach
+   is in `init`). agy also indexes the first 500 characters of each prompt (`conversation_summaries.preview` and
+   `jetbox_summaries_proto.pb`, task 0) and Houge never writes agy's internal stores, so every agy prompt opens with a
+   fixed, code-owned preamble of at least 600 characters (the agent's role and the wall's framing): the index then holds
+   only Houge's own text. Gmail and `google_api` reads never take an agy leg, so mail bodies and verification codes never reach
    agy's stores. Seam: `ompQuarantine` (`core-worker.ts:2160`) passes the reading tool's name into the reader
    adapter; `OneShotAdapterOptions` gains `excludeProviders`, which `spawnOneShot` applies to the chain before the
    walk; the quarantine sets it to `["agy-cli"]` for `gmail_read` and `google_api`. Task 0 probes what remains in
@@ -272,12 +294,23 @@ audio there, voice stays as it is and the item stays open (reported to Paco, not
 - **The login removal is the last step, Paco's hand:**
   1. Paco copies `~/.omp/profiles/houge-vault/agent/agent.db*` to `~/.omp/backup-<date>/` (0600; `~/.omp` is denied
      to both sandboxes). The orchestrator records the per-provider row counts read-only.
-  2. Paco runs `omp --profile houge-vault auth-broker logout google-antigravity` (omp 18.19.0's own command; task 0
-     reads its `--help` and the bundle without touching the live vault).
-  3. Success: Google rows 0, the other three providers' counts unchanged, `omp --profile houge-vault usage` lists no
-     Google account, `checkGateway` ok, one real call per remaining provider ok. Then Paco deletes the backup.
-  4. Restore, if any of that fails: stop `com.houge.omp-vault`, copy the backup back, start it.
-- The `--provider` purge of Rev 0.1 is dropped. `agy` keeps its own login (`~/.gemini`), untouched.
+  2. Paco runs `omp --profile houge-vault auth-broker logout google-antigravity`. Task 0 read the code: it is a
+     **soft** delete (`UPDATE auth_credentials SET disabled_cause = … WHERE provider = ? AND disabled_cause IS NULL`,
+     `pi-ai/src/auth/sqlite-credential-store.ts:500`) that writes the vault's SQLite directly, not through the running
+     broker; the token stays at rest.
+  3. Paco stops the vault agent (`launchctl bootout gui/$(id -u)/com.houge.omp-vault`); a provider-scoped hard delete
+     (`scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes`: refuses unless the vault agent is not
+     loaded and no process holds the store; deletes only that provider's rows whose `disabled_cause` is set; `VACUUM`;
+     `wal_checkpoint(TRUNCATE)`; verifies 0 rows for it and the other providers' counts unchanged; scans the store
+     files for that provider's markers only); Paco starts the vault agent again. The restart also drops any copy the
+     broker held in memory.
+  4. Success: the other three providers' counts unchanged, `omp --profile houge-vault usage` lists no Google account,
+     `checkGateway` ok, one real call per remaining provider ok. Then Paco deletes the backup.
+  - **Not at Google.** omp's Antigravity login presents itself as the Antigravity IDE (`ideType: "ANTIGRAVITY"`), so it
+    very likely shares Google's "Antigravity" app entry with `agy`; revoking that app's access at Google would sign
+    `agy`, and voice with it, out. The grant is left to expire.
+  5. Restore, if any of that fails: stop `com.houge.omp-vault`, copy the backup back, start it.
+- The Rev 0.1 `--provider` option on the planner purge is dropped; the vault gets its own script (step 3). `agy` keeps its own login (`~/.gemini`), untouched.
 
 ### 3.8 New rules
 
