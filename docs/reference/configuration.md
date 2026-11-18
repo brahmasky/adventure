@@ -220,6 +220,7 @@ affect voice. The media chain and its timeout are in [Multimodal ingest](#multim
 | `HOUGE_AGY_BIN` | `agy` (on PATH) | Voice only. Absolute path to the `agy` binary. Set it for the daemon, which runs on a restricted PATH. |
 | `HOUGE_AGY_MODEL` | *(unset: resolved)* | Voice only. Unset (recommended), the voice leg uses the newest Gemini Flash at low effort that `agy models` lists (highest version wins; cached 6 h; a model agy then refuses as retired is re-resolved and retried once; a failed listing is remembered 10 min and passes no `--model`, so agy uses its own default and the audit row says `agy-default`). Set it only to force one model; a retired value fails every call (`status:"ERROR"`, `invalid model selection`, exit 0). |
 | `HOUGE_AGY_ENV_PASSTHROUGH` | — | Voice only. Extra env var **names** for the agy child, on top of the same minimal allowlist. agy reads its auth from `$HOME`, so this is rarely needed. |
+| `HOUGE_AGY_HOME` | *(unset: the OS home)* | Tests only: where agy's home is read; production leaves it unset. |
 
 ### Answer-path prompt override
 

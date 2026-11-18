@@ -21,6 +21,7 @@ import path from "node:path";
 import type { LlmProvider, LlmRequest, LlmResult } from "../types.js";
 import { normalizeAgyUsage } from "../../run/llm-usage.js";
 import { buildChildEnv, defaultSpawnImpl, type SpawnImpl, type SpawnResult } from "../../omp/child-env.js";
+import { mediaReadLine } from "./agy-agents.js";
 import { invalidateAgyVoiceModel, resolveAgyVoiceModel } from "./agy-models.js";
 
 export const AGY_DEFAULT_TIMEOUT_MS = 60_000;
@@ -123,11 +124,6 @@ function parseAgyEnvelope(stdout: string): Record<string, unknown> | null {
     : null;
 }
 
-function mediaReadLine(media: { path: string; mime: string }): string {
-  const kind = media.mime.startsWith("audio/") ? "audio" : "image";
-  return `The ${kind} is the file @${path.basename(media.path)} in the current directory. Open it with the view_file tool (the only tool you need); never run a shell command.`;
-}
-
 /** agy's answer to a model it no longer offers (status ERROR, exit 0). */
 const INVALID_MODEL = "invalid model selection";
 const isInvalidModel = (r: LlmResult): boolean => !r.ok && r.error.toLowerCase().includes(INVALID_MODEL);
@@ -175,7 +171,7 @@ export function createAgyCliProvider(config: AgyCliProviderConfig = {}): LlmProv
     // auto-allowed, cwd-scoped `view_file` tool; `run_command` is auto-denied headless. Naming
     // the tool is what makes the read deterministic (probe 2026-09-29).
     const media = req.media;
-    const prompt = [req.system, req.question, media ? mediaReadLine(media) : undefined]
+    const prompt = [req.system, req.question, media ? mediaReadLine(media.path) : undefined]
       .filter((part): part is string => typeof part === "string" && part.length > 0)
       .join("\n\n");
     const args = [
