@@ -1,6 +1,6 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.3 — 2026-11-18. Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+**Status:** Rev 0.3 — **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
 (§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
 **Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
