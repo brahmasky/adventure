@@ -4,14 +4,25 @@ import type { CatalogModel } from "../../src/omp/model-roles.js";
 import { RoleResolver, type OverrideKey } from "../../src/omp/role-resolver.js";
 import type { RunStore } from "../../src/run/run-store.js";
 
-/** A neutral `omp --profile houge models --json` catalog (tests/fixtures/omp-models.json): every list id, both Antigravity generations, the twins. */
+/** A neutral `omp --profile houge models --json` catalog (tests/fixtures/omp-models.json): every list id, the Antigravity entries (now ineligible) and the twins; agy's Gemini entries are added by fixtureCatalog(). */
 export const CATALOG_FIXTURE = new URL("../fixtures/omp-models.json", import.meta.url).pathname;
 
-/** The fixture through the real parser, so a test sees exactly what the resolver would. */
+/** What `agy models` lists (Gemini only, provider `agy-cli`; spec 2026-11-18 §3.3): the fixture is omp's listing, so these join it here. */
+export const AGY_FIXTURE_MODELS: readonly CatalogModel[] = [
+  { provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "medium", "high"] },
+  { provider: "agy-cli", id: "gemini-3.1-pro", thinking: ["low", "high"] }
+];
+
+/** A recorded omp listing with its Gemini ids moved to provider agy-cli, as `agy models` lists them (spec 2026-11-18 §3.3). */
+export function withAgyGemini(c: readonly CatalogModel[]): CatalogModel[] {
+  return c.map((m) => (m.provider === "google-antigravity" && m.id.startsWith("gemini-") ? { ...m, provider: "agy-cli" } : m));
+}
+
+/** The fixture through the real parser plus the agy listing, so a test sees exactly what the resolver would. */
 export function fixtureCatalog(): CatalogModel[] {
   const c = parseOmpCatalog(readFileSync(CATALOG_FIXTURE, "utf8"));
   if (!c) throw new Error("the catalog fixture did not parse");
-  return c;
+  return [...c, ...AGY_FIXTURE_MODELS];
 }
 
 /** A resolver over `catalog` with Paco's overrides already recorded (as `/models set` would), the catalog read once. */
@@ -24,17 +35,16 @@ export async function pinnedRoles(
   return roles;
 }
 
-/** Spec §4.2 bootstrap: every key's resolution on the seeded heads over a catalog that lists them — today's lists minus
- * the four selectors the catalog dropped (google-antigravity/claude-opus-4-6 ×3 roles, google-antigravity/gemini-3.1-pro). */
+/** Spec §4.2 bootstrap: every key's resolution on the seeded heads over a catalog that lists them — the spec 2026-11-18 §3.4 lists. */
 export const SEED_LISTS: Readonly<Record<string, readonly string[]>> = {
-  fast: ["anthropic/claude-sonnet-5-5:low", "google-antigravity/claude-sonnet-5-5:low", "google-antigravity/gemini-3.8-flash:low"],
-  default: ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-5-5:medium", "kimi-code/k3:low"],
-  thinking: ["anthropic/claude-opus-5-5:high", "google-antigravity/claude-opus-5-5:high", "kimi-code/k3:high"],
-  reader: ["google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low"],
-  vision: ["google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low"],
-  tiny: ["kimi-code/k3:low", "google-antigravity/gemini-3.8-flash:low"],
+  fast: ["anthropic/claude-sonnet-5-5:low", "kimi-code/k3:low"],
+  default: ["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"],
+  thinking: ["anthropic/claude-opus-5-5:high", "kimi-code/k3:high"],
+  reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-3.8-flash:low"],
+  vision: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
+  tiny: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
   "judges:0": ["kimi-code/k3"], "judges:1": ["openai-codex/gpt-6.1-sol"], "judges:2": [],
   chair: ["anthropic/claude-opus-5-5:low"],
-  reviewer: ["kimi-code/k3:high", "google-antigravity/claude-opus-5-5:medium"],
+  reviewer: ["kimi-code/k3:high", "anthropic/claude-opus-5-5:medium"],
   grow_review: ["kimi-code/k3:high", "openai-codex/gpt-6.1-sol:high"]
 };

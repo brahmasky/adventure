@@ -22,18 +22,19 @@ const leg = (tier: TierId, effort?: OmpEffort): Leg => (effort ? { tier, effort 
  * resolving to its adopted head then its previous head (model_tiers, the daily tick's state). Judges are one tier per seat
  * and resolve to the adopted head only: a judge never falls back inside a panel run (ADR 0027); the fallback happens
  * between runs, in the tick. Kimi exits next year (Paco, 2026-10-07): every multi-leg role keeps a non-Kimi leg.
+ * Spec 2026-11-18 §3.4: Gemini legs run on agy-cli, last behind every cross-family leg, never on a planner role.
  */
 export const ROLE_LEGS: Readonly<Record<RoleName, readonly Leg[]>> = {
-  fast: [leg("sonnet@anthropic", "low"), leg("sonnet@antigravity", "low"), leg("gemini-flash", "low")],
-  default: [leg("opus@anthropic", "medium"), leg("opus@antigravity", "medium"), leg("kimi", "low")],
-  thinking: [leg("opus@anthropic", "high"), leg("opus@antigravity", "high"), leg("kimi", "high")],
-  reader: [leg("gemini-flash", "low"), leg("kimi", "low"), leg("codex-sol", "low")],
-  vision: [leg("gemini-flash", "low"), leg("kimi", "low")],
+  fast: [leg("sonnet@anthropic", "low"), leg("kimi", "low")],
+  default: [leg("opus@anthropic", "medium"), leg("kimi", "low")],
+  thinking: [leg("opus@anthropic", "high"), leg("kimi", "high")],
+  reader: [leg("kimi", "low"), leg("codex-sol", "low"), leg("gemini-flash", "low")],
+  vision: [leg("kimi", "low"), leg("gemini-flash", "low")],
   tiny: [leg("kimi", "low"), leg("gemini-flash", "low")],
   judges: [leg("kimi"), leg("codex-sol"), leg("gemini-pro")],
   chair: [leg("opus@anthropic", "low")],
-  reviewer: [leg("kimi", "high"), leg("opus@antigravity", "medium")],
-  grow_review: [leg("kimi", "high"), leg("gemini-pro", "high"), leg("codex-sol", "high")]
+  reviewer: [leg("kimi", "high"), leg("opus@anthropic", "medium")],
+  grow_review: [leg("kimi", "high"), leg("codex-sol", "high"), leg("gemini-pro", "high")]
 };
 /** The panel's seat count (S1: chains(), resolveAll() and the panel read this one number). */
 export const JUDGE_SEATS = ROLE_LEGS.judges.length;
@@ -75,22 +76,23 @@ export function soleKeysOf(tier: TierId): Array<RoleName | `judges:${number}`> {
 }
 
 /**
- * The lists `static` mode runs (spec 2026-11-02 §4.3, D4-A: the rollback switch): re-pinned at this ship to the seeded tier
- * heads, gpt-5.5 -> gpt-6.1-sol. Static adds no model: Fast and Thinking are the Default list. Judge seat 2 has no static
- * selector: static is catalog-free and gemini-4-argon is a renamed Gemini id that joins the pro tier only via the tier resolver (spec 2026-11-03 §6.1), so static pins nothing; a code re-pin fills it. A
- * resolved role that comes up empty also falls back here (RoleResolver). The daily tick (resolved mode) reports any
+ * The lists `static` mode runs (spec 2026-11-02 §4.3, D4-A: the rollback switch; re-pinned by spec 2026-11-18 §3.4): the
+ * seeded tier heads, exactly. Static adds no model: Fast and Thinking are the Default list, and no planner list names
+ * agy-cli. Judge seat 2 has no static selector: static is catalog-free and gemini-4-argon is a renamed Gemini id that
+ * joins the pro tier only via the tier resolver (spec 2026-11-03 §6.1), so static pins nothing; a code re-pin fills it.
+ * A resolved role that comes up empty also falls back here (RoleResolver). The daily tick (resolved mode) reports any
  * selector here the catalog no longer lists as static_list_stale.
  */
 export const STATIC_ROLE_LISTS: Readonly<Record<RoleName, readonly string[]>> = (() => {
-  const planner = ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-5-5:medium", "kimi-code/k3:low"];
+  const planner = ["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"];
   return {
     fast: planner, default: planner, thinking: planner,
-    reader: ["google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low"],
-    vision: ["google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low"],
-    tiny: ["kimi-code/k3:low"],
+    reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-3.8-flash:low"],
+    vision: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
+    tiny: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
     judges: ["kimi-code/k3", "openai-codex/gpt-6.1-sol"],
     chair: ["anthropic/claude-opus-5-5:low"],
-    reviewer: ["kimi-code/k3:high", "google-antigravity/claude-opus-5-5:medium"],
+    reviewer: ["kimi-code/k3:high", "anthropic/claude-opus-5-5:medium"],
     grow_review: ["kimi-code/k3:high", "openai-codex/gpt-6.1-sol:high"]
   };
 })();
@@ -101,9 +103,12 @@ export function staticSelectorKeys(): string[] {
 }
 
 /** Spec §4 step 1: the subscription providers. The catalog also lists metered or absent ones, which never match. */
-export const ALLOWED_PROVIDERS: readonly string[] = ["anthropic", "google-antigravity", "kimi-code", "openai-codex"];
+export const ALLOWED_PROVIDERS: readonly string[] = ["anthropic", "agy-cli", "kimi-code", "openai-codex"];
 /** Codex is the self-write writer: no chat seat is ever routed to it (Reader and the council may use it). */
 const CODEX_PROVIDER = "openai-codex";
+/** Google is reached only through agy (spec 2026-11-18 §3.3). It has no tool wall omp enforces, so no planner role ever runs on it. */
+export const AGY_PROVIDER = "agy-cli";
+export const PLANNER_ROLES: ReadonlySet<RoleName> = new Set<RoleName>(["fast", "default", "thinking"]);
 export const CHAT_ROLES: ReadonlySet<RoleName> = new Set<RoleName>(["fast", "default", "thinking", "vision", "tiny"]);
 
 /** A catalog entry's output price per million tokens (spec §4.4): the flat rate, and any time-based steps (epoch ms). */
@@ -121,9 +126,13 @@ export const selectorKey = (m: Pick<ModelString, "provider" | "model">): string 
 export interface ResolveInput { role: RoleName; seat?: number; catalog: readonly CatalogModel[] | null; override: string | null;
   refused: ReadonlySet<string>; mode: ModelRolesMode; tiers?: TierHeads }
 
-/** Step 1 for one provider: on the allow-list, and not Codex on a chat seat. */
+/** The runtime guard's test (planner spawn, `set_model` pins, the probe pick): a selector a planner role may run. */
+export function plannerSafe(m: Pick<ModelString, "provider">): boolean { return m.provider !== AGY_PROVIDER; }
+
+/** Step 1 for one provider: on the allow-list, not Codex on a chat seat, not agy on a planner role. */
 function eligible(role: RoleName, provider: string): boolean {
-  return ALLOWED_PROVIDERS.includes(provider) && !(CHAT_ROLES.has(role) && provider === CODEX_PROVIDER);
+  return ALLOWED_PROVIDERS.includes(provider) && !(CHAT_ROLES.has(role) && provider === CODEX_PROVIDER)
+    && !(PLANNER_ROLES.has(role) && provider === AGY_PROVIDER);
 }
 
 /** Step 2's matcher: a case-insensitive substring over `provider/id` of the catalog AFTER the step-1 filters. */

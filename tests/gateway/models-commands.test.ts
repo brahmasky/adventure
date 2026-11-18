@@ -37,7 +37,7 @@ const CATALOG: CatalogModel[] = [
   { provider: "anthropic", id: "claude-opus-5-5", thinking: ["low", "medium", "high"] },
   { provider: "google", id: "gemini-3.8-flash", thinking: null },
   { provider: "openai-codex", id: "gpt-6.1-sol", thinking: ["low", "medium", "high"] },
-  { provider: "google-antigravity", id: "gemini-3.1-pro", thinking: ["low", "high"] }
+  { provider: "agy-cli", id: "gemini-3.1-pro", thinking: ["low", "high"] }
 ];
 const RESOLVED: ResolvedRole[] = [
   { key: "default", head: "anthropic/claude-opus-5-5:medium", candidates: ["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"], source: "list" },
@@ -117,8 +117,12 @@ describe("/models set", () => {
     expect(store.latestModelRoleOverrides().get("reader")).toBe("gpt-6.1");
   });
 
+  it("the planner refusal says why: planner roles never use agy-cli", () => {
+    expect(modelsRefusalText("outside_allow_list")).toContain("planner roles never use agy-cli");
+  });
+
   const refusals: Array<[string, ModelsRoles, ModelsRefusal]> = [
-    // the only match is the metered google/ twin: the allow-list runs before matching
+    // the only match is agy-cli's Gemini, which no planner role may use (spec 2026-11-18 §3.3); the metered google/ twin is out too
     ["/models set fast gemini-3.8-flash", stub(), "outside_allow_list"],
     // the only match is Codex, and no chat turn is ever routed to Codex
     ["/models set default gpt-6.1", stub(), "outside_allow_list"],

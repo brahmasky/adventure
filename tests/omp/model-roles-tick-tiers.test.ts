@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { withAgyGemini } from "../helpers/model-roles.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseOmpCatalog } from "../../src/omp/model-catalog.js";
 import type { CatalogModel } from "../../src/omp/model-roles.js";
@@ -12,10 +13,10 @@ import { RunStore } from "../../src/run/run-store.js";
 let store: RunStore;
 beforeEach(() => { store = RunStore.openInMemory(); vi.stubEnv("HOUGE_MODEL_ROLES", "resolved"); vi.stubEnv("HOUGE_TELEGRAM_CHAT_ID", ""); });
 afterEach(() => { store.close(); vi.unstubAllEnvs(); });
-const FULL = (): CatalogModel[] => parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+const FULL = (): CatalogModel[] => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
 // Spec 2026-11-03 §6.1 made gemini-4-argon the pro tier's own member. FIX keeps the tick tests that are not about Gemini on a
 // catalog where gemini-pro stays empty (with one Gemini no tier reads, for the card); FULL is today's real catalog.
-const FIX = (): CatalogModel[] => [...FULL().filter((m) => m.id !== "gemini-4-argon"), { provider: "google-antigravity", id: "gemini-exp-1", thinking: null, price: { output: 10, rates: [] } }];
+const FIX = (): CatalogModel[] => [...FULL().filter((m) => m.id !== "gemini-4-argon"), { provider: "agy-cli", id: "gemini-exp-1", thinking: null, price: { output: 10, rates: [] } }];
 const T0 = Date.parse("2026-11-02T09:00:00.000Z");
 const day = (n: number) => new Date(T0 + n * 86_400_000).toISOString();
 const PASS: ProbeOutcome = { result: "pass", kind: "ok" };
@@ -30,7 +31,7 @@ const resolvedRows = () => store.getLedgerEvents().filter((e) => e.event_type ==
 async function tick(r: RoleResolver, probe: ProbeFn | undefined, now: string, notes: string[] = [], signal?: AbortSignal) {
   return runModelRolesTick({ store, roles: r, ...(probe ? { probe } : {}), now, notify: (t) => notes.push(t), ...(signal ? { signal } : {}) });
 }
-const FIRST_CALLS = ["openai-codex/gpt-6-sol", "google-antigravity/gemini-2.5-flash", "google-antigravity/gemini-4-argon", "kimi-code/k3.1-pro", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5"];
+const FIRST_CALLS = ["openai-codex/gpt-6-sol", "agy-cli/gemini-2.5-flash", "agy-cli/gemini-4-argon", "kimi-code/k3.1-pro", "anthropic/claude-opus-5", "anthropic/claude-sonnet-5"];
 beforeEach(() => { catalog = FIX; });
 
 describe("the first tick over the 2026-11-02 catalog", () => {
@@ -40,13 +41,13 @@ describe("the first tick over the 2026-11-02 catalog", () => {
     expect(calls).toEqual(FIRST_CALLS);
     expect(tiers()).toEqual({
       "codex-sol": ["gpt-6.1-sol", "gpt-6-sol", null], "gemini-flash": ["gemini-3.8-flash", "gemini-2.5-flash", null], "gemini-pro": ["gemini-4-argon", null, null],
-      kimi: ["k3.1-pro", "k3", null], "opus@anthropic": ["claude-opus-5-5", "claude-opus-5", null], "opus@antigravity": ["claude-opus-5-5", null, null],
-      "sonnet@anthropic": ["claude-sonnet-5-5", "claude-sonnet-5", null], "sonnet@antigravity": ["claude-sonnet-5-5", null, null]
+      kimi: ["k3.1-pro", "k3", null], "opus@anthropic": ["claude-opus-5-5", "claude-opus-5", null],
+      "sonnet@anthropic": ["claude-sonnet-5-5", "claude-sonnet-5", null]
     });
     expect(probes()).toEqual([
       { tier: "codex-sol", selector: "openai-codex/gpt-6-sol", purpose: "previous", result: "pass", kind: "ok" },
-      { tier: "gemini-flash", selector: "google-antigravity/gemini-2.5-flash", purpose: "previous", result: "pass", kind: "ok" },
-      { tier: "gemini-pro", selector: "google-antigravity/gemini-4-argon", purpose: "head", result: "pass", kind: "ok" },
+      { tier: "gemini-flash", selector: "agy-cli/gemini-2.5-flash", purpose: "previous", result: "pass", kind: "ok" },
+      { tier: "gemini-pro", selector: "agy-cli/gemini-4-argon", purpose: "head", result: "pass", kind: "ok" },
       { tier: "kimi", selector: "kimi-code/k3.1-pro", purpose: "head", result: "pass", kind: "ok" },
       { tier: "opus@anthropic", selector: "anthropic/claude-opus-5", purpose: "previous", result: "pass", kind: "ok" },
       { tier: "sonnet@anthropic", selector: "anthropic/claude-sonnet-5", purpose: "previous", result: "pass", kind: "ok" }
@@ -56,14 +57,14 @@ describe("the first tick over the 2026-11-02 catalog", () => {
     const r = roles(); const notes: string[] = [];
     await tick(r, undefined, day(0));                       // baseline, no probe (P26)
     await tick(r, probeBy(() => PASS), day(1), notes);
-    expect(notes).toEqual(["🔁 Kimi K: k3 → k3.1-pro (used by Tiny, Judges 0, Reviewer, Grow_review)"]);
+    expect(notes).toEqual(["🔁 Kimi K: k3 → k3.1-pro (used by Reader, Vision, Tiny, Judges 0, Reviewer, Grow_review)"]);
   });
   it("the gemini-pro tier adopts the renamed head on its first pass, and the line names Judges 2", async () => {
     catalog = FULL; const r = roles(); const notes: string[] = [];
     await tick(r, undefined, day(0));
     await tick(r, probeBy((sel) => (sel.startsWith("kimi-code/") ? { result: "inconclusive", kind: "quota" } : PASS)), day(1), notes);
     expect(tiers()["gemini-pro"]).toEqual(["gemini-4-argon", null, null]);
-    expect(notes).toEqual(["🔁 Google pro: nothing → gemini-4-argon (used by Judges 2)"]);
+    expect(notes).toEqual(["🔁 Google (agy) pro: nothing → gemini-4-argon (used by Judges 2)"]);
   });
   it("a key whose head changed with no tier move (an override) keeps its own line", async () => {
     const r = roles(); const notes: string[] = [];
@@ -178,7 +179,7 @@ describe("a shadowing override", () => {
     store.recordModelRoleOverride({ key: "judges:0", pattern: "k3", actor: "paco" });
     await tick(r, probeBy(() => PASS), day(1), notes);
     // judges:0 is shadowed by the override, so it did not move: the one line names only the keys that did
-    expect(notes).toEqual(["🔁 Kimi K: k3 → k3.1-pro (used by Tiny, Reviewer, Grow_review)", shadowLine("judges:0", "kimi-code/k3.1-pro", "k3")]);
+    expect(notes).toEqual(["🔁 Kimi K: k3 → k3.1-pro (used by Reader, Vision, Tiny, Reviewer, Grow_review)", shadowLine("judges:0", "kimi-code/k3.1-pro", "k3")]);
     expect(shadowLine("judges:0", "kimi-code/k3.1-pro", "k3")).toBe("ℹ️ Tier head `kimi-code/k3.1-pro` is available; your override `k3` is in place (/models reset judges 0).");
     expect(failedLine("kimi-code/k3.1-pro", null)).toBe("⚠️ `kimi-code/k3.1-pro` failed its check; staying on nothing.");
   });
@@ -234,7 +235,7 @@ describe("empty-tier cards (spec §4.4)", () => {
   });
   it("a tier that empties but leaves every key resolved sends no card (P15)", async () => {
     const r = roles(); const cards: unknown[] = [];
-    catalog = () => FIX().filter((m) => !(m.provider === "google-antigravity" && m.id === "claude-sonnet-5-5"));
+    catalog = () => FIX().filter((m) => !(m.provider === "anthropic" && m.id.startsWith("claude-sonnet-")));
     await runModelRolesTick({ store, roles: r, now: day(0), notify: () => {}, card: (c) => cards.push(c) });
     expect(cards.map((c) => (c as { tier: string }).tier)).toEqual(["gemini-pro"]);
   });

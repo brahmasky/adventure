@@ -24,6 +24,9 @@ beforeEach(() => {
 });
 afterEach(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 
+// The legs these walk tests run: Codex (a reader leg) then Kimi. The default Reader's first leg is Kimi and its Gemini leg is agy, so cfg.reader no longer fits.
+const LEGS = parseModelChain("openai-codex/gpt-6.1-sol:low,kimi-code/k3:low");
+
 function setup(scenario: object) {
   const sc = join(dir, "scenario.json");
   writeFileSync(sc, JSON.stringify(scenario));
@@ -46,24 +49,24 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   });
 
   it("returns the first leg's answer and writes exactly one ok audit row with family and request_key", async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "digest ok" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "digest ok" } });
     const audit = recordingSink();
     const r = await spawnOneShot(
-      { seat: "reader", chain: cfg.reader, prompt: "summarise", correlationId: "tick:test:1" },
+      { seat: "reader", chain: LEGS, prompt: "summarise", correlationId: "tick:test:1" },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
-    expect(r).toMatchObject({ ok: true, answer: "digest ok", provider: "google-antigravity" });
+    expect(r).toMatchObject({ ok: true, answer: "digest ok", provider: "openai-codex" });
     expect(audit.attempts).toHaveLength(1);
-    expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "gemini", request_key: "tick:test:1:0", credential_id: 1 });
+    expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "gpt", request_key: "tick:test:1:0", credential_id: 1 });
   });
 
   it("falls through a quota failure to the next leg and audits both — a dead leg must be visible, not silent", async () => {
     const cfg = setup({
-      "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
+      "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "quota"], ["ok", undefined]]);
   });
@@ -74,9 +77,9 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     ["refused", "ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "transport"],
     ["retry budget exhausted", "Retry budget exhausted after 10 retries: ECONNREFUSED: Unable to connect. Is the computer able to access the url?", "transport"]
   ])("a leg that fails with the gateway's %s text calls onGatewayFailure once per leg, kind unchanged", async (_n, errorMessage, kind) => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "from kimi" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "from kimi" } });
     const audit = recordingSink(); let calls = 0;
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", kind], ["ok", undefined]]);
     expect(calls).toBe(1);
@@ -84,23 +87,23 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
 
   it("two refused legs call onGatewayFailure twice (per leg, not per call)", async () => {
     const errorMessage = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "", stopReason: "error", errorMessage }, "*": { text: "third leg" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "", stopReason: "error", errorMessage }, "*": { text: "third leg" } });
     let calls = 0;
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    const r = await spawnOneShot({ seat: "reader", chain: [...LEGS, ...parseModelChain("anthropic/claude-opus-5-5:low")], prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(r).toMatchObject({ ok: true, answer: "third leg" });
     expect(calls).toBe(2);
   });
 
   it("a provider quota failure never calls onGatewayFailure", async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" }, "kimi-code/k3": { text: "from kimi" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" }, "kimi-code/k3": { text: "from kimi" } });
     let calls = 0;
-    await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(calls).toBe(0);
   });
 
   it("a throwing onGatewayFailure never changes the call's outcome", async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" }, "kimi-code/k3": { text: "from kimi" } });
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" }, "kimi-code/k3": { text: "from kimi" } });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
   });
 
@@ -109,33 +112,33 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     ["other", "the model returned something unexpected"]
   ])("stops the chain on a %s failure — a later leg must never silently answer what this seat refused (spec §8, B8)", async (kind, errorMessage) => {
     const cfg = setup({
-      "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage },
+      "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage },
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r.ok).toBe(false);
-    expect(audit.attempts.map((a) => [a.model, a.error_kind])).toEqual([["gemini-3.8-flash", kind]]);
+    expect(audit.attempts.map((a) => [a.model, a.error_kind])).toEqual([["gpt-6.1-sol", kind]]);
     expect(argvLog()).toHaveLength(1);
   });
 
   it("classifies a bad model from stderr when omp exits 1 with empty stdout, then the next leg serves", async () => {
     const cfg = setup({
-      "google-antigravity/gemini-3.8-flash": { exit: 1, stderr: 'Model "x" not found' },
+      "openai-codex/gpt-6.1-sol": { exit: 1, stderr: 'Model "x" not found' },
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "model_missing"], ["ok", undefined]]);
   });
 
   it("falls through a model omp refuses at process start (live 18.4.4 stderr: Model \"…\" not found + hint) to the next leg", async () => {
-    const cfg = setup({ rpcBadModelAtStart: ["google-antigravity/gemini-3.8-flash"], "kimi-code/k3": { text: "from kimi" } });
+    const cfg = setup({ rpcBadModelAtStart: ["openai-codex/gpt-6.1-sol"], "kimi-code/k3": { text: "from kimi" } });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
-    expect(audit.attempts.map((a) => [a.model, a.outcome, a.error_kind])).toEqual([["gemini-3.8-flash", "error", "model_missing"], ["k3", "ok", undefined]]);
+    expect(audit.attempts.map((a) => [a.model, a.outcome, a.error_kind])).toEqual([["gpt-6.1-sol", "error", "model_missing"], ["k3", "ok", undefined]]);
   });
 
   it("loads the one-shot config overlay: --config <file> follows the profile", () => {
@@ -211,30 +214,30 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const cfg = setup({ "*": { text: "ok" } });
     const audit = recordingSink();
     await spawnOneShot(
-      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low"),
+      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,openai-codex/gpt-6.1-sol:low,kimi-code/k3:low"),
         prompt: "x", correlationId: "c", plannerFamily: "claude" },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
-    expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["google-antigravity/gemini-3.8-flash"]);
-    expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "gemini" });
+    expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["openai-codex/gpt-6.1-sol"]);
+    expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "gpt" });
     expect(audit.attempts[0]?.family_collapse).toBeUndefined();
   });
 
   it("D10 skip rule: once every cross-family leg has failed, the same-family leg still answers, flagged family_collapse", async () => {
     const cfg = setup({
-      "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
+      "openai-codex/gpt-6.1-sol": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
       "kimi-code/k3": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" },
       "anthropic/claude-opus-5-5": { text: "from claude" }
     });
     const audit = recordingSink();
     const r = await spawnOneShot(
-      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low"),
+      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,openai-codex/gpt-6.1-sol:low,kimi-code/k3:low"),
         prompt: "x", correlationId: "c", plannerFamily: "claude" },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(r).toMatchObject({ ok: true, answer: "from claude" });
     expect(audit.attempts.map((a) => [a.model, a.outcome, a.family_collapse]))
-      .toEqual([["gemini-3.8-flash", "error", undefined], ["k3", "error", undefined], ["claude-opus-5-5", "ok", true]]);
+      .toEqual([["gpt-6.1-sol", "error", undefined], ["k3", "error", undefined], ["claude-opus-5-5", "ok", true]]);
   });
 
   it("D10 skip rule: when every candidate shares the planner's family, the order stands and every leg is flagged", async () => {
@@ -250,7 +253,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("only the reader seat is reordered: any other seat runs its chain as listed", async () => {
     const cfg = setup({ "*": { text: "ok" } });
     await spawnOneShot(
-      { seat: "chair", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
+      { seat: "chair", chain: parseModelChain("anthropic/claude-opus-5-5:low,openai-codex/gpt-6.1-sol:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
       { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5"]);
@@ -261,7 +264,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const cfg = setup({ "*": { text: "ok" } });
     const audit = recordingSink();
     await spawnOneShot(
-      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
+      { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,openai-codex/gpt-6.1-sol:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5"]);
@@ -270,7 +273,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
 
   it("refuses every leg when omp cannot report a version", async () => {
     const cfg = setup({ "*": { text: "ok" } });
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" },
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c" },
       { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: false, kind: "no_version" as const, version: null, reason: "omp --version printed no version" }) });
     expect(r).toMatchObject({ ok: false, unavailable: true });
   });
@@ -278,9 +281,9 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   // The timeout is per leg, so it must also fit the NEXT leg's node start on a loaded machine (300 ms failed 7/8 runs under
   // CPU load, final review C4): 2 s still ends the 30 s hang far below the test timeout.
   it("times out a hung leg and moves on", { timeout: 20_000 }, async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { sleepMs: 30_000, text: "late" }, "kimi-code/k3": { text: "on time" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { sleepMs: 30_000, text: "late" }, "kimi-code/k3": { text: "on time" } });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", timeoutMs: 2_000 }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c", timeoutMs: 2_000 }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "on time" });
     expect(audit.attempts[0]).toMatchObject({ outcome: "error", error_kind: "timeout" });
   });
@@ -289,27 +292,27 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   // in-flight leg. The leg ran, so it is audited, as error{shutdown}: the one kind the llm_leg_failing sweep
   // ignores (a provider's own "aborted" error still counts).
   it("an abort kills the in-flight leg at once, tries no later leg and audits it as shutdown", { timeout: 20_000 }, async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { sleepMs: 30_000, text: "late" }, "kimi-code/k3": { text: "next" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { sleepMs: 30_000, text: "late" }, "kimi-code/k3": { text: "next" } });
     const audit = recordingSink();
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 300);
     const t0 = Date.now();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(Date.now() - t0).toBeLessThan(300 + LEG_EXIT_GRACE_MS + 1_500);
     expect(r).toMatchObject({ ok: false, aborted: true });
     expect(audit.attempts).toHaveLength(1);
-    expect(audit.attempts[0]).toMatchObject({ outcome: "error", error_kind: "shutdown", model: "gemini-3.8-flash", leg_index: 0 });
+    expect(audit.attempts[0]).toMatchObject({ outcome: "error", error_kind: "shutdown", model: "gpt-6.1-sol", leg_index: 0 });
     expect(argvLog()).toHaveLength(1);
   });
 
   it("after an abort, the child's later exit arms no second group kill (its pid may be reused by then)", { timeout: 20_000 }, async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { sleepMs: 30_000, text: "late" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { sleepMs: 30_000, text: "late" } });
     const kill = vi.spyOn(process, "kill");
     try {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 300);
-      await spawnOneShot({ seat: "reader", chain: cfg.reader.slice(0, 1), prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
+      await spawnOneShot({ seat: "reader", chain: LEGS.slice(0, 1), prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
         { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       await new Promise((res) => setTimeout(res, LEG_EXIT_GRACE_MS + 500));
       const groupKills = kill.mock.calls.filter(([pid]) => typeof pid === "number" && pid < 0);
@@ -320,10 +323,10 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   });
 
   it("an already-aborted call spawns nothing, not even the version check", async () => {
-    const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "never" } });
+    const cfg = setup({ "openai-codex/gpt-6.1-sol": { text: "never" } });
     const audit = recordingSink();
     let checked = 0;
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", signal: AbortSignal.abort() },
+    const r = await spawnOneShot({ seat: "reader", chain: LEGS, prompt: "x", correlationId: "c", signal: AbortSignal.abort() },
       { cfg, agy: INERT_AGY, audit, versionCheck: () => { checked += 1; return { ok: true, version: "18.4.4" }; } });
     expect(r).toMatchObject({ ok: false, aborted: true });
     expect(checked).toBe(0);

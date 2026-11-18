@@ -377,7 +377,7 @@ describe("reviewDiff", () => {
     const sink = recordingSink();
     const result = await reviewDiff({ agy: INERT_AGY, audit: sink, task: "t", diff: "d", env });
     expect(result.ok && result.reviewer).toBe("omp");
-    expect(sink.attempts.map((a) => [a.provider, a.outcome])).toEqual([["kimi-code", "error"], ["google-antigravity", "ok"]]);
+    expect(sink.attempts.map((a) => [a.provider, a.outcome])).toEqual([["kimi-code", "error"], ["anthropic", "ok"]]);
   });
 });
 
@@ -513,7 +513,7 @@ describe("reviewDiff — per-leg audit (Task 12 fix 2: the reviewer's own fallba
     expect(result.ok).toBe(true);
     expect(sink.attempts.map((a) => [a.provider, a.outcome])).toEqual([
       ["kimi-code", "error"],
-      ["google-antigravity", "error"],
+      ["anthropic", "error"],
       ["codex", "ok"]
     ]);
   });

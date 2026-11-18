@@ -103,12 +103,12 @@ describe("CoreWorker.submitTurn — turns run on the planner supervisor (Task 13
     await until(() => state(run) === "completed");
     expect(drainOutbox(store).get(`${run}:final_report`)?.text).toBe("from the second string");
     // The worker's resolver has read no catalog here, so Default is its whole resolved list (Decision 4): the second leg
-    // is google-antigravity/claude-opus-5-5 (both legs are claude-opus-5-5, so the provider is asserted too).
+    // is kimi-code/k3 (spec 2026-11-18 §3.4: Default is Opus then Kimi, no Claude-via-Antigravity leg).
     expect(events(run, "llm_attempt").map((e) => [e.payload.provider, e.payload.model, e.payload.error_kind]))
-      .toEqual([["anthropic", "claude-opus-5-5", "model_missing"], ["google-antigravity", "claude-opus-5-5", undefined]]);
+      .toEqual([["anthropic", "claude-opus-5-5", "model_missing"], ["kimi-code", "k3", undefined]]);
     expect(events(run, "run_failed")).toEqual([]);
     const spawned = fakeLog(join(tmp.dir, "argv.log")).filter((l) => Array.isArray(l.argv) && (l.argv as string[]).includes("rpc"));
-    expect(spawned.map((l) => (l.argv as string[])[(l.argv as string[]).indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5", "google-antigravity/claude-opus-5-5"]);
+    expect(spawned.map((l) => (l.argv as string[])[(l.argv as string[]).indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5", "kimi-code/k3"]);
   });
 
   // Live gate 2026-10-01, item 6: omp's open_session restores the model the session last used and overrides --model,
@@ -125,9 +125,9 @@ describe("CoreWorker.submitTurn — turns run on the planner supervisor (Task 13
     const pin = cmds.findIndex((c) => c.type === "set_model");
     expect(pin).toBeGreaterThan(-1);
     expect(pin).toBeLessThan(firstPrompt);
-    expect(cmds[pin]).toMatchObject({ provider: "google-antigravity", modelId: "claude-opus-5-5" }); // same id, another provider: sameModel compares both
+    expect(cmds[pin]).toMatchObject({ provider: "kimi-code", modelId: "k3" }); // the restored model (Opus) differs from the leg spawned on (Kimi)
     expect(events(run, "llm_attempt").map((e) => [e.payload.provider, e.payload.model, e.payload.error_kind]))
-      .toEqual([["anthropic", "claude-opus-5-5", "model_missing"], ["google-antigravity", "claude-opus-5-5", undefined]]);
+      .toEqual([["anthropic", "claude-opus-5-5", "model_missing"], ["kimi-code", "k3", undefined]]);
   });
 
   it("a refused pin: the turn answers on the resumed model, and the planner family is that ACTUAL model's (D10)", async () => {

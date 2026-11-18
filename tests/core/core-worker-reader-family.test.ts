@@ -64,19 +64,19 @@ describe("the reader seat knows the planner's family (D10 skip rule, audited deg
 
   it("a reader chain that starts on the planner's family runs its first cross-family candidate first: no collapse", async () => {
     useFake();
-    // The full catalog: the override puts Opus first (claude, the planner's family), then the list (gemini, k3, gpt).
+    // The full catalog: the override puts Opus first (claude, the planner's family), then the list (k3, gpt, gemini via agy).
     const roles = await pinnedRoles(store, fixtureCatalog(), { reader: "anthropic/claude-opus-5-5" });
     expect(roles.chains().reader[0]?.model).toBe("claude-opus-5-5");
     const run_id = await readOnce(roles);
-    expect(readerRow(run_id)).toMatchObject({ family: "gemini" });
+    expect(readerRow(run_id)).toMatchObject({ family: "kimi" });
     expect(readerRow(run_id)?.family_collapse).toBeUndefined();
     expect(collapses(run_id)).toEqual([]);
   });
 
-  it("the default reader list (gemini first, no catalog read) records no collapse", async () => {
+  it("the default reader list (Kimi first, no catalog read) records no collapse", async () => {
     useFake();
     const run_id = await readOnce();
-    expect(readerRow(run_id)).toMatchObject({ family: "gemini" });
+    expect(readerRow(run_id)).toMatchObject({ family: "kimi" });
     expect(readerRow(run_id)?.family_collapse).toBeUndefined();
     expect(collapses(run_id)).toEqual([]);
   });

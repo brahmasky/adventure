@@ -9,6 +9,7 @@ import { parseOmpCatalog } from "../../src/omp/model-catalog.js";
 import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { RoleResolver } from "../../src/omp/role-resolver.js";
 import { RunStore } from "../../src/run/run-store.js";
+import { withAgyGemini } from "../helpers/model-roles.js";
 
 /** Every `.ts` file under src/, so a source-level invariant can be asserted repo-wide. */
 function sourceFiles(dir: string, acc: string[] = []): string[] {
@@ -34,7 +35,7 @@ describe("panel judge seats (by index into HOUGE_OMP_JUDGES)", () => {
     // 2026-11-02 catalog with Paco's tap on judges:2 (the override a tap on the empty-tier card writes).
     const store = RunStore.openInMemory();
     store.recordModelRoleOverride({ key: "judges:2", pattern: "gemini-4-argon", actor: "paco" });
-    const catalog = parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+    const catalog = withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
     const roles = new RoleResolver({ store, env: () => ({ HOUGE_MODEL_ROLES: "resolved" }), readCatalog: async () => catalog });
     await roles.refreshCatalog();
     const tapped = resolveOmpConfig({}, roles.chains());

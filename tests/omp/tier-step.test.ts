@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { withAgyGemini } from "../helpers/model-roles.js";
 import { describe, expect, it } from "vitest";
 import { parseOmpCatalog } from "../../src/omp/model-catalog.js";
 import type { CatalogModel } from "../../src/omp/model-roles.js";
@@ -6,7 +7,7 @@ import { applyProbe, planTier, REJECT_PROBE_MS, type TierState } from "../../src
 
 // Spec §4.1–§4.2: a retired head falls back to its already-probed previous at once (a retired judge costs at most a day);
 // a newer head is adopted only through a probe; a rejected one is left alone for 7 days; one probe per tier per tick (P13).
-const cat = (): CatalogModel[] => parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+const cat = (): CatalogModel[] => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
 const NOW = "2026-11-02T09:00:00.000Z";
 const st = (tier: TierState["tier"], adopted: string | null, previous: string | null = null, rej: [string, string] | null = null): TierState =>
   ({ tier, adopted, previous, adopted_at: adopted ? "2026-11-01T00:00:00.000Z" : null, rejected_selector: rej?.[0] ?? null, rejected_at: rej?.[1] ?? null });
@@ -32,7 +33,7 @@ describe("planTier", () => {
     expect(p.probe).toBeNull();
     expect(planTier(st("gemini-pro", null), cat().filter((m) => m.id !== "gemini-4-argon"), NOW).probe).toBeNull();
     // spec 2026-11-03 §6.1: with the rename readable, the empty gemini-pro tier plans a head probe of argon
-    expect(planTier(st("gemini-pro", null), cat(), NOW).probe).toEqual({ id: "gemini-4-argon", selector: "google-antigravity/gemini-4-argon", purpose: "head" });
+    expect(planTier(st("gemini-pro", null), cat(), NOW).probe).toEqual({ id: "gemini-4-argon", selector: "agy-cli/gemini-4-argon", purpose: "head" });
   });
   it("a read that lists nothing of the provider changes no tier and probes nothing (P13, partial read)", () => {
     const before = st("kimi", "k3.1-pro", "k3");

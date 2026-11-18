@@ -31,7 +31,7 @@ const REFUSAL_TEXT: Readonly<Record<Exclude<ModelsRefusal, "outside_allow_list">
 
 export function modelsRefusalText(r: ModelsRefusal): string {
   if (r !== "outside_allow_list") return REFUSAL_TEXT[r];
-  return `Not saved: the pattern matches only models outside this role's providers (allowed: ${ALLOWED_PROVIDERS.join(", ")}; chat roles never use openai-codex).`;
+  return `Not saved: the pattern matches only models outside this role's providers (allowed: ${ALLOWED_PROVIDERS.join(", ")}; chat roles never use openai-codex; planner roles never use agy-cli).`;
 }
 
 const ok = (): GatewayIntakeResult => ({ ok: true, status: "models_returned", run_id: "" });

@@ -32,7 +32,7 @@ function fakeRoles(initial: Record<string, string | null>) {
     onRefresh(f: () => void) { onRefresh = f; }
   };
 }
-const HEADS = { default: "anthropic/claude-opus-5-5:medium", thinking: "anthropic/claude-opus-5-5:high", vision: "google-antigravity/gemini-3.8-flash:low" };
+const HEADS = { default: "anthropic/claude-opus-5-5:medium", thinking: "anthropic/claude-opus-5-5:high", vision: "agy-cli/gemini-3.8-flash:low" };
 const tick = (f: ReturnType<typeof fakeRoles>, now: string, notices: string[] = [], signal?: AbortSignal) =>
   runModelRolesTick({ store, roles: f.roles, now, notify: (t) => notices.push(t), ...(signal ? { signal } : {}) });
 const resolvedRows = () => store.getLedgerEvents().filter((e) => e.event_type === "model_roles_resolved");
@@ -59,7 +59,7 @@ describe("runModelRolesTick", () => {
   it("a key the baseline does not have (judges:2 after an upgrade) is no change: no 'was nothing' line (M50)", async () => {
     const f = fakeRoles(HEADS); const notices: string[] = [];
     await tick(f, at(0));
-    f.set({ ...HEADS, "judges:2": "google-antigravity/gemini-4-argon" });
+    f.set({ ...HEADS, "judges:2": "agy-cli/gemini-4-argon" });
     await tick(f, at(1), notices);
     expect(notices).toEqual([]);
   });
@@ -130,6 +130,6 @@ describe("runModelRolesTick", () => {
     const r = await runModelRolesTick({ store, roles, now: at(1), notify: (t) => notices.push(t) });
     expect(r.changed).toContain("thinking");
     const line = notices.find((t) => t.startsWith("🔁 Thinking "));
-    expect(line).toContain("google-antigravity/claude-opus-5-5");
+    expect(line).toContain("kimi-code/k3:high"); // the Claude leg left; the next catalogued selector is the Kimi leg
   });
 });

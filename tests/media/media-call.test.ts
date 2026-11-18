@@ -55,14 +55,16 @@ describe("buildMediaCall — which leg reads a photo and which hears a voice not
     const file = path.join(mediaDir, "media.jpg");
     writeFileSync(file, "jpeg");
     writeFileSync(path.join(work, "s.json"), JSON.stringify({
-      "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "403 This service has been disabled in this account" },
+      "anthropic/claude-sonnet-5-5": { text: "", stopReason: "error", errorMessage: "403 This service has been disabled in this account" },
       "*": { frames: "oneshot-image.jsonl" }
     }));
-    const r = await buildMediaCall({ store, run_id: "run_walk", kind: "photo", env: process.env })({ question: "describe", system: "reader", media: { path: file, mime: "image/jpeg" } });
+    // The default list now ends on agy (not omp); the walk across two omp legs runs on an explicit chain.
+    const chains = { ...staticRoleChains(), media: parseModelChain("anthropic/claude-sonnet-5-5:low,kimi-code/k3:low") };
+    const r = await buildMediaCall({ store, run_id: "run_walk", kind: "photo", env: process.env, chains })({ question: "describe", system: "reader", media: { path: file, mime: "image/jpeg" } });
     expect(r).toMatchObject({ ok: true, output: { provider: "kimi-code" } });
-    expect(ompSpawns().map((s) => s.argv[s.argv.indexOf("--model") + 1])).toEqual(["google-antigravity/gemini-3.8-flash", "kimi-code/k3"]);
+    expect(ompSpawns().map((s) => s.argv[s.argv.indexOf("--model") + 1])).toEqual(["anthropic/claude-sonnet-5-5", "kimi-code/k3"]);
     expect(ompSpawns()[1]?.argv).toContain(`@${file}`); // the Kimi leg got the image, not just the question
-    expect(attempts("run_walk").map((a) => [a.provider, a.outcome, a.error_kind])).toEqual([["google-antigravity", "error", "auth"], ["kimi-code", "ok", undefined]]);
+    expect(attempts("run_walk").map((a) => [a.provider, a.outcome, a.error_kind])).toEqual([["anthropic", "error", "auth"], ["kimi-code", "ok", undefined]]);
   });
 
   it("a photo is ONE omp one-shot on cfg.media with the image as an @path argument, audited as reader", async () => {
@@ -70,12 +72,12 @@ describe("buildMediaCall — which leg reads a photo and which hears a voice not
     writeFileSync(file, "jpeg");
     const call = buildMediaCall({ store, run_id: "run_photo", kind: "photo", env: process.env });
     const r = await call({ question: "describe", system: "reader", media: { path: file, mime: "image/jpeg" } });
-    expect(r).toMatchObject({ ok: true, output: { answer: "It is a solid bright red rectangular image.", provider: "google-antigravity" } });
+    expect(r).toMatchObject({ ok: true, output: { answer: "It is a solid bright red rectangular image.", provider: "kimi-code" } });
     const spawns = ompSpawns();
     expect(spawns).toHaveLength(1);
     expect(spawns[0]?.argv).toContain(`@${file}`);
-    expect(spawns[0]?.argv).toContain("google-antigravity/gemini-3.8-flash");
-    expect(attempts("run_photo")).toEqual([expect.objectContaining({ role: "reader", outcome: "ok", family: "gemini" })]);
+    expect(spawns[0]?.argv).toContain("kimi-code/k3"); // the default Vision list leads with Kimi
+    expect(attempts("run_photo")).toEqual([expect.objectContaining({ role: "reader", outcome: "ok", family: "kimi" })]);
   });
 
   it("a voice note NEVER reaches omp: it goes to the voice leg only, audited as media_transcribe", async () => {

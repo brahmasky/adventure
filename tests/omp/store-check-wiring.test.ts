@@ -14,8 +14,11 @@ import { allowRootOverrideForFixture, ompRootOverridden } from "../../src/omp/om
 import { RunStore } from "../../src/run/run-store.js";
 import { drainOutbox, ompWorker, until } from "../helpers/omp-worker.js";
 import { pinOmpEnv, shortTmp, useFakeOmp } from "../helpers/omp-env.js";
+import { INERT_AGY } from "../helpers/agy-deps.js";
 import { plantStore } from "../helpers/planted-store.js";
 
+// The reader chain now ends on an agy leg; with omp refused the walk would reach it, so the leg is latched off (skipped, unaudited).
+const AGY_OFF = { ...INERT_AGY, latched: () => true };
 pinOmpEnv();
 let root: string; let tmp: { dir: string; cleanup: () => void }; let store: RunStore; let worker: CoreWorker | undefined; let savedRoot: string | undefined; let savedChat: string | undefined;
 beforeEach(() => {
@@ -84,7 +87,7 @@ describe("one-shot store incident wiring", () => {
   it("a planted login opens the incident and refuses; a clean store resolves it", async () => {
     plantStore(root, 1);
     const cfg = resolveOmpConfig({});
-    const a = oneShotAdapter(store, cfg, scope, undefined, { versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const a = oneShotAdapter(store, cfg, scope, undefined, { agy: AGY_OFF, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(await a.answer({ question: "Q" })).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
     expect(open().map((i) => i.subject)).toEqual([STORE_INCIDENT_SUBJECT]);
     plantStore(root, 0);
@@ -94,7 +97,7 @@ describe("one-shot store incident wiring", () => {
 
   it("a RunStore failure while reporting still returns a refusal, never a rejection", async () => {
     plantStore(root, 1);
-    const a = oneShotAdapter(store, resolveOmpConfig({}), scope, undefined, { versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const a = oneShotAdapter(store, resolveOmpConfig({}), scope, undefined, { agy: AGY_OFF, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     const spy = vi.spyOn(store, "findOpenIncident").mockImplementation(() => { throw new Error("db closed"); });
     try { expect(await a.answer({ question: "Q" })).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" }); } finally { spy.mockRestore(); }
   });

@@ -11,17 +11,20 @@ import { RunStore } from "../../src/run/run-store.js";
 import { LEG_EXIT_GRACE_MS, OMP_AUDIO_REFUSED, spawnOneShot } from "../../src/llm/providers/omp.js";
 import { FAKE_OMP_BIN, pinOmpEnv } from "../helpers/omp-env.js";
 import { INERT_AGY } from "../helpers/agy-deps.js";
+// A Tiny/Reader chain ends on an agy leg; where omp is refused the walk would reach it, so tests latch it off (skipped, unaudited).
+const AGY_OFF = { ...INERT_AGY, latched: () => true };
 
 pinOmpEnv();
 
 describe("seat routing — which subscription model serves each non-planner call (spec §8)", () => {
   const cfg = resolveOmpConfig({});
-  it("puts the high-volume reader on Gemini Flash first and never on the planner's first model", () => {
-    expect(seatChain(cfg, "reader")[0]?.model).toBe("gemini-3.8-flash");
+  it("puts the high-volume reader on Kimi first, Gemini Flash (agy) last, and never on the planner's first model", () => {
+    expect(seatChain(cfg, "reader")[0]?.model).toBe("k3");
+    expect(seatChain(cfg, "reader").at(-1)).toMatchObject({ provider: "agy-cli", model: "gemini-3.8-flash" });
     expect(seatChain(cfg, "reader").map((m) => m.model)).not.toContain(cfg.planner[0]?.model);
   });
-  it("runs memory ticks on k3 at low effort", () => {
-    expect(seatChain(cfg, "distill")).toEqual([{ provider: "kimi-code", model: "k3", effort: "low" }]);
+  it("runs memory ticks on k3 at low effort, Gemini Flash (agy) behind it", () => {
+    expect(seatChain(cfg, "distill")).toEqual([{ provider: "kimi-code", model: "k3", effort: "low" }, { provider: "agy-cli", model: "gemini-3.8-flash", effort: "low" }]);
     for (const role of ["consolidate", "extract", "attribution", "frame", "verify"] as const) expect(seatChain(cfg, role)).toEqual(cfg.ticks);
   });
   it("keeps the reviewer on a different family from the codex writer", () => {
@@ -111,7 +114,7 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
   it("an omp that cannot be asked opens ONE omp_unavailable incident per check kind and leaves no audit row", async () => {
     const cfg = fakeCfg({ "*": { text: "never" } });
     const refuse = () => ({ ok: false as const, kind: "not_runnable" as const, version: null, reason: "omp not runnable" });
-    const seat = oneShotAdapter(store, cfg, { correlation_id: "tick:v", role: "extract" }, undefined, { versionCheck: refuse });
+    const seat = oneShotAdapter(store, cfg, { correlation_id: "tick:v", role: "extract" }, undefined, { agy: AGY_OFF, versionCheck: refuse });
     for (let i = 0; i < 3; i += 1) expect(await seat.answer({ question: "q" })).toMatchObject({ ok: false, unavailable: true });
     const open = store.listOpenIncidents().filter((i) => i.kind === "omp_unavailable");
     expect(open.map((i) => i.subject)).toEqual(["omp:not_runnable"]);
@@ -124,7 +127,7 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
     try {
       const refuse = () => ({ ok: false as const, kind: "not_runnable" as const, version: null, reason: "omp not runnable" });
       const pass = () => ({ ok: true as const, version: "18.7.0" });
-      const seat = (versionCheck: typeof refuse | typeof pass) => oneShotAdapter(store, cfg, { correlation_id: "tick:c", role: "extract" }, undefined, { versionCheck }).answer({ question: "q" });
+      const seat = (versionCheck: typeof refuse | typeof pass) => oneShotAdapter(store, cfg, { correlation_id: "tick:c", role: "extract" }, undefined, { agy: AGY_OFF, versionCheck }).answer({ question: "q" });
       const alerts = () => { const out: string[] = []; for (let n = store.claimNextNotification("x", 30); n; n = store.claimNextNotification(`x${out.length}`, 30)) out.push(String(n.payload.text)); return out; };
       await seat(refuse);
       await seat(refuse);
@@ -144,14 +147,14 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
   it("I2: a check that never READ a version opens omp_unavailable — even when the reason text looks like a version", async () => {
     const cfg = fakeCfg({ "*": { text: "never" } });
     const refuse = () => ({ ok: false as const, kind: "not_runnable" as const, version: null, reason: "omp not runnable" });
-    await oneShotAdapter(store, cfg, { correlation_id: "tick:u", role: "extract" }, undefined, { versionCheck: refuse }).answer({ question: "q" });
+    await oneShotAdapter(store, cfg, { correlation_id: "tick:u", role: "extract" }, undefined, { agy: AGY_OFF, versionCheck: refuse }).answer({ question: "q" });
     expect(store.listOpenIncidents().map((i) => [i.kind, i.subject])).toEqual([["omp_unavailable", "omp:not_runnable"]]);
   });
 
   it("I2: a refused check carries a structured omp_check out of spawnOneShot (no regex over the error text)", async () => {
     const cfg = fakeCfg({ "*": { text: "never" } });
     const refuse = () => ({ ok: false as const, kind: "no_version" as const, version: null, reason: "printed nothing" });
-    const r = await oneShotAdapter(store, cfg, { correlation_id: "tick:s", role: "extract" }, undefined, { versionCheck: refuse }).answer({ question: "q" });
+    const r = await oneShotAdapter(store, cfg, { correlation_id: "tick:s", role: "extract" }, undefined, { agy: AGY_OFF, versionCheck: refuse }).answer({ question: "q" });
     expect(r).toMatchObject({ ok: false, unavailable: true, omp_check: { kind: "no_version" } });
   });
 
@@ -174,9 +177,9 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
     let ticks = parseModelChain("kimi-code/k3:low");
     const seat = tickSeat(store, "episodic_distill", "distill", process.env, () => ({ ...staticRoleChains(), ticks }));
     await seat({ question: "q", system: "s" });
-    ticks = parseModelChain("google-antigravity/gemini-3.8-flash:low");
+    ticks = parseModelChain("openai-codex/gpt-6.1-sol:low");
     await seat({ question: "q", system: "s" });
-    expect(argv().map((c) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["kimi-code/k3", "google-antigravity/gemini-3.8-flash"]);
+    expect(argv().map((c) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["kimi-code/k3", "openai-codex/gpt-6.1-sol"]);
   });
 
   it("a tick call under the daemon's stop spawns nothing and records no attempt (a shutdown is not a failing leg)", async () => {

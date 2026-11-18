@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { withAgyGemini } from "../helpers/model-roles.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseOmpCatalog } from "../../src/omp/model-catalog.js";
 import type { ProbeFn, ProbeOutcome } from "../../src/omp/model-probe.js";
@@ -13,14 +14,14 @@ import { RunStore } from "../../src/run/run-store.js";
 let store: RunStore;
 beforeEach(() => { store = RunStore.openInMemory(); vi.stubEnv("HOUGE_MODEL_ROLES", "resolved"); vi.stubEnv("HOUGE_TELEGRAM_CHAT_ID", ""); });
 afterEach(() => { store.close(); vi.unstubAllEnvs(); });
-const FIX = (): CatalogModel[] => parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+const FIX = (): CatalogModel[] => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
 const PASS: ProbeOutcome = { result: "pass", kind: "ok" };
 const probe: ProbeFn = async () => PASS;
 const day = (n: number) => new Date(Date.parse("2026-11-04T09:00:00.000Z") + n * 86_400_000).toISOString();
 const ARGON = "gemini-4-argon";
 const resolver = () => new RoleResolver({ store, env: () => ({ HOUGE_MODEL_ROLES: "resolved" }), readCatalog: async () => FIX() });
 const adopt = (adopted: string | null) => store.writeModelTier({ tier: "gemini-pro", adopted, previous: null, adopted_at: day(-1), rejected_selector: null, rejected_at: null }, day(-1));
-const tapPass = () => store.recordModelProbe({ tier: "gemini-pro", selector: `google-antigravity/${ARGON}`, purpose: "tap", result: "pass", kind: "ok" });
+const tapPass = () => store.recordModelProbe({ tier: "gemini-pro", selector: `agy-cli/${ARGON}`, purpose: "tap", result: "pass", kind: "ok" });
 const overrides = () => store.getLedgerEvents().filter((e) => e.event_type === "model_role_override").map((e) => e.payload);
 async function tick(now = day(0), notes: string[] = []) {
   return runModelRolesTick({ store, roles: resolver(), probe, now, notify: (t) => notes.push(t) });
@@ -29,7 +30,7 @@ const seatSource = () => {
   const row = store.getLedgerEvents().filter((e) => e.event_type === "model_roles_resolved").at(-1)!;
   return (row.payload as { roles: Array<{ key: string; source: string }> }).roles.find((r) => r.key === "judges:2")!.source;
 };
-const RETIRED = "Judges 2 now follows Google's pro tier (gemini-4-argon); your card choice is no longer needed.";
+const RETIRED = "Judges 2 now follows Google (agy)'s pro tier (gemini-4-argon); your card choice is no longer needed.";
 
 describe("retireCardOverrides through the tick", () => {
   it("a tap-marked override is reset once the tier adopts it: reset row, one log line, source list, no shadow line", async () => {
@@ -108,7 +109,7 @@ describe("retireCardOverrides through the tick", () => {
     store.recordModelRoleOverride({ key: "judges:2", pattern: ARGON, actor: "paco", via: "tap" });
     const notes: string[] = [];
     expect(retireCardOverrides(store, (t) => notes.push(t))).toEqual(["judges:2"]);
-    expect(notes).toEqual(["Judges 2 now follows Google's pro tier (gemini-5-zeta); your card choice is no longer needed."]);
+    expect(notes).toEqual(["Judges 2 now follows Google (agy)'s pro tier (gemini-5-zeta); your card choice is no longer needed."]);
   });
   it("the live shape (seq 3307 tap-pass probe directly before seq 3308 override) is matched; an unrelated row in between breaks the adjacency", () => {
     adopt(ARGON);

@@ -22,7 +22,7 @@ function makeTempDir(): string {
  * dry-run degrades to "no proposals" and, critically, must still write nothing.
  */
 function runDryRun(cwd: string) {
-  const env: NodeJS.ProcessEnv = { ...process.env, HOUGE_OMP_BIN: NO_OMP_BIN };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOUGE_OMP_BIN: NO_OMP_BIN, HOUGE_AGY_BIN: NO_OMP_BIN }; // the Tiny chain ends on an agy leg: never the stub, never the real agy
   for (const k of Object.keys(env)) if (k.startsWith("HOUGE_OMP_") && k !== "HOUGE_OMP_BIN") delete env[k];
   return spawnSync(tsxPath, [cliPath, "lessons-consolidate", "--dry-run"], { cwd, encoding: "utf8", env });
 }

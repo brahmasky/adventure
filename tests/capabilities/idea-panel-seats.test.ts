@@ -9,6 +9,7 @@ import { formatModelString, parseModelChain } from "../../src/omp/model-string.j
 import { staticRoleChains } from "../../src/omp/model-roles.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { FAKE_OMP_BIN, pinOmpEnv } from "../helpers/omp-env.js";
+import { withAgyGemini } from "../helpers/model-roles.js";
 
 // The panel seats on omp (spec §8, ruling 8): each judge is pinned to ONE `HOUGE_OMP_JUDGES` string
 // by index (never a chain — a healthy-leg fallback would void the quorum's model diversity), and the
@@ -91,10 +92,10 @@ describe("buildOmpPanelSeats — the four panel seats on omp", () => {
   // A per-seat /models override (`judges:<n>`) must reach the weekly panel: the seats run on the resolver's chains.
   it("each judge seat runs on its index of the chains the resolver hands it", async () => {
     const env = fake({ "*": { text: '{"scores":[]}' } });
-    const chains = { ...staticRoleChains(), judges: parseModelChain("kimi-code/k3,google-antigravity/gemini-3.1-pro,google-antigravity/gemini-3.8-flash") };
+    const chains = { ...staticRoleChains(), judges: parseModelChain("kimi-code/k3,openai-codex/gpt-6.1-sol,anthropic/claude-opus-5-5") };
     const seats = buildOmpPanelSeats({ store, correlation_id: "tick:idea_panel", env, chains });
     await seats.codexJudge({ digest: "D", system: "lens" });
-    expect(spawns().map((s) => modelOf(s.argv))).toEqual(["google-antigravity/gemini-3.1-pro"]);
+    expect(spawns().map((s) => modelOf(s.argv))).toEqual(["openai-codex/gpt-6.1-sol"]);
   });
 });
 
@@ -111,13 +112,13 @@ describe("buildOmpPanelSeats — the daemon's stop", () => {
 describe("resolvedPanelChains — the CLI's panel resolves its seats as the daemon's does (final review, codex)", () => {
   // `houge radar-panel` built its seats on the static lists, whose judge seat 2 is empty (D4-A): after Paco tapped
   // "Use gemini-4-argon" the daemon's panel had three judges and a manual run still had two, with no model recorded.
-  const FIX = () => parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+  const FIX = () => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
   it("Paco's judges:2 override fills the gemini seat; a failed catalog read leaves the static lists (seat 2 empty)", async () => {
     store.recordModelRoleOverride({ key: "judges:2", pattern: "gemini-4-argon", actor: "paco" });
     const env = { ...fake({}), HOUGE_MODEL_ROLES: "resolved" };
     const seats = async (read: () => Promise<ReturnType<typeof FIX> | null>) =>
       buildOmpPanelSeats({ store, correlation_id: "cli:radar-panel", env, chains: await resolvedPanelChains(store, env, read) }).judgeModels;
-    expect((await seats(async () => FIX()))?.gemini).toMatch(/^google-antigravity\/gemini-4-argon(:|$)/);
+    expect((await seats(async () => FIX()))?.gemini).toMatch(/^agy-cli\/gemini-4-argon(:|$)/);
     expect((await seats(async () => null))?.gemini).toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import type { CatalogModel } from "../../src/omp/model-roles.js";
 import { RoleResolver } from "../../src/omp/role-resolver.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { parseModelTierCallback } from "../../src/triggers/telegram-command-parser.js";
+import { withAgyGemini } from "../helpers/model-roles.js";
 
 // Spec §4.4: an empty tier asks Paco instead of failing quietly for three weeks. A tap probes first and only a pass writes
 // the override (the same row `/models set judges 2 <id>` writes) in the probe event's transaction: a card proposal outside the tier's
@@ -18,8 +19,8 @@ let store: RunStore; let cb = 0;
 beforeEach(() => { store = RunStore.openInMemory(); vi.stubEnv("HOUGE_MODEL_ROLES", "resolved"); vi.stubEnv("HOUGE_TELEGRAM_CHAT_ID", ""); });
 afterEach(() => { store.close(); vi.unstubAllEnvs(); });
 // Spec 2026-11-03 §6.1: gemini-4-argon is now the pro tier's own member, so the empty-tier card needs a Gemini no tier reads.
-const FIX = (): CatalogModel[] => [...parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!.filter((m) => m.id !== "gemini-4-argon"),
-  { provider: "google-antigravity", id: "gemini-exp-1", thinking: null, price: { output: 10, rates: [] } }];
+const FIX = (): CatalogModel[] => [...withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!).filter((m) => m.id !== "gemini-4-argon"),
+  { provider: "agy-cli", id: "gemini-exp-1", thinking: null, price: { output: 10, rates: [] } }];
 const CARD = { tier: "gemini-pro" as const, keys: ["judges:2"], proposals: ["gemini-exp-1"] };
 const outbox = () => (store as unknown as { db: { prepare(s: string): { all(): unknown[] } } }).db
   .prepare("SELECT idempotency_key, payload_json FROM notification_outbox ORDER BY created_at, rowid").all() as Array<{ idempotency_key: string; payload_json: string }>;
@@ -40,7 +41,7 @@ const probeRows = () => store.getLedgerEvents().filter((e) => e.event_type === "
 
 describe("the card", () => {
   it("is spec §4.4's text with Use buttons per proposal and Not now; one per tier per day", () => {
-    expect(tierCardText(CARD)).toBe("Judges:2 has no model: Google's pro tier is empty. Use `gemini-exp-1`?");
+    expect(tierCardText(CARD)).toBe("Judges:2 has no model: Google (agy)'s pro tier is empty. Use `gemini-exp-1`?");
     enqueueTierCard(store, "-1003", "2026-11-02T09:00:00.000Z", CARD);
     enqueueTierCard(store, "-1003", "2026-11-02T21:00:00.000Z", CARD);
     enqueueTierCard(store, "-1003", "2026-11-03T09:00:00.000Z", CARD);
@@ -50,16 +51,16 @@ describe("the card", () => {
       { text: "Not now", data: "mt:gemini-pro:no" }]]);
   });
   it("callback data fits Telegram's 64 bytes and round-trips through the parser", () => {
-    const d = tierCallbackData("sonnet@antigravity", "a-very-long-model-id-that-would-not-fit-in-callback-data-at-all");
+    const d = tierCallbackData("sonnet@anthropic", "a-very-long-model-id-that-would-not-fit-in-callback-data-at-all");
     expect(Buffer.byteLength(d)).toBeLessThanOrEqual(64);
-    expect(parseModelTierCallback(d)).toEqual({ tier: "sonnet@antigravity", hash: tierModelHash("a-very-long-model-id-that-would-not-fit-in-callback-data-at-all") });
+    expect(parseModelTierCallback(d)).toEqual({ tier: "sonnet@anthropic", hash: tierModelHash("a-very-long-model-id-that-would-not-fit-in-callback-data-at-all") });
     expect(parseModelTierCallback("mt:gemini-pro:no")).toEqual({ tier: "gemini-pro", hash: null });
     expect(parseModelTierCallback("mt:gemini-pro:zz:use")).toBeNull();
   });
   it("with no proposal, names the /models set form and offers no button", () => {
     enqueueTierCard(store, "-1003", "2026-11-02T09:00:00.000Z", { ...CARD, proposals: [] });
     expect(JSON.parse(outbox()[0]!.payload_json)).not.toHaveProperty("button_rows");
-    expect(tierCardText({ ...CARD, proposals: [] })).toBe("Judges:2 has no model: Google's pro tier is empty. The catalog offers no other gemini model; /models set judges 2 <pattern> fills it.");
+    expect(tierCardText({ ...CARD, proposals: [] })).toBe("Judges:2 has no model: Google (agy)'s pro tier is empty. The catalog offers no other gemini model; /models set judges 2 <pattern> fills it.");
   });
 });
 
@@ -70,8 +71,8 @@ describe("a tap", () => {
     expect(gw.intake(tap(tierCallbackData("gemini-pro", "gemini-exp-1")))).toMatchObject({ ok: true, status: "model_tier_tapped" });
     await gw.whenTierTapsSettled();
     expect(store.latestModelRoleOverrides().get("judges:2")).toBe("gemini-exp-1");
-    expect(probeRows()).toEqual([{ tier: "gemini-pro", selector: "google-antigravity/gemini-exp-1", purpose: "tap", result: "pass", kind: "ok" }]);
-    expect(roles.resolveAll().find((r) => r.key === "judges:2")?.head).toBe("google-antigravity/gemini-exp-1");
+    expect(probeRows()).toEqual([{ tier: "gemini-pro", selector: "agy-cli/gemini-exp-1", purpose: "tap", result: "pass", kind: "ok" }]);
+    expect(roles.resolveAll().find((r) => r.key === "judges:2")?.head).toBe("agy-cli/gemini-exp-1");
     expect(store.listOpenIncidents().filter((i) => i.kind === "role_unresolved")).toEqual([]);
     expect(texts()).toEqual(["🔎 Checking `gemini-exp-1` with one short prompt…",
       "✅ `gemini-exp-1` passed its check; judges:2 now uses it (an override: /models reset judges 2 undoes it)."]);
@@ -83,7 +84,7 @@ describe("a tap", () => {
       const { gw } = await gateway(answer);
       gw.intake(tap(tierCallbackData("gemini-pro", "gemini-exp-1"))); await gw.whenTierTapsSettled();
       expect(store.latestModelRoleOverrides().has("judges:2")).toBe(false);
-      expect(probeRows()).toEqual([{ tier: "gemini-pro", selector: "google-antigravity/gemini-exp-1", purpose: "tap", result: answer.result, kind: answer.kind }]);
+      expect(probeRows()).toEqual([{ tier: "gemini-pro", selector: "agy-cli/gemini-exp-1", purpose: "tap", result: answer.result, kind: answer.kind }]);
       expect(texts()[1]).toBe(line);
     }
   });
@@ -93,7 +94,7 @@ describe("a tap", () => {
     expect([calls, texts()]).toEqual([[], [TAP_HANDLED_TEXT]]);
     const ev = tap(tierCallbackData("gemini-pro", "gemini-exp-1"), "same");
     gw.intake(ev); gw.intake(ev); await gw.whenTierTapsSettled();
-    expect(calls).toEqual(["google-antigravity/gemini-exp-1"]);
+    expect(calls).toEqual(["agy-cli/gemini-exp-1"]);
     gw.intake(tap(tierCallbackData("gemini-pro", "gemini-exp-1"))); await gw.whenTierTapsSettled();
     expect(calls).toHaveLength(1);
     expect(texts().at(-1)).toBe(TAP_HANDLED_TEXT);
@@ -111,9 +112,9 @@ describe("a tap", () => {
     const probe: ProbeFn = () => new Promise((r) => { release = r; });
     const gw = new Gateway(store, undefined, undefined, undefined, { roles, modelProbe: probe });
     gw.intake(tap(tierCallbackData("gemini-pro", "gemini-exp-1")));
-    store.recordModelRoleOverride({ key: "judges:2", pattern: "gpt-oss-120b", actor: "paco" });
+    store.recordModelRoleOverride({ key: "judges:2", pattern: "gpt-6.1-sol", actor: "paco" });
     release({ result: "pass", kind: "ok" }); await gw.whenTierTapsSettled();
-    expect(store.latestModelRoleOverrides().get("judges:2")).toBe("gpt-oss-120b");
+    expect(store.latestModelRoleOverrides().get("judges:2")).toBe("gpt-6.1-sol");
     expect(texts().at(-1)).toBe("ℹ️ `gemini-exp-1` passed its check, but judges:2 got a model meanwhile; nothing changed.");
   });
   it("during a catalog outage, or in static mode, says why nothing changed instead of 'Already handled.' (final review Minor 2)", async () => {

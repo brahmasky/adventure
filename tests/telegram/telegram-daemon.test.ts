@@ -31,6 +31,7 @@ import { until } from "../helpers/omp-worker.js";
 import { gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
 import { setGatewayFixture } from "../helpers/gateway-fixture.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
+import { withAgyGemini } from "../helpers/model-roles.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
 const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
 
@@ -1554,12 +1555,12 @@ describe("runTelegramDaemon — shutdown during a slow tick (live 2026-10-02 01:
     const controller = new AbortController();
     const root = projectRoot();
     // Spec 2026-11-03 §6.1: argon is the pro tier's own member now; the empty tier needs a Gemini no tier reads for the card to offer.
-    const catalog = [...parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!.filter((m) => m.id !== "gemini-exp-1"),
-      { provider: "google-antigravity", id: "gemini-exp-1", thinking: null }];
+    const catalog = [...withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!).filter((m) => m.id !== "gemini-exp-1"),
+      { provider: "agy-cli", id: "gemini-exp-1", thinking: null }];
     const roles = new RoleResolver({ store, env: () => ({ HOUGE_MODEL_ROLES: "resolved" }), readCatalog: async () => catalog });
     let probing = false;
     // Settles only when the daemon's stop reaches it: a probe that ignored the signal would be held to the cap instead.
-    const modelProbe: ProbeFn = (sel, signal) => { if (sel === "google-antigravity/gemini-exp-1") probing = true; return new Promise((r) => signal?.addEventListener("abort", () => r("aborted"), { once: true })); };
+    const modelProbe: ProbeFn = (sel, signal) => { if (sel === "agy-cli/gemini-exp-1") probing = true; return new Promise((r) => signal?.addEventListener("abort", () => r("aborted"), { once: true })); };
     const tapUpdate = { update_id: 90, callback_query: { id: "cbq_tier", from: { id: 111 }, message: { message_id: 5, chat: { id: 222 } }, data: tierCallbackData("gemini-pro", "gemini-exp-1") } };
     let calls = 0;
     try {
@@ -1597,7 +1598,7 @@ describe("runTelegramDaemon — the daily roles tick runs off the poll loop (fin
     const store = RunStore.openInMemory();
     const controller = new AbortController();
     const root = projectRoot();
-    const catalog = parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!;
+    const catalog = withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
     let reads = 0;
     const roles = new RoleResolver({ store, env: () => ({ HOUGE_MODEL_ROLES: "resolved" }), readCatalog: async () => { reads += 1; return catalog; } });
     const probes: string[] = [];

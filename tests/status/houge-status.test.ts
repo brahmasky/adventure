@@ -91,9 +91,9 @@ describe("houge_status rendering", () => {
   // houge_status answers "which model am I on": once roles resolve, the head it reports must be the resolved one.
   it("reports the planner and reader heads the model roles resolve to, not a fixed chain", () => {
     const store = seeded();
-    const chains = { ...staticRoleChains(), planner: parseModelChain("kimi-code/k3:low"), reader: parseModelChain("google-antigravity/gemini-3.8-flash:low") };
+    const chains = { ...staticRoleChains(), planner: parseModelChain("kimi-code/k3:low"), reader: parseModelChain("kimi-code/k3:low") };
     const s = collectHougeStatus({ store, env, chatId: "555", pid: 4242, now: NOW, dataDir: dir, chains });
-    expect([s.plannerTop, s.readerTop]).toEqual(["kimi-code/k3:low", "google-antigravity/gemini-3.8-flash:low"]);
+    expect([s.plannerTop, s.readerTop]).toEqual(["kimi-code/k3:low", "kimi-code/k3:low"]);
     store.close();
   });
 
@@ -111,7 +111,7 @@ describe("houge_status rendering", () => {
     expect(out).toContain("omp 18.4.4");
     expect(out).toContain("planner top anthropic/claude-opus-5-5:medium");
     expect(out).toContain("last answered by anthropic/claude-opus-5-5;"); // live from the supervisor: no "(last recorded)"
-    expect(out).toContain("reader top google-antigravity/gemini-3.8-flash:low");
+    expect(out).toContain("reader top kimi-code/k3:low");
     expect(out).toContain("incidents 2 open (heartbeat_gap, planner_crash_loop)");
     expect(out).toContain("breaker runs 1/200, tool_calls 0/1000, gated 0/100");
     expect(out).toContain("posture normal");

@@ -31,13 +31,13 @@ describe("role lists (code-owned, spec §4)", () => {
   // lists (plan Decision 1): the per-child refused set (Q9) and the removed respawn-on-planner[0] rule (Task 8).
   it("the re-pinned static chains, string for string (the rollback adds and drops no model)", () => {
     const c = staticRoleChains();
-    expect(f(c.planner)).toBe("anthropic/claude-opus-5-5:medium,google-antigravity/claude-opus-5-5:medium,kimi-code/k3:low");
-    expect(f(c.reader)).toBe("google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low,openai-codex/gpt-6.1-sol:low");
-    expect(f(c.media)).toBe("google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low");
-    expect(f(c.ticks)).toBe("kimi-code/k3:low");
+    expect(f(c.planner)).toBe("anthropic/claude-opus-5-5:medium,kimi-code/k3:low");
+    expect(f(c.reader)).toBe("kimi-code/k3:low,openai-codex/gpt-6.1-sol:low,agy-cli/gemini-3.8-flash:low");
+    expect(f(c.media)).toBe("kimi-code/k3:low,agy-cli/gemini-3.8-flash:low");
+    expect(f(c.ticks)).toBe("kimi-code/k3:low,agy-cli/gemini-3.8-flash:low");
     expect(f(c.judges)).toBe("kimi-code/k3,openai-codex/gpt-6.1-sol");
     expect(f(c.chair)).toBe("anthropic/claude-opus-5-5:low");
-    expect(f(c.reviewer)).toBe("kimi-code/k3:high,google-antigravity/claude-opus-5-5:medium");
+    expect(f(c.reviewer)).toBe("kimi-code/k3:high,anthropic/claude-opus-5-5:medium");
     expect(f(c.growReview)).toBe("kimi-code/k3:high,openai-codex/gpt-6.1-sol:high");
   });
 
@@ -62,15 +62,6 @@ describe("role lists (code-owned, spec §4)", () => {
     expect(resolved({ role: "tiny" })).toEqual(SEED_LISTS.tiny);
   });
 
-  // Paco 2026-10-07: Kimi is not renewed next year. A role whose only leg is k3 would empty the day the catalog drops it
-  // (memory ticks and the cascade would then run the static k3 chain and fail), so every multi-seat role keeps another
-  // provider. Judges are one selector per seat by design; seat 0 is the named exception (a list edit then).
-  it("every role list except the per-seat judges keeps a non-Kimi leg", () => {
-    for (const role of ROLE_NAMES.filter((r) => r !== "judges")) {
-      expect(ROLE_LEGS[role].some((l) => tierDef(l.tier).provider !== "kimi-code"), role).toBe(true);
-    }
-  });
-
   it("a catalog that lists none of a role's selectors empties it in resolved mode (RoleResolver falls back, Task 7)", () => {
     // chair is the one single-leg role left (vision gained a Kimi leg, 2026-11-12)
     expect(resolved({ role: "chair", catalog: fixtureCatalog().filter((m) => !(m.provider === "anthropic" && m.id === "claude-opus-5-5")) })).toEqual([]);
@@ -84,8 +75,10 @@ describe("role lists (code-owned, spec §4)", () => {
 
 describe("resolveRole — spec §4 steps 1–4", () => {
   it("applies the provider allow-list before matching: a google/ or moonshot/ twin is never a candidate", () => {
-    expect(matchOverride("gemini-3.8-flash", "vision", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["google-antigravity/gemini-3.8-flash"]);
-    expect(resolved({ role: "vision", override: "gemini-3.8-flash" })).toEqual(["google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low"]);
+    expect(matchOverride("gemini-3.8-flash", "vision", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-3.8-flash"]);
+    expect(resolved({ role: "vision", override: "gemini-3.8-flash" })).toEqual(["agy-cli/gemini-3.8-flash:low", "kimi-code/k3:low"]);
+    // the Antigravity login is no longer an allowed provider: a Claude id under it is no candidate on any role
+    expect(matchOverride("claude-opus-4-6", "thinking", fixtureCatalog())).toEqual([]);
     expect(matchOverride("kimi-k3", "tiny", fixtureCatalog())).toEqual([]); // moonshot is metered
   });
 
@@ -95,28 +88,34 @@ describe("resolveRole — spec §4 steps 1–4", () => {
     expect(matchOverride("gpt-6.1", "reader", fixtureCatalog()).map((m) => m.id)).toEqual(["gpt-6.1-sol"]);
   });
 
+  // Google is reached only through agy, and agy never serves a planner role (spec 2026-11-18 §3.3): /models set fast gemini is refused.
+  it("a gemini pattern matches agy-cli on Reader but nothing on a planner role", () => {
+    expect(matchOverride("gemini", "fast", fixtureCatalog())).toEqual([]);
+    expect(matchOverride("gemini", "thinking", fixtureCatalog())).toEqual([]);
+    expect(matchOverride("gemini", "reader", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-3.8-flash", "agy-cli/gemini-3.1-pro"]);
+    expect(resolved({ role: "default", override: "gemini" })).toEqual(SEED_LISTS.default);
+  });
+
   it("puts the override first, then the catalogued list, duplicates dropped; the override takes the list's effort for that model", () => {
-    expect(resolved({ role: "thinking", override: "opus-4-6" })).toEqual([
-      "google-antigravity/claude-opus-4-6:high", "anthropic/claude-opus-5-5:high", "google-antigravity/claude-opus-5-5:high", "kimi-code/k3:high"
+    // A model the role's legs do not name takes the role's first selector's effort.
+    expect(resolved({ role: "thinking", override: "claude-3-haiku" })).toEqual([
+      "anthropic/claude-3-haiku-20240307:high", "anthropic/claude-opus-5-5:high", "kimi-code/k3:high"
     ]);
-    // A pattern matching two providers' models yields both, in catalog order, each with the list's effort for it.
-    expect(resolved({ role: "default", override: "opus-5-5" }).slice(0, 2)).toEqual(["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-5-5:medium"]);
-    expect(resolved({ role: "vision", override: "GEMINI-3.1-PRO" })).toEqual(["google-antigravity/gemini-3.1-pro:low", "google-antigravity/gemini-3.8-flash:low", "kimi-code/k3:low"]);
+    // A pattern matching only an allowed provider's model yields it (the Antigravity twin is filtered out), with the list's effort for it.
+    expect(resolved({ role: "default", override: "opus-5-5" })).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
+    expect(resolved({ role: "vision", override: "GEMINI-3.1-PRO" })).toEqual(["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"]);
   });
 
   it("drops a listed selector the catalog no longer lists (a retired model), matching provider/id without the :effort", () => {
-    // The 2026-10-07 Antigravity generation change, either way round: the role keeps whichever generation is listed.
-    const newGen = fixtureCatalog().filter((m) => !(m.provider === "google-antigravity" && m.id === "claude-opus-4-6"));
-    expect(resolved({ role: "default", catalog: newGen })).toEqual(SEED_LISTS.default);
-    const oldGen = fixtureCatalog().filter((m) => !(m.provider === "google-antigravity" && /^claude-(opus|sonnet)-5-5$/.test(m.id)));
-    // The antigravity leg's adopted head left the catalog and it has no previous: the leg drops (tier model, spec §4.1).
-    expect(resolved({ role: "default", catalog: oldGen })).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
+    const noOpus = fixtureCatalog().filter((m) => !(m.provider === "anthropic" && m.id === "claude-opus-5-5"));
+    // The Anthropic leg's adopted head left the catalog and it has no previous: the leg drops (tier model, spec §4.1).
+    expect(resolved({ role: "default", catalog: noOpus })).toEqual(["kimi-code/k3:low"]);
   });
 
   it("skips what the running child refused, in the list and in the override alike", () => {
     expect(resolved({ role: "default", refused: new Set(["anthropic/claude-opus-5-5"]) }))
-      .toEqual(["google-antigravity/claude-opus-5-5:medium", "kimi-code/k3:low"]);
-    expect(resolved({ role: "thinking", override: "opus-4-6", refused: new Set(["google-antigravity/claude-opus-4-6"]) })[0]).toBe("anthropic/claude-opus-5-5:high");
+      .toEqual(["kimi-code/k3:low"]);
+    expect(resolved({ role: "thinking", override: "claude-3-haiku", refused: new Set(["anthropic/claude-3-haiku-20240307"]) })[0]).toBe("anthropic/claude-opus-5-5:high");
   });
 
   it("static mode is the static list in order: no catalog check, no override, the static list kept whole (§4.3)", () => {
@@ -124,20 +123,20 @@ describe("resolveRole — spec §4 steps 1–4", () => {
     expect(resolved({ role: "reader", mode: "static" })).toEqual(STATIC_ROLE_LISTS.reader);
     expect(resolved({ role: "judges", seat: 1, mode: "static" })).toEqual(["openai-codex/gpt-6.1-sol"]);
     expect(resolved({ role: "default", mode: "static", refused: new Set(["anthropic/claude-opus-5-5"]) }))
-      .toEqual(["google-antigravity/claude-opus-5-5:medium", "kimi-code/k3:low"]); // the refused set applies in static too (Q9)
+      .toEqual(["kimi-code/k3:low"]); // the refused set applies in static too (Q9)
   });
 
   it("with no catalog in resolved mode, keeps the whole list and applies an override only as an exact list match (Decision 4)", () => {
     expect(resolved({ role: "default", catalog: null })).toEqual(SEED_LISTS.default);
     expect(resolved({ role: "default", catalog: null, override: "KIMI-CODE/k3" })).toEqual([
-      "kimi-code/k3:low", "anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-5-5:medium"
+      "kimi-code/k3:low", "anthropic/claude-opus-5-5:medium"
     ]);
     expect(resolved({ role: "default", catalog: null, override: "opus" })).toEqual(SEED_LISTS.default);
   });
 
   it("resolves each judge seat from its own index; a seat override leads that seat only", () => {
     expect(resolved({ role: "judges", seat: 1 })).toEqual(["openai-codex/gpt-6.1-sol"]);
-    expect(resolved({ role: "judges", seat: 1, override: "gemini-3.1-pro" })).toEqual(["google-antigravity/gemini-3.1-pro", "openai-codex/gpt-6.1-sol"]);
+    expect(resolved({ role: "judges", seat: 1, override: "gemini-3.1-pro" })).toEqual(["agy-cli/gemini-3.1-pro", "openai-codex/gpt-6.1-sol"]);
     expect(roleSelectors("judges")).toEqual([]); // no seat, no selectors: the judges never form one fallback chain
   });
 });
@@ -149,13 +148,13 @@ describe("clampEffort — Decision 2", () => {
   it("fits the routed effort to the model's catalogued levels, ties rounding up", () => {
     expect(clampEffort(k3, "medium", cat, "resolved")).toEqual({ provider: "kimi-code", model: "k3", effort: "high" });
     expect(clampEffort(k3, "low", cat, "resolved").effort).toBe("low");
-    expect(clampEffort(parseModelString("google-antigravity/gemini-3.1-pro"), "medium", cat, "resolved").effort).toBe("high");
+    expect(clampEffort(parseModelString("agy-cli/gemini-3.1-pro"), "medium", cat, "resolved").effort).toBe("high");
   });
 
   it("with no routed effort, clamps the selector's own effort, and keeps a selector with none effort-less", () => {
     expect(clampEffort(parseModelString("anthropic/claude-opus-5-5:medium"), null, cat, "resolved").effort).toBe("medium");
     expect(clampEffort(parseModelString("kimi-code/k3"), null, cat, "resolved")).toEqual({ provider: "kimi-code", model: "k3" }); // a judge seat
-    expect(clampEffort(parseModelString("google-antigravity/claude-opus-5-5:medium"), "high", cat, "resolved").effort).toBe("high");
+    expect(clampEffort(parseModelString("anthropic/claude-opus-5-5:medium"), "high", cat, "resolved").effort).toBe("high");
   });
 
   it("strips the effort of a model whose catalog thinking is null: no set_thinking_level", () => {

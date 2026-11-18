@@ -12,16 +12,16 @@ afterEach(() => { for (const k of PINNED) { if (saved[k] === undefined) delete p
 
 // With no RoleResolver, the chains are the static role lists: today's HOUGE_OMP_* defaults (spec §4.3 rollback parity).
 describe("omp config — defaults are the decided seat chains (spec §8, D7, D10)", () => {
-  it("defaults the planner to Opus 5.5 then Opus 5.5 via Antigravity then k3", () => {
+  it("defaults the planner to Opus 5.5 then k3 (no agy leg on a planner)", () => {
     const c = resolveOmpConfig({});
     expect(c.planner.map((m) => `${m.provider}/${m.model}`)).toEqual([
-      "anthropic/claude-opus-5-5", "google-antigravity/claude-opus-5-5", "kimi-code/k3"
+      "anthropic/claude-opus-5-5", "kimi-code/k3"
     ]);
   });
 
-  it("keeps a GPT reader leg last so planner/reader family collapse stays rare (D10)", () => {
+  it("keeps a GPT reader leg behind Kimi and ahead of agy, so planner/reader family collapse stays rare (D10)", () => {
     const families = resolveOmpConfig({}).reader.map((m) => m.model);
-    expect(families.at(-1)).toBe("gpt-6.1-sol");
+    expect(families).toEqual(["k3", "gpt-6.1-sol", "gemini-3.8-flash"]);
   });
 
   it("runs sandboxed by default — production must not start unsandboxed by omission", () => {
@@ -33,7 +33,7 @@ describe("omp config — defaults are the decided seat chains (spec §8, D7, D10
   // Spec 2026-10-06 §4.2: the model roles own every seat chain. A stale HOUGE_OMP_* line in .env must neither steer a
   // seat nor fail the config check that refuses every turn (omp_config_invalid).
   it("takes its chains from the caller (the RoleResolver), never from a retired env variable", () => {
-    const chains = { ...staticRoleChains(), ticks: parseModelChain("google-antigravity/gemini-3.8-flash:low") };
+    const chains = { ...staticRoleChains(), ticks: parseModelChain("agy-cli/gemini-3.8-flash:low") };
     expect(resolveOmpConfig({ HOUGE_OMP_TICKS: "kimi-code/k3:high" }, chains).ticks).toEqual(chains.ticks);
     expect(resolveOmpConfig({ HOUGE_OMP_PLANNER: "nonsense" }).planner).toEqual(staticRoleChains().planner);
     expect(ompConfigProblems({ HOUGE_OMP_PLANNER: "nonsense" })).toEqual([]);
