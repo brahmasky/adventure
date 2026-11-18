@@ -22,29 +22,15 @@ import type { LlmProvider, LlmRequest, LlmResult } from "../types.js";
 import { normalizeAgyUsage } from "../../run/llm-usage.js";
 import { buildChildEnv, defaultSpawnImpl, type SpawnImpl, type SpawnResult } from "../../omp/child-env.js";
 import { mediaReadLine } from "./agy-agents.js";
+import { UNAVAILABLE_MARKERS } from "./agy-leg.js";
 import { invalidateAgyVoiceModel, resolveAgyVoiceModel } from "./agy-models.js";
 
 export const AGY_DEFAULT_TIMEOUT_MS = 60_000;
 export const AGY_DEFAULT_MAX_BYTES = 262_144; // 256 KB — a general model won't over-produce; ample for prose.
+export { UNAVAILABLE_MARKERS };
 export const AGY_BINARY = "agy";
 /** The audit label when no model was passed and agy chose its own default (the listing failed). */
 export const AGY_OWN_DEFAULT = "agy-default";
-
-/**
- * Error markers that mean "this leg cannot serve right now" rather than "this request failed":
- * a retired/unknown model pin (the D1 regression) and auth walls. Mapped to `unavailable` so the
- * reason tag names the real cause. NOTE: `answerWithChain` falls through on BOTH `unavailable` and
- * plain `error`, so this classification is diagnostic, not control flow.
- */
-const UNAVAILABLE_MARKERS = [
-  "invalid model selection",
-  "not logged in",
-  "please log in",
-  "/login",
-  "no api key",
-  "unauthenticated",
-  "sign in"
-];
 
 /** Cap on provider-supplied error text echoed into `LlmResult.error` — bounded, single line. */
 export const ERROR_EXCERPT_MAX = 200;

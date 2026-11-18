@@ -10,6 +10,6 @@ describe("child TMPDIR sites — no Houge child gets the cache root (the rooms' 
     const src = files(SRC).map((f) => [relative(SRC, f), readFileSync(f, "utf8")] as const);
     expect(src.filter(([, t]) => /TMPDIR:\s*daemonTmpRoot\(\)/.test(t)).map(([f]) => f)).toEqual([]);
     const sites = src.filter(([, t]) => /TMPDIR:\s*childTmpRoot\(\)/.test(t)).map(([f]) => f).sort();
-    expect(sites).toEqual(["capabilities/coding-agent.ts", "llm/providers/agy-cli.ts", "llm/providers/agy-models.ts", "llm/providers/omp.ts", "omp/model-catalog.ts"]);
+    expect(sites).toEqual(["capabilities/coding-agent.ts", "llm/providers/agy-cli.ts", "llm/providers/agy-leg.ts", "llm/providers/agy-models.ts", "llm/providers/omp.ts", "omp/model-catalog.ts"]);
   });
 });
