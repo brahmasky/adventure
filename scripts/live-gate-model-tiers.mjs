@@ -17,7 +17,7 @@
 // --only <n>[,<n>]: assert only those lines plus the setup they need (lines 3-6 run the tick; line 6 needs the tick for the empty gemini-pro tier).
 // 2026-11-03 (chat-is-for-paco): the real gemini-pro tier now contains gemini-4-argon (spec §6.1), so the live catalog has no EMPTY family tier
 // and argon is no longer a card proposal. This gate keeps the card / tap-probe path covered by planting a SYNTHETIC empty family tier: it narrows
-// the gemini-pro pattern in the loaded dist module (in memory only) to `-pro` ids, so only the planted gemini-3.1-pro is a member and argon is a
+// the gemini-pro pattern in the loaded dist module (in memory only) to `-pro` ids, so only the planted gemini-9.1-pro is a member (agy's own `-pro` ids are left out of the copy's catalog) and argon is a
 // proposal exactly as before the slice. The copy's card-tap override of judges:2 (Paco's 13:36 tap) is reset on the copy so seat 2 is the empty
 // tier's unresolved seat. The real-tier behaviour (argon adopted, override retired) is live-gate-chat-is-for-paco.mjs.
 // The tick's clock is P27: the copy's latest model_roles_resolved.resolved_at + 25 h, else the wall clock.
@@ -38,11 +38,12 @@ const NEEDS_TICK = [3, 4, 5, 6].some(want);
 
 const STUB_CHAT = "-1003";
 const MIGRATION = "2026-11-02-loud-degradation";
-// 2026-11-18 (ADR 0032 7.11): the Gemini tiers are agy-cli; the planted id is one agy lists nowhere, so its head probe (one houge-text call) ends model_missing
-const PLANTED = { provider: "agy-cli", id: "gemini-3.1-pro", thinking: null };
+// 2026-11-18 (ADR 0032 7.11): the Gemini tiers are agy-cli. agy has listed gemini-3.1-pro itself (2026-10-07), so the planted id is one no
+// source lists: its head probe (one houge-text call) ends model_missing, and the real agy -pro ids are dropped from the gate's catalog.
+const PLANTED = { provider: "agy-cli", id: "gemini-9.1-pro", thinking: null };
 const PLANTED_SELECTOR = `${PLANTED.provider}/${PLANTED.id}`;
 const PROPOSAL = "gemini-4-argon";
-const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the planted gemini-3.1-pro only; argon falls out of the tier and becomes a proposal
+const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the planted gemini-9.1-pro only; argon falls out of the tier and becomes a proposal
 /** Spec §4.2 bootstrap, literal (Global Constraints): the heads that matched each tier and ran on 2026-11-01, less the two
  *  Claude-via-Antigravity tiers that left on 2026-11-18 (spec 2026-11-18 §3.3: a fresh migration seeds the six TIER_IDS). */
 const LITERAL_SEED = { "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5",
@@ -154,7 +155,7 @@ async function runTick() {
   note(`tick ran=${result.ran} probes=${G.tick.probes.length} notices=${notices.length} cards=${cards.length}`);
 }
 
-// ---- line 3: the planted gemini-3.1-pro is retired, once, and changes nothing ----
+// ---- line 3: the planted gemini-9.1-pro is retired, once, and changes nothing ----
 async function line3() {
   const gp = G.tick.probes.filter((p) => p.tier === "gemini-pro");
   const wantRow = { tier: "gemini-pro", selector: PLANTED_SELECTOR, purpose: "head", result: "model_missing", kind: "model_missing" };
@@ -302,7 +303,7 @@ async function setup() {
   // the daemon's reader (spec 2026-11-18 §3.3): omp's list plus agy's Gemini ids; the proposal (gemini-4-argon) is an agy id
   const read = await G.d.readRoleCatalog(G.d.resolveOmpCatalogConfig(process.env), { env: process.env });
   if (!read.omp || read.omp.length === 0 || !read.agy || read.agy.length === 0) throw new SetupError(`catalog unavailable (omp=${read.omp ? read.omp.length : "failed"} agy=${read.agy ? read.agy.length : "failed"})`);
-  G.catalog = [...read.omp, ...read.agy];
+  G.catalog = [...read.omp, ...read.agy.filter((m) => !SYNTHETIC_PRO.test(m.id))]; // the synthetic tier holds the planted id only
   G.roles = new G.d.RoleResolver({ store: G.store, env: () => process.env, readCatalog: async () => [...G.catalog, PLANTED] });
   if (!(await G.roles.refreshCatalog())) throw new SetupError("catalog refresh failed");
   const last = G.store.latestModelRolesResolved();
