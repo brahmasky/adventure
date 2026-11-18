@@ -1,4 +1,4 @@
-import { chmodSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -167,10 +167,26 @@ describe("dropAgyConversation", () => {
     expect(dropAgyConversation(h, ID)).toBe(false);
     expect(existsSync(path.join(h, "outside/keep.txt"))).toBe(true);
   });
+  for (const link of ["brain", "conversations", "antigravity-cli", ".gemini"]) {
+    it(`a symlinked ${link} deletes nothing outside and returns false`, () => {
+      const h = home();
+      put(h, `outside/${ID}/keep.txt`, "x");
+      put(h, `outside/${ID}.db`, "x");
+      put(h, `outside/brain/${ID}/keep.txt`, "x");
+      put(h, `outside/conversations/${ID}.db`, "x");
+      const base = path.join(h, ".gemini/antigravity-cli");
+      mkdirSync(base, { recursive: true });
+      if (link === ".gemini") { rmSync(path.join(h, ".gemini"), { recursive: true }); symlinkSync(path.join(h, "outside"), path.join(h, ".gemini")); }
+      else if (link === "antigravity-cli") { rmSync(base, { recursive: true }); symlinkSync(path.join(h, "outside"), base); }
+      else symlinkSync(path.join(h, "outside"), path.join(base, link));
+      expect(dropAgyConversation(h, ID)).toBe(false);
+      for (const f of [`${ID}/keep.txt`, `${ID}.db`, `brain/${ID}/keep.txt`, `conversations/${ID}.db`]) expect(existsSync(path.join(h, "outside", f)), f).toBe(true);
+    });
+  }
   it("refuses a traversal or malformed id", () => {
     const h = home();
     put(h, "victim/keep.txt", "x");
-    for (const bad of ["../../victim", "../x", "short", "a/b/c/d/e/f/g/h", "", `${ID}/..`]) dropAgyConversation(h, bad);
+    for (const bad of ["../../victim", "../x", "short", "a/b/c/d/e/f/g/h", "", `${ID}/..`]) expect(dropAgyConversation(h, bad)).toBe(false);
     expect(existsSync(path.join(h, "victim/keep.txt"))).toBe(true);
   });
   it("is a no-op when nothing exists", () => expect(() => dropAgyConversation(home(), ID)).not.toThrow());

@@ -95,15 +95,35 @@ const CONVERSATION_ID = /^[A-Za-z0-9-]{8,64}$/;
 export function dropAgyConversation(home: string, conversationId: string): boolean {
   if (!CONVERSATION_ID.test(conversationId)) { console.warn("[agy-guard] refusing to delete a conversation with a malformed id"); return false; }
   const root = path.join(home, ".gemini/antigravity-cli");
-  const brain = path.join(root, "brain");
-  const convs = path.join(root, "conversations");
-  const targets = [path.join(brain, conversationId)];
-  let ok = true;
-  try {
-    for (const name of readdirSync(convs)) if (name === conversationId || name.startsWith(`${conversationId}.`)) targets.push(path.join(convs, name));
-  } catch (e) { if (code(e) !== "ENOENT") { ok = false; warnDrop(conversationId, e); } }
+  const brainOk = realDirChain(home, ["brain"], conversationId);
+  const convsOk = realDirChain(home, ["conversations"], conversationId);
+  let ok = brainOk && convsOk;
+  const targets: string[] = [];
+  if (brainOk) targets.push(path.join(root, "brain", conversationId));
+  if (convsOk) {
+    const convs = path.join(root, "conversations");
+    try {
+      for (const name of readdirSync(convs)) if (name === conversationId || name.startsWith(`${conversationId}.`)) targets.push(path.join(convs, name));
+    } catch (e) { if (code(e) !== "ENOENT") { ok = false; warnDrop(conversationId, e); } }
+  }
   for (const t of targets) if (!removeTarget(t, conversationId)) ok = false;
   return ok;
+}
+
+/** Every component from `<home>/.gemini` down to the leaf dir must be a real directory (not a symlink) or absent. */
+function realDirChain(home: string, leaf: string[], id: string): boolean {
+  let cur = home;
+  for (const part of [".gemini", "antigravity-cli", ...leaf]) {
+    cur = path.join(cur, part);
+    try {
+      if (!lstatSync(cur).isDirectory()) { console.warn(`[agy-guard] ${part} is not a plain directory; deleting nothing under it (${id.slice(0, 8)})`); return false; }
+    } catch (e) {
+      if (code(e) === "ENOENT") return true;
+      warnDrop(id, e);
+      return false;
+    }
+  }
+  return true;
 }
 
 function removeTarget(target: string, id: string): boolean {
