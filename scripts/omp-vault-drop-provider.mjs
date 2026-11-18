@@ -5,7 +5,7 @@
 // Without --yes: refused. Without --backup <dir> holding the stopped store's agent.db (deploy/launchd/README.md step 2): refused. Refuses while the vault service (com.houge.omp-vault) is loaded or a process holds the store, when the
 // schema lacks `provider` / `disabled_cause`, and when an ENABLED row of the provider exists ("log out first": a logged-out login
 // is a row with disabled_cause set; this script then removes that row and its bytes).
-// No row of the provider: "nothing to drop", exit 0, nothing changed.
+// No row of the provider: "nothing to drop", exit 0 (VACUUM and the WAL checkpoint still run, so a rerun after a leftover helps).
 // Exit 0 clean; 1 enabled row or leftover bytes; 2 bad usage; 3 refusal; 4 unexpected error.
 // HOUGE_DROP_SKIP_SERVICE_CHECK=1 skips the launchctl/lsof probes and is TEST-ONLY: refused unless --root resolves under os.tmpdir().
 import { spawnSync } from "node:child_process";
@@ -122,7 +122,6 @@ function drop(path, provider, hooks) {
     if (db.prepare("SELECT COUNT(*) AS n FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL").get(provider).n > 0) {
       return { code: 1, out: [`REFUSED: an enabled ${provider} login exists in the vault; log out first (so its row is disabled), then rerun`] };
     }
-    if ((before[provider] ?? 0) === 0) return { code: 0, out: [`nothing to drop: the vault holds no ${provider} row; nothing changed`] };
     secrets = collectSecrets(db, provider);
     db.prepare("DELETE FROM auth_credentials WHERE provider = ? AND disabled_cause IS NOT NULL").run(provider);
     db.exec("VACUUM");
@@ -145,6 +144,8 @@ function verify(path, provider, before, secrets, checkpointBusy) {
   for (const [p, n] of Object.entries(before)) if (p !== provider && after[p] !== n) left.push(`${p} count changed ${n} -> ${after[p] ?? 0}`);
   const out = Object.entries(before).map(([p, n]) => (p === provider ? `  ${p}: ${n} -> ${after[p] ?? 0}` : `  ${p}: ${n} (unchanged)`));
   if (left.length) return { code: 1, out: [...out, ...left.map((l) => `LEFTOVER: ${l}`)] };
+  // No row to delete (a rerun after a leftover still ran VACUUM and the WAL checkpoint above): say so, not "dropped".
+  if ((before[provider] ?? 0) === 0) return { code: 0, out: [...out, `nothing to drop: the vault holds no ${provider} row (VACUUM and WAL checkpoint ran)`] };
   return { code: 0, out: [...out, `dropped ${provider}; ${secrets.length} secret value(s) checked absent from ${storeFiles(path).length} file(s)`] };
 }
 

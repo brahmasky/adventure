@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +119,19 @@ describe("omp-vault-drop-provider", () => {
     expect(r.out).toMatch(/nothing to drop/);
     expect(r.out).not.toMatch(/secret value/);
     expect(counts(f.db)).toEqual({ anthropic: 1, "openai-codex": 1, "kimi-code": 1 });
+  });
+  it("a rerun after a leftover still checkpoints the WAL: the stray bytes are gone and it says nothing to drop", () => {
+    const f = fixture();
+    const first = runDrop(args(f), {}, idle(), { afterDelete: () => appendFileSync(`${f.db}-wal`, GOOGLE_SECRET) });
+    expect(first.code).toBe(1);
+    const again = runDrop(args(f), {}, idle());
+    expect(again.code, again.out).toBe(0);
+    expect(again.out).toMatch(/nothing to drop: .*VACUUM and WAL checkpoint ran/);
+    for (const file of [f.db, `${f.db}-wal`, `${f.db}-shm`]) {
+      let bytes: Buffer;
+      try { bytes = readFileSync(file); } catch { continue; }
+      expect(bytes.includes(Buffer.from(GOOGLE_SECRET)), file).toBe(false);
+    }
   });
   it("a deleted secret still in the files is a leftover: exit 1, naming the file, never the secret", () => {
     const f = fixture();
