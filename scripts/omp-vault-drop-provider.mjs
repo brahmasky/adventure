@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Hard-delete one provider's logged-out (disabled) rows from the omp VAULT store, verified two ways (the other providers'
 // counts unchanged; the deleted secret values absent from agent.db, -wal and -shm). IRREVERSIBLE. Prints counts only, never a secret.
-//   node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes [--root <ompRoot>]
-// Without --yes: refused. Refuses while the vault service (com.houge.omp-vault) is loaded or a process holds the store, when the
+//   node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --backup <dir> --yes [--root <ompRoot>]
+// Without --yes: refused. Without --backup <dir> holding the stopped store's agent.db (deploy/launchd/README.md step 2): refused. Refuses while the vault service (com.houge.omp-vault) is loaded or a process holds the store, when the
 // schema lacks `provider` / `disabled_cause`, and when an ENABLED row of the provider exists ("log out first": a logged-out login
 // is a row with disabled_cause set; this script then removes that row and its bytes).
+// No row of the provider: "nothing to drop", exit 0, nothing changed.
 // Exit 0 clean; 1 enabled row or leftover bytes; 2 bad usage; 3 refusal; 4 unexpected error.
 // HOUGE_DROP_SKIP_SERVICE_CHECK=1 skips the launchctl/lsof probes and is TEST-ONLY: refused unless --root resolves under os.tmpdir().
 import { spawnSync } from "node:child_process";
@@ -27,16 +28,17 @@ class Usage extends Error {}
 class Refusal extends Error {}
 
 export function parseArgs(argv) {
-  const o = { provider: null, yes: false, root: null };
+  const o = { provider: null, yes: false, root: null, backup: null };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--yes") o.yes = true;
-    else if (argv[i] === "--provider" || argv[i] === "--root") {
+    else if (argv[i] === "--provider" || argv[i] === "--root" || argv[i] === "--backup") {
       if (++i >= argv.length) throw new Usage(`${argv[i - 1]} needs a value`);
       o[argv[i - 1].slice(2)] = argv[i];
     } else throw new Usage(`unknown argument: ${argv[i]}`);
   }
   if (o.provider === null || !PROVIDER_RE.test(o.provider)) throw new Usage("--provider must be a lowercase provider id (a-z, 0-9, -)");
   if (!o.yes) throw new Usage("refusing without --yes (this hard-deletes rows and cannot be undone)");
+  if (o.backup === null) throw new Usage("refusing without --backup <dir> (the copy of the stopped store, runbook step 2)");
   return o;
 }
 
@@ -63,6 +65,14 @@ const storeFiles = (db) => {
   for (const n of readdirSync(dir)) if (n.startsWith("agent.db")) names.add(n);
   return [...names].sort().map((n) => join(dir, n));
 };
+
+/** The backup must hold an agent.db and must not be the vault's own store dir (a "backup" that the delete would also change). */
+function backupRefusal(backup, db) {
+  if (!existsSync(join(backup, "agent.db"))) return `no agent.db in the backup dir ${backup}; run the backup step first`;
+  try { if (realpathSync(backup) === realpathSync(dirname(db))) return "the backup dir is the vault's own store dir; copy the store elsewhere first"; }
+  catch (e) { return `the backup dir could not be resolved: ${e.code ?? e.message}`; }
+  return null;
+}
 
 function refusalFor(files, probes) {
   try {
@@ -112,6 +122,7 @@ function drop(path, provider, hooks) {
     if (db.prepare("SELECT COUNT(*) AS n FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL").get(provider).n > 0) {
       return { code: 1, out: [`REFUSED: an enabled ${provider} login exists in the vault; log out first (so its row is disabled), then rerun`] };
     }
+    if ((before[provider] ?? 0) === 0) return { code: 0, out: [`nothing to drop: the vault holds no ${provider} row; nothing changed`] };
     secrets = collectSecrets(db, provider);
     db.prepare("DELETE FROM auth_credentials WHERE provider = ? AND disabled_cause IS NOT NULL").run(provider);
     db.exec("VACUUM");
@@ -145,6 +156,8 @@ export function runDrop(argv, env = process.env, probes = undefined, hooks = {})
   if (skip && !(o.root !== null && underTmp(o.root))) return { code: 2, out: "omp-vault-drop-provider: HOUGE_DROP_SKIP_SERVICE_CHECK is test-only and needs --root under the OS temp dir" };
   const path = join(ompProfileDir(o.root ?? ompRoot(env), VAULT_PROFILE), "agent", "agent.db");
   if (!existsSync(path)) return { code: 3, out: `REFUSED: no vault store at ${path} (check --root)` };
+  const noBackup = backupRefusal(o.backup, path);
+  if (noBackup) return { code: 3, out: `store: ${path}\nREFUSED: ${noBackup}` };
   const why = skip ? null : refusalFor(storeFiles(path), probes ?? realProbes());
   if (why) return { code: 3, out: `store: ${path}\nREFUSED: ${why}` };
   try {

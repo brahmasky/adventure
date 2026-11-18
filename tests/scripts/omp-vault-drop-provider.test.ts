@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,13 +34,16 @@ function fixture(opts: { googleEnabled?: boolean; schema?: string } = {}) {
     d.prepare("INSERT INTO usage_history (provider, n) VALUES (?, ?)").run("google-antigravity", 3);
   }
   d.close();
-  return { root, db };
+  // The runbook's step 2: a copy of the stopped store, which the script requires before it deletes anything.
+  const backup = mkdtempSync(join(tmpdir(), "drop-backup-")); dirs.push(backup);
+  copyFileSync(db, join(backup, "agent.db"));
+  return { root, db, backup };
 }
 const counts = (db: string): Record<string, number> => {
   const d = new DatabaseSync(db, { readOnly: true });
   try { return Object.fromEntries(d.prepare("SELECT provider, COUNT(*) AS n FROM auth_credentials GROUP BY provider").all().map((r: { provider: string; n: number }) => [r.provider, Number(r.n)])); } finally { d.close(); }
 };
-const args = (f: { root: string }, extra: string[] = ["--yes"]) => ["--provider", "google-antigravity", "--root", f.root, ...extra];
+const args = (f: { root: string; backup: string }, extra: string[] = ["--yes"]) => ["--provider", "google-antigravity", "--root", f.root, "--backup", f.backup, ...extra];
 const quiet = (out: string) => { for (const s of [GOOGLE_SECRET, GOOGLE_ACCESS, "ant-access", "kimi-key"]) expect(out).not.toContain(s); };
 
 describe("omp-vault-drop-provider", () => {
@@ -88,7 +91,34 @@ describe("omp-vault-drop-provider", () => {
   });
   it("a missing store is refused", () => {
     const root = mkdtempSync(join(tmpdir(), "drop-empty-")); dirs.push(root);
-    expect(runDrop(["--provider", "google-antigravity", "--root", root, "--yes"], {}, idle()).code).toBe(3);
+    expect(runDrop(["--provider", "google-antigravity", "--root", root, "--backup", fixture().backup, "--yes"], {}, idle()).code).toBe(3);
+  });
+  it("refuses without --backup, and with a backup dir that holds no agent.db, before the store is touched (final review I5)", () => {
+    const f = fixture();
+    const none = runDrop(["--provider", "google-antigravity", "--root", f.root, "--yes"], {}, idle());
+    expect(none.code).toBe(2);
+    expect(none.out).toMatch(/--backup/);
+    const empty = mkdtempSync(join(tmpdir(), "drop-nobackup-")); dirs.push(empty);
+    const r = runDrop(["--provider", "google-antigravity", "--root", f.root, "--backup", empty, "--yes"], {}, idle());
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/no agent\.db in the backup/);
+    expect(counts(f.db)["google-antigravity"]).toBe(1);
+  });
+  it("refuses the vault's own store dir as the backup", () => {
+    const f = fixture();
+    const r = runDrop(["--provider", "google-antigravity", "--root", f.root, "--backup", join(f.root, "profiles", "houge-vault", "agent"), "--yes"], {}, idle());
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/the vault's own store/);
+    expect(counts(f.db)["google-antigravity"]).toBe(1);
+  });
+  it("no row of the provider: says nothing to drop, exit 0, changes nothing (final review M12)", () => {
+    const f = fixture();
+    const d = new DatabaseSync(f.db); d.prepare("DELETE FROM auth_credentials WHERE provider = 'google-antigravity'").run(); d.close();
+    const r = runDrop(args(f), {}, idle());
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/nothing to drop/);
+    expect(r.out).not.toMatch(/secret value/);
+    expect(counts(f.db)).toEqual({ anthropic: 1, "openai-codex": 1, "kimi-code": 1 });
   });
   it("a deleted secret still in the files is a leftover: exit 1, naming the file, never the secret", () => {
     const f = fixture();
@@ -130,18 +160,20 @@ describe("omp-vault-drop-provider", () => {
   });
   it("rejects a provider name that is not a plain provider id", () => {
     const f = fixture();
-    expect(runDrop(["--provider", "x' OR '1'='1", "--root", f.root, "--yes"], {}, idle()).code).toBe(2);
+    expect(runDrop(["--provider", "x' OR '1'='1", "--root", f.root, "--backup", f.backup, "--yes"], {}, idle()).code).toBe(2);
   });
 });
 
 describe("HOUGE_DROP_SKIP_SERVICE_CHECK is test-only", () => {
   it("is refused when --root is not under the OS temp dir (no store is opened)", () => {
-    const r = runDrop(["--provider", "google-antigravity", "--root", "/Users/nobody/.omp", "--yes"], { HOUGE_DROP_SKIP_SERVICE_CHECK: "1" });
+    const r = runDrop(["--provider", "google-antigravity", "--root", "/Users/nobody/.omp", "--backup", fixture().backup, "--yes"], { HOUGE_DROP_SKIP_SERVICE_CHECK: "1" });
     expect(r.code).toBe(2);
     expect(r.out).toMatch(/HOUGE_DROP_SKIP_SERVICE_CHECK/);
   });
   it("is refused with no --root at all (the default root is the real one)", () => {
-    expect(runDrop(["--provider", "google-antigravity", "--yes"], { HOUGE_DROP_SKIP_SERVICE_CHECK: "1" }).code).toBe(2);
+    const r = runDrop(["--provider", "google-antigravity", "--backup", fixture().backup, "--yes"], { HOUGE_DROP_SKIP_SERVICE_CHECK: "1" });
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/HOUGE_DROP_SKIP_SERVICE_CHECK/);
   });
   it("works under a temp root through the CLI, and drops the row", () => {
     const f = fixture();
