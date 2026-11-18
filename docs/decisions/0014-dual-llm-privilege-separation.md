@@ -205,8 +205,9 @@ Amended by [ADR 0030](0030-decision-ladder.md). An injection judge (`tool.inject
 Spec [2026-11-18-google-only-through-agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md). Gemini reaches the reader only through `agy`, as the Reader
 role's last leg (Kimi, Codex, then agy). The leg is no longer contained by agy's permission prompts alone: it runs under
 the `houge-text` agent file (`tools: []`), the stream is checked against an allowlist (any tool step kills the process
-group and latches agy off, `agy_containment_breach`), the agent is self-tested on every new agy version, and before every
-spawn a settings check refuses a `permissions.allow` entry, an MCP server or a global `~/.gemini/GEMINI.md`
-(`agy_settings_widened`, latched). So widening agy's settings no longer widens the reader's blast radius: it switches the
+group and latches agy off, `agy_containment_breach`, except a `manage_task` step: local to agy, it fails the leg
+`containment` with no latch), the agent is self-tested on every new agy version, and before every spawn a settings check
+refuses a `permissions.allow` entry, an MCP server, a global `~/.gemini/GEMINI.md`, or a `houge-*.md` in the global
+`~/.agents/agents` that would shadow the per-call agent (`agy_settings_widened`, latched). So widening agy's settings no longer widens the reader's blast radius: it switches the
 leg off until Paco's `/agy clear`. Gmail and `google_api` reads never take the agy leg. The wall itself (digest,
 `contains_instructions`, `trusted_extract`) is unchanged.

@@ -59,31 +59,54 @@ node scripts/omp-gateway-setup.mjs --grant   # narrows houge.models in clients.j
 
 `/status` shows `extra grant <provider>` while the gateway still lists a provider beyond the three (it fails the gates but
 does not page or refuse turns). Then the vault login, in this order (the vault is stopped first, so the backup is a
-consistent copy of a store nothing writes):
+consistent copy of a store nothing writes).
+
+Run it in `bash` or `zsh` (not fish: open `bash` first), **one line at a time, and stop at the first error**. Pick a
+moment with no run in flight: while the vault is stopped every omp leg fails, and the health monitor pages
+`omp_gateway_down` ("vault down") at its next check; that page is expected and resolves after step 5. The backup path is
+written out in full on every line (no shell variable), so a new shell or a rerun finds it.
 
 ```bash
 # 1. Stop the vault agent (the drop script also refuses while it is loaded or a process holds the store).
 launchctl bootout gui/$(id -u)/com.houge.omp-vault
-# 2. Back up the stopped store (0600; ~/.omp is denied to both sandboxes). Record the per-provider row counts read-only.
-B=~/.omp/backup-$(date +%Y%m%d); mkdir -m 700 "$B" && cp -p ~/.omp/profiles/houge-vault/agent/agent.db* "$B"/ && chmod 600 "$B"/*
+# 2. Back up the stopped store (0700 dir, 0600 files; ~/.omp is denied to both sandboxes). On a rerun after step 3 has
+#    run, skip this step: the backup already there is the pre-logout copy, and copying again would overwrite it.
+mkdir -p -m 700 ~/.omp/backup-google-drop
+cp -p ~/.omp/profiles/houge-vault/agent/agent.db* ~/.omp/backup-google-drop/
+chmod 600 ~/.omp/backup-google-drop/*
+#    Record the per-provider row counts, read-only.
 sqlite3 -readonly ~/.omp/profiles/houge-vault/agent/agent.db "SELECT provider, COUNT(*) FROM auth_credentials GROUP BY provider"
-# 3. Log out: a soft delete omp writes into the SQLite file directly (it sets disabled_cause; the token stays until step 4).
-omp --profile houge-vault auth-broker logout google-antigravity
+# 3. Check the backup exists, then log out: a soft delete omp writes into the SQLite file directly (it sets
+#    disabled_cause; the token stays until step 4). The logout runs only if the backup's agent.db is there.
+test -f ~/.omp/backup-google-drop/agent.db && omp --profile houge-vault auth-broker logout google-antigravity
 # 4. Hard-delete the logged-out rows: VACUUM, wal_checkpoint(TRUNCATE), 0 rows left for the provider, the other
-#    providers' counts unchanged, the deleted values absent from agent.db, -wal and -shm. Prints counts only.
-node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes
+#    providers' counts unchanged, the deleted values absent from agent.db, -wal and -shm. Prints counts only. Refuses
+#    unless --backup names a dir holding agent.db; says "nothing to drop" (exit 0) when no row is left.
+node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --backup ~/.omp/backup-google-drop --yes
 # 5. Start the vault agent again (its broker reloads the store; no copy of the old login stays in memory).
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist
 ```
 
+If step 3's logout refuses while the vault is stopped (omp's logout writing the store without the broker is read from
+omp's code, not yet run that way): `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist`,
+then the logout line of step 3, then `launchctl bootout gui/$(id -u)/com.houge.omp-vault`, then continue at step 4. The
+step 2 backup stays valid: it is the pre-logout copy the restore needs.
+
 6. **Verify:** the other three providers' counts equal step 2's; `omp --profile houge-vault usage` lists no Google
    account; `checkGateway` ok (`/status`: `gateway ok · 3 providers · vault ok`, no `extra grant`); one real call per
    remaining provider (`HOUGE_ENV_FILE=<main>/.env node scripts/live-gate-credential-isolation.mjs`). Then delete the
-   backup (`rm -r "$B"`).
+   backup (`rm -r ~/.omp/backup-google-drop`).
 7. **Restore**, if any step fails: `launchctl bootout gui/$(id -u)/com.houge.omp-vault`; remove the current
    `~/.omp/profiles/houge-vault/agent/agent.db-wal` and `agent.db-shm`; copy the backup back
-   (`cp -p "$B"/agent.db* ~/.omp/profiles/houge-vault/agent/`); `launchctl bootstrap gui/$(id -u)
+   (`cp -p ~/.omp/backup-google-drop/agent.db* ~/.omp/profiles/houge-vault/agent/`); `launchctl bootstrap gui/$(id -u)
    ~/Library/LaunchAgents/com.houge.omp-vault.plist`.
+
+**Rollback** (reverting the google-via-agy merge): `--grant` has no inverse. Put `google-antigravity/*` back into
+`houge.models` in `clients.json` by hand: write the edited file to a temp file next to it (0600), then rename it over
+`clients.json`, never edit in place; then restart the gateway. Before the revert, resolve every open `agy_*` incident
+(`agy_containment_breach`, `agy_settings_widened`, `agy_unavailable`) with a passing `/agy clear` on the current code: the
+reverted code has no `/agy clear` and pages those kinds as unknown incidents. After the vault step (Google's login gone), the reverted
+code pages `missing google-antigravity` until the login is restored from the step 2 backup or logged in again.
 
 Do not revoke the app at Google: omp's Antigravity login presents itself as the Antigravity IDE, so it very likely shares
 Google's app entry with `agy`, and revoking it would sign agy (and voice) out. The grant is left to expire.

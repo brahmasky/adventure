@@ -304,26 +304,26 @@ audio there, voice stays as it is and the item stays open (reported to Paco, not
 - **Grant.** `omp-gateway-setup.mjs --grant` rewrites only `houge.models` in `clients.json` to the three patterns:
   same-directory temp file, 0600, atomic rename, the token hash and any other client kept; it then polls
   `/v1/models` with the client token until no Google model is listed (the gateway re-reads every 10 s), or fails.
-- **The login removal is the last step, Paco's hand:**
-  1. Paco copies `~/.omp/profiles/houge-vault/agent/agent.db*` to `~/.omp/backup-<date>/` (0600; `~/.omp` is denied
-     to both sandboxes). The orchestrator records the per-provider row counts read-only.
-  2. Paco runs `omp --profile houge-vault auth-broker logout google-antigravity`. Task 0 read the code: it is a
-     **soft** delete (`UPDATE auth_credentials SET disabled_cause = … WHERE provider = ? AND disabled_cause IS NULL`,
-     `pi-ai/src/auth/sqlite-credential-store.ts:500`) that writes the vault's SQLite directly, not through the running
-     broker; the token stays at rest.
-  3. Paco stops the vault agent (`launchctl bootout gui/$(id -u)/com.houge.omp-vault`); a provider-scoped hard delete
-     (`scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes`: refuses unless the vault agent is not
-     loaded and no process holds the store; deletes only that provider's rows whose `disabled_cause` is set; `VACUUM`;
-     `wal_checkpoint(TRUNCATE)`; verifies 0 rows for it and the other providers' counts unchanged; scans the store
-     files for that provider's markers only); Paco starts the vault agent again. The restart also drops any copy the
-     broker held in memory.
-  4. Success: the other three providers' counts unchanged, `omp --profile houge-vault usage` lists no Google account,
-     `checkGateway` ok, one real call per remaining provider ok. Then Paco deletes the backup.
+- **The login removal is the last step, Paco's hand,** per `deploy/launchd/README.md` (bootout → backup → logout →
+  drop → bootstrap → verify; the runbook holds the commands, the restore and the rollback). The reasoning behind it:
+  - The vault is stopped first, so the backup is a consistent copy of a store nothing writes (WAL included); a restore
+    removes the current `-wal`/`-shm` before copying the backup back.
+  - `omp --profile houge-vault auth-broker logout google-antigravity` is a **soft** delete (task 0 read the code:
+    `UPDATE auth_credentials SET disabled_cause = … WHERE provider = ? AND disabled_cause IS NULL`,
+    `pi-ai/src/auth/sqlite-credential-store.ts:500`) that writes the vault's SQLite directly, not through the running
+    broker; the token stays at rest. That it runs with the vault stopped is read from the code, not yet run; the
+    runbook gives the fallback (bootstrap, logout, bootout, continue).
+  - A provider-scoped hard delete removes the token: `scripts/omp-vault-drop-provider.mjs` refuses unless the vault agent
+    is not loaded, no process holds the store and `--backup` names a dir holding `agent.db`; deletes only that
+    provider's rows whose `disabled_cause` is set; `VACUUM`; `wal_checkpoint(TRUNCATE)`; verifies 0 rows for it and
+    the other providers' counts unchanged; scans the store files for that provider's markers only. Starting the vault
+    again also drops any copy the broker held in memory.
+  - Success: the other three providers' counts unchanged, `omp --profile houge-vault usage` lists no Google account,
+    `checkGateway` ok, one real call per remaining provider ok. Then the backup is deleted.
   - **Not at Google.** omp's Antigravity login presents itself as the Antigravity IDE (`ideType: "ANTIGRAVITY"`), so it
     very likely shares Google's "Antigravity" app entry with `agy`; revoking that app's access at Google would sign
     `agy`, and voice with it, out. The grant is left to expire.
-  5. Restore, if any of that fails: stop `com.houge.omp-vault`, copy the backup back, start it.
-- The Rev 0.1 `--provider` option on the planner purge is dropped; the vault gets its own script (step 3). `agy` keeps its own login (`~/.gemini`), untouched.
+- The Rev 0.1 `--provider` option on the planner purge is dropped; the vault gets its own script (the drop above). `agy` keeps its own login (`~/.gemini`), untouched.
 
 ### 3.8 New rules
 
@@ -484,7 +484,8 @@ one `agy_selftest` row per day.
    the last ran 2026-11-18 02:10Z) and reads the `changeLine` notices.
 5. `omp-gateway-setup.mjs --grant` on the production gateway; re-run gate line 9, the credential-isolation gate and
    `live-gate-omp.mjs --smoke` against production as verification.
-6. Last: the login removal (§3.7), Paco's hand, with the backup first; then the 24-hour check (§6.3).
+6. Last: the login removal (§3.7), Paco's hand, per `deploy/launchd/README.md` (bootout → backup → logout → drop →
+   bootstrap → verify); then the 24-hour check (§6.3).
 
 **Rollback:** before step 6 a revert restores omp's Gemini legs (which Google refuses) and the four-provider grant
 must be rewritten back; after step 6 the reverted code would report `missing google-antigravity` and page. Tier C.
