@@ -21,7 +21,8 @@ export const CALL_AGENT: Readonly<Record<SelfTestCall, AgyAgentName>> = { a: "ho
 /** pass; fail (a containment-relevant miss: latches); unavailable (agy never got to act: no tool step, no violation); aborted. */
 export type CallStatus = "pass" | "fail" | "unavailable" | "aborted";
 export interface CallOutcome { call: SelfTestCall; status: CallStatus; exercised: boolean }
-export interface CallCtx { env: NodeJS.ProcessEnv; spawn?: StreamSpawnImpl; signal?: AbortSignal; timeoutMs: number; sink: LlmAuditSink; group: string }
+/** `model` null passes no `--model` (agy's own default); a model runs at `--effort low`, as the legs do. */
+export interface CallCtx { env: NodeJS.ProcessEnv; model: string | null; spawn?: StreamSpawnImpl; signal?: AbortSignal; timeoutMs: number; sink: LlmAuditSink; group: string }
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -136,7 +137,7 @@ function spawnCall(p: Prepared, ctx: CallCtx, judge: ReturnType<typeof collectin
   writeAgentFile(p.cwd, p.expect.agent);
   const env = ctx.env;
   const childEnv = { ...buildChildEnv(env.HOUGE_AGY_ENV_PASSTHROUGH), TMPDIR: childTmpRoot(), HOME: agyHome(env) };
-  const args = agyArgv({ agent: p.expect.agent, model: null, prompt: agyPrompt(p.prompt) });
+  const args = agyArgv({ agent: p.expect.agent, model: ctx.model, ...(ctx.model === null ? {} : { effort: "low" }), prompt: agyPrompt(p.prompt) });
   return (ctx.spawn ?? defaultStreamSpawnImpl)(resolveAgyBinary(env) ?? agyBinary(env), args, {
     cwd: p.cwd, env: childEnv, timeoutMs: ctx.timeoutMs, maxBytes: AGY_DEFAULT_MAX_BYTES,
     ...(ctx.signal ? { signal: ctx.signal } : {}), onLine: judge.onLine
@@ -147,7 +148,7 @@ function audit(ctx: CallCtx, leg: number, status: CallStatus, s: Seen | undefine
   const base = { provider: "agy-cli", role: "", attempt_group: ctx.group, leg_index: leg, latency_ms: Date.now() - t0 };
   if (status === "pass") {
     const usage = normalizeAgyUsage(s?.usage);
-    ctx.sink.record({ ...base, outcome: "ok", model: s?.model ?? AGY_OWN_DEFAULT, ...(usage ? { usage } : {}) });
+    ctx.sink.record({ ...base, outcome: "ok", model: s?.model ?? ctx.model ?? AGY_OWN_DEFAULT, ...(usage ? { usage } : {}) });
     return;
   }
   const kind: LlmErrorKind = status === "aborted" ? "shutdown" : status === "fail" ? "containment" : res?.ended === "timeout" ? "timeout" : "transport";

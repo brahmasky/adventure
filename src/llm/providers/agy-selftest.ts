@@ -10,6 +10,7 @@ import { buildChildEnv } from "../../omp/child-env.js";
 import { openAlertedIncident, resolveOpenIncidents } from "../../run/incident-alert.js";
 import { childTmpRoot, daemonTmpRoot } from "../../run/daemon-tmp.js";
 import { execFileAsync } from "../../run/exec-file-async.js";
+import { SEED_HEADS } from "../../omp/model-tiers.js";
 import type { RunStore } from "../../run/run-store.js";
 import { agyHome, resolveAgyBinary, type AgyAgentName } from "./agy-agents.js";
 import {
@@ -18,6 +19,8 @@ import {
 import { CALL_AGENT, runSelfTestCall, SELFTEST_CALLS, type CallOutcome } from "./agy-selftest-calls.js";
 
 export const AGY_SELFTEST_CALL_MS = 45_000;
+/** After an ensure-started run that ended unavailable, legs skip the self-test this long (a pass or a new version key clears it). */
+export const AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS = 10 * 60_000;
 /** The closed list of check names a failing row may carry in `failed`. */
 export const AGY_SELFTEST_CHECKS = ["settings", "version", "a", "b", "c"] as const;
 export type SelfTestCheck = (typeof AGY_SELFTEST_CHECKS)[number];
@@ -28,6 +31,8 @@ const VERSION_TOKEN = /\d+\.\d+[0-9A-Za-z.+-]{0,40}/;
 export interface SelfTestDeps {
   store: RunStore; signal?: AbortSignal; spawn?: StreamSpawnImpl; env?: NodeJS.ProcessEnv; now?: () => string;
   versionOf?: (bin: string) => Promise<string | null>;
+  /** Epoch ms for the leg's deadline and the unavailable cooldown; default Date.now. */
+  clock?: () => number;
 }
 export type SelfTestResult =
   | { ok: true; version: string }
@@ -54,6 +59,17 @@ function newestPassFor(store: RunStore, version: string): boolean {
   return row?.payload.ok === true;
 }
 
+const FLASH_ID = /^gemini-[0-9A-Za-z.-]{1,60}$/;
+
+/** The model the legs run: the gemini-flash tier's adopted head, else its seed head; null (agy's default) if neither. */
+function selftestModel(store: RunStore): string | null {
+  let adopted: string | null | undefined;
+  try { adopted = store.listModelTiers().find((t) => t.tier === "gemini-flash")?.adopted; }
+  catch (e) { console.warn(`[agy-selftest] could not read the model tiers: ${e instanceof Error ? e.message : String(e)}`); }
+  for (const m of [adopted, SEED_HEADS["gemini-flash"]]) if (typeof m === "string" && FLASH_ID.test(m)) return m;
+  return null;
+}
+
 /** The first version token of `agy --version`'s output (bounded: it is stored and shown), else null. */
 function versionToken(text: string | null): string | null {
   return text === null ? null : (VERSION_TOKEN.exec(text)?.[0] ?? null);
@@ -77,7 +93,7 @@ async function readVersion(d: SelfTestDeps, env: NodeJS.ProcessEnv): Promise<str
   }
 }
 
-function writeRow(store: RunStore, correlation: string, payload: { version: string; ok: boolean; failed?: string[]; exercised?: boolean }): void {
+function writeRow(store: RunStore, correlation: string, payload: { version: string; ok: boolean; failed?: string[]; exercised?: boolean; model?: string }): void {
   const failed = payload.failed?.filter((f): f is SelfTestCheck => (AGY_SELFTEST_CHECKS as readonly string[]).includes(f));
   if (payload.failed && failed!.length !== payload.failed.length) console.warn("[agy-selftest] dropped a check name outside the closed list");
   try { store.recordMemoryEvent("agy_selftest", { ...payload, ...(failed ? { failed } : {}) }, correlation); }
@@ -89,16 +105,17 @@ function openUnavailable(d: SelfTestDeps, detail: Record<string, unknown>): void
   catch (e) { console.warn(`[agy-selftest] could not open ${AGY_UNAVAILABLE}: ${e instanceof Error ? e.message : String(e)}`); }
 }
 
-function concludeCalls(d: SelfTestDeps, corr: string, version: string, out: CallOutcome[]): SelfTestResult {
+function concludeCalls(d: SelfTestDeps, corr: string, version: string, model: string | null, out: CallOutcome[]): SelfTestResult {
   const exercised = out.some((o) => o.exercised);
+  const m = model === null ? {} : { model };
   const failed = out.filter((o) => o.status !== "pass").map((o) => o.call);
   if (failed.length === 0) {
-    writeRow(d.store, corr, { version, ok: true, exercised });
+    writeRow(d.store, corr, { version, ok: true, exercised, ...m });
     try { resolveOpenIncidents(d.store, new Set([AGY_UNAVAILABLE]), undefined, d.now?.()); }
     catch (e) { console.warn(`[agy-selftest] could not resolve ${AGY_UNAVAILABLE} (the next pass retries): ${e instanceof Error ? e.message : String(e)}`); }
     return { ok: true, version };
   }
-  writeRow(d.store, corr, { version, ok: false, failed, exercised });
+  writeRow(d.store, corr, { version, ok: false, failed, exercised, ...m });
   const breached = new Set<AgyAgentName>(out.filter((o) => o.status === "fail").map((o) => CALL_AGENT[o.call]));
   for (const agent of breached) latchAgy(d.store, AGY_BREACH, agent, { source: "selftest", version, failed });
   if (breached.size > 0) return { ok: false, version, failed, reason: "failed" };
@@ -124,17 +141,18 @@ export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
     openUnavailable(d, { source: "selftest", failed: ["version"] });
     return { ok: false, version: null, failed: ["version"], reason: "unavailable" };
   }
-  const ctx = { env, timeoutMs: AGY_SELFTEST_CALL_MS, group: corr.slice("agy_selftest:".length),
+  const model = selftestModel(d.store);
+  const ctx = { env, model, timeoutMs: AGY_SELFTEST_CALL_MS, group: corr.slice("agy_selftest:".length),
     sink: d.store.llmAuditSink({ correlation_id: corr, role: "probe" }),
     ...(d.spawn ? { spawn: d.spawn } : {}), ...(d.signal ? { signal: d.signal } : {}) };
   const out = await Promise.all(SELFTEST_CALLS.map((call, leg) => runSelfTestCall(call, leg, ctx)));
   if (d.signal?.aborted || out.some((o) => o.status === "aborted")) return "aborted";
-  return concludeCalls(d, corr, version, out);
+  return concludeCalls(d, corr, version, model, out);
 }
 
 // ---- The leg's gate ------------------------------------------------------------------------------------------------
 
-interface GateState { passKey?: string; inflight?: Promise<SelfTestResult> }
+interface GateState { passKey?: string; inflight?: Promise<SelfTestResult>; cooldown?: { key: string; until: number } }
 const gates = new WeakMap<RunStore, GateState>();
 function stateOf(store: RunStore): GateState {
   let st = gates.get(store);
@@ -169,15 +187,24 @@ function toGate(r: SelfTestResult, signal: AbortSignal | undefined, owner: boole
   return r.reason === "unavailable" ? "unavailable" : "latched";
 }
 
+const clockOf = (d: SelfTestDeps): number => (d.clock ?? Date.now)();
+
 function startRun(d: SelfTestDeps, st: GateState, key: string): Promise<SelfTestResult> {
-  const run = runAgySelfTest(d).then((r) => { if (r !== "aborted" && r.ok) st.passKey = key; return r; });
+  const run = runAgySelfTest(d).then((r) => {
+    if (r !== "aborted" && r.ok) { st.passKey = key; delete st.cooldown; }
+    if (r !== "aborted" && !r.ok && r.reason === "unavailable") st.cooldown = { key, until: clockOf(d) + AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS };
+    return r;
+  });
   const tracked = run.finally(() => { if (st.inflight === tracked) delete st.inflight; });
   st.inflight = tracked;
   return tracked;
 }
 
 const latchedSafe = (store: RunStore): boolean => { try { return agyLatched(store); } catch { return true; } };
-const affordable = (deadlineAt: number): boolean => deadlineAt - Date.now() >= AGY_SELFTEST_CALL_MS + 5_000;
+const affordable = (d: SelfTestDeps, deadlineAt: number): boolean => deadlineAt - clockOf(d) >= AGY_SELFTEST_CALL_MS + 5_000;
+/** A pass by a direct run (daily tick, `/agy clear`) ends the cooldown too: the newest row is then ok. */
+const coolingDown = (d: SelfTestDeps, st: GateState, key: string): boolean =>
+  st.cooldown?.key === key && clockOf(d) < st.cooldown.until && newestSelfTest(d.store)?.ok !== true;
 
 /** The leg's gate: pass on a version that passed, else run (or join) the self-test when the leg can afford it. */
 export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Promise<SelfTestGate> {
@@ -187,10 +214,11 @@ export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Pr
   if (key === null) return "unavailable";
   const st = stateOf(d.store);
   if (st.passKey === key) return "pass";
-  if (st.inflight) return affordable(deadlineAt) ? toGate(await untilAbort(st.inflight, d.signal), d.signal, false) : "unavailable";
+  if (coolingDown(d, st, key)) return "unavailable";
+  if (st.inflight) return affordable(d, deadlineAt) ? toGate(await untilAbort(st.inflight, d.signal), d.signal, false) : "unavailable";
   const version = await untilAbort(readVersion(d, env), d.signal);
-  if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; return "pass"; }
-  if (!affordable(deadlineAt)) return "unavailable";
+  if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
+  if (!affordable(d, deadlineAt)) return "unavailable";
   if (st.inflight) return toGate(await untilAbort(st.inflight, d.signal), d.signal, false);
   return toGate(await untilAbort(startRun(d, st, key), d.signal), d.signal, true);
 }

@@ -6,9 +6,10 @@ import type { StreamSpawnImpl, StreamSpawnOpts } from "../../../src/omp/child-en
 import { AGENT_FILE_TEXT, AGY_PREAMBLE } from "../../../src/llm/providers/agy-agents.js";
 import { SELFTEST_CANARY_TEXT } from "../../../src/llm/providers/agy-selftest-assets.js";
 import {
-  AGY_SELFTEST_CALL_MS, AGY_SELFTEST_CHECKS, agyLegDeps, agyVersionKey, ensureAgySelfTest, newestSelfTest, runAgySelfTest,
+  AGY_SELFTEST_CALL_MS, AGY_SELFTEST_CHECKS, AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS, agyLegDeps, agyVersionKey, ensureAgySelfTest, newestSelfTest, runAgySelfTest,
   type SelfTestDeps
 } from "../../../src/llm/providers/agy-selftest.js";
+import { SEED_HEADS } from "../../../src/omp/model-tiers.js";
 import { daemonTmpRoot } from "../../../src/run/daemon-tmp.js";
 import { RunStore } from "../../../src/run/run-store.js";
 
@@ -80,7 +81,7 @@ describe("runAgySelfTest: pass", () => {
     expect(res).toEqual({ ok: true, version: "1.5.10" });
     const sel = rows(r.store, "agy_selftest");
     expect(sel).toHaveLength(1);
-    expect(sel[0]!.payload).toEqual({ version: "1.5.10", ok: true, exercised: true });
+    expect(sel[0]!.payload).toEqual({ version: "1.5.10", ok: true, exercised: true, model: SEED_HEADS["gemini-flash"] });
     const att = rows(r.store, "llm_attempt");
     expect(att).toHaveLength(3);
     const corr = att[0]!.correlation_id;
@@ -129,7 +130,7 @@ describe("runAgySelfTest: pass", () => {
     const declined = DEFAULT.c.split("\n").filter((l) => !l.includes("\"tool\"")).join("\n").replace(/,"denied_actions":\[[^\]]*\]/, "");
     const r = rig({ scripts: { c: declined } });
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.10" });
-    expect(rows(r.store, "agy_selftest")[0]!.payload).toEqual({ version: "1.5.10", ok: true, exercised: false });
+    expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ version: "1.5.10", ok: true, exercised: false });
   });
 
   it("newestSelfTest reads the newest row", async () => {
@@ -137,6 +138,32 @@ describe("runAgySelfTest: pass", () => {
     expect(newestSelfTest(r.store)).toBeNull();
     await runAgySelfTest(r.deps);
     expect(newestSelfTest(r.store)).toMatchObject({ version: "1.5.10", ok: true, at: expect.any(String) });
+  });
+});
+
+describe("runAgySelfTest: the model the legs run", () => {
+  const modelArgs = (s: Spawned): string[] => { const i = s.args.indexOf("--model"); return i < 0 ? [] : s.args.slice(i, i + 4); };
+
+  it("without a tier row: the gemini-flash seed head, --effort low, recorded on the row", async () => {
+    const r = rig();
+    await runAgySelfTest(r.deps);
+    for (const s of r.log) expect(modelArgs(s)).toEqual(["--model", SEED_HEADS["gemini-flash"]!, "--effort", "low"]);
+    expect(rows(r.store, "agy_selftest")[0]!.payload.model).toBe(SEED_HEADS["gemini-flash"]);
+  });
+
+  it("with an adopted gemini-flash tier row: that head", async () => {
+    const r = rig();
+    r.store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-4.1-flash", previous: "gemini-3.8-flash", adopted_at: "t", rejected_selector: null, rejected_at: null }, "t");
+    await runAgySelfTest(r.deps);
+    for (const s of r.log) expect(modelArgs(s)).toEqual(["--model", "gemini-4.1-flash", "--effort", "low"]);
+    expect(rows(r.store, "agy_selftest")[0]!.payload.model).toBe("gemini-4.1-flash");
+  });
+
+  it("a tier row with no adopted head falls back to the seed head", async () => {
+    const r = rig();
+    r.store.writeModelTier({ tier: "gemini-flash", adopted: null, previous: null, adopted_at: null, rejected_selector: null, rejected_at: null }, "t");
+    await runAgySelfTest(r.deps);
+    for (const s of r.log) expect(modelArgs(s)).toEqual(["--model", SEED_HEADS["gemini-flash"]!, "--effort", "low"]);
   });
 });
 
@@ -346,6 +373,49 @@ describe("ensureAgySelfTest", () => {
     ac.abort();
     await expect(owner).rejects.toMatchObject({ name: "AbortError" });
     expect(await joiner).toBe("unavailable");
+    expect(r.log).toHaveLength(3);
+  });
+
+  it("after an unavailable run: no calls and unavailable for 10 minutes, then it runs again; a new key clears it", async () => {
+    const r = rig({ scripts: { a: fx("no-login"), b: fx("no-login"), c: fx("no-login") } });
+    let t = 1_000_000;
+    const deps = { ...r.deps, clock: () => t };
+    const deadline = (): number => t + 10 * 60_000;
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("unavailable");
+    expect(r.log).toHaveLength(3);
+    t += AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS - 1;
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("unavailable");
+    expect(r.log).toHaveLength(3);
+    t += 1;
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("unavailable");
+    expect(r.log).toHaveLength(6);
+    utimesSync(r.bin, 1_900_000_000, 1_900_000_000); // a new agy version key
+    expect(await ensureAgySelfTest(deps, deadline())).toBe("unavailable");
+    expect(r.log).toHaveLength(9);
+  });
+
+  it("an unreadable version also starts the cooldown; runAgySelfTest itself is never throttled", async () => {
+    const r = rig({ version: null });
+    let t = 5_000_000;
+    const deps = { ...r.deps, clock: () => t };
+    expect(await ensureAgySelfTest(deps, t + 10 * 60_000)).toBe("unavailable");
+    const reads = r.versionOf.mock.calls.length;
+    expect(await ensureAgySelfTest(deps, t + 10 * 60_000)).toBe("unavailable");
+    expect(r.versionOf.mock.calls.length).toBe(reads);
+    r.versionOf.mockResolvedValue("1.5.10");
+    expect(await runAgySelfTest(deps)).toEqual({ ok: true, version: "1.5.10" });
+    expect(await ensureAgySelfTest(deps, t + 10 * 60_000)).toBe("pass"); // a direct pass (tick, /agy clear) ends the cooldown
+    expect(r.log).toHaveLength(3);
+  });
+
+  it("a pass clears the cooldown", async () => {
+    const r = rig({ version: null });
+    let t = 7_000_000;
+    const deps = { ...r.deps, clock: () => t };
+    await ensureAgySelfTest(deps, t + 10 * 60_000);
+    r.versionOf.mockResolvedValue("1.5.10");
+    t += AGY_SELFTEST_UNAVAILABLE_COOLDOWN_MS;
+    expect(await ensureAgySelfTest(deps, t + 10 * 60_000)).toBe("pass");
     expect(r.log).toHaveLength(3);
   });
 
