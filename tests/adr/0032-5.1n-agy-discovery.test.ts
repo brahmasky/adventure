@@ -35,6 +35,11 @@ describe("ADR 0032 5.1 (n): agy's discovery paths are denied to every sandboxed 
     }
   });
 
+  it("the ADR states the rule", () => {
+    const adr = readFileSync(join(import.meta.dirname, "..", "..", "docs/decisions/0032-omp-runtime-consolidated.md"), "utf8");
+    expect(adr).toContain("(n) *Added 2026-11-18* (the agy analogue of (k))");
+  });
+
   it("an agy leg's own cwd is a fresh dir under the daemon temp root, and a cwd inside a git repo is refused", () => {
     const leg = readFileSync(join(import.meta.dirname, "..", "..", "src/llm/providers/agy-leg.ts"), "utf8");
     expect(leg).toMatch(/cwd = await daemonMkdtemp\("houge-agy-"\)/);

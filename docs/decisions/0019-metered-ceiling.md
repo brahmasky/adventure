@@ -1,6 +1,6 @@
 # ADR 0019: Metered-API $ ceiling — ledger-derived spend, latch-driven enforcement
 
-- **Status:** accepted; **dormant since 2026-09-30** ([ADR 0028](0028-omp-runtime.md): no metered leg exists); **amended 2026-10-06 by [ADR 0029](0029-jev-system-one.md)** (Jev is the one metered leg; ceiling active for it — see end)
+- **Status:** accepted; **dormant since 2026-09-30** ([ADR 0028](0028-omp-runtime.md): no metered leg exists); **amended 2026-10-06 by [ADR 0029](0029-jev-system-one.md)** (Jev is the one metered leg; ceiling active for it — see end); **amended 2026-11-18** (three OAuth logins in omp; agy for voice and the Gemini legs — see end)
 - **Date:** 2026-07-15
 - **Deciders:** Paco
 - **Relates to:** extends the breaker pattern of [ADR 0003](0003-global-budget-breaker.md)
@@ -124,3 +124,10 @@ The ceiling is no longer dormant: Jev is its one leg, checked before every attem
 `jev_overloaded`), and a missing key opens `jev_no_key` on the first armed turn. The daemon builds the Jev client per
 call (the broker key is read each time), so a key added later takes effect without a restart. Jev is excluded from
 `llm_leg_failing`; these incidents replace it.
+
+## Amendment (2026-11-18): three logins in omp; agy for voice and the Gemini legs (ADR 0032 7.11)
+
+Spec [2026-11-18-google-only-through-agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md). The 2026-09-30 logins line now reads: every omp seat runs on
+three subscription OAuth logins (Anthropic Max, Kimi Code, OpenAI Codex); Google Antigravity is no longer an omp login.
+Voice and every Gemini leg run on the flat-rate `agy-cli` leg under agy's own Google login. Both are flat-rate: nothing
+new is priced and the ceiling stays dormant for them.

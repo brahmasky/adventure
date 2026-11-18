@@ -106,7 +106,7 @@ profiles, run with data dir different from the repo so it cannot pass on the rep
   20; failed checks, refusals and submits that throw count toward neither), `zone_full` (200 items), `busy`,
   `zone_unavailable`. A worker that is not the daemon's answers `REFUSED not_the_daemon` (G2).
 - **Review is an enforced gate.** An item that needs review is reviewed after the turn ends by a one-shot seat on the
-  role `grow_review` (no tools; three legs (Kimi, Gemini pro, Codex; the static rollback list holds Kimi and Codex): none is of the Claude family that runs the planner, and
+  role `grow_review` (no tools; three legs (Kimi, Codex, then Gemini pro, which runs on agy since 2026-11-18, [ADR 0032](0032-omp-runtime-consolidated.md) 7.11; the static rollback list holds Kimi and Codex): none is of the Claude family that runs the planner, and
   none draws on the Anthropic pool). The author's families are read at claim time from the run's successful `compose`
   `llm_attempt` rows; a leg whose family is among them is skipped; an unknown family fails closed. The review is a
   persistent queue claimed from the daemon's poll loop (`grow_staged`, `next_attempt_at`), at most one at a time;
@@ -316,3 +316,4 @@ test lives in the G4 describe block and names G7).
 |---|---|---|---|
 | 2026-11-10 | This ADR: G1–G7; amends ADR 0011 (skills gate), 0032 (D8, 4.2, 4.3, 5.1, 6.3, 7.1), 0034 (1.5, 2.1, 2.4, 5.1, 7.1, 8.1–8.3, 10.3–10.5), 0030 (carried text), 0018 (disarm flags), 0031 (routes) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
 | 2026-11-11 | Final review round (Paco, AskUserQuestion): trust refuses while a version is pending; a marked item shows by name only; the submit caps count accepted submits, untrusted turns have their own 5; residual R7 accepted. Door by Unicode class (emoji sequences refused), NFKC scrub, character bound on small updates, zone init and git pins, canonical `HOUGE_GROW_DIR`, `grow-seed/` protected, `pending` and `not_the_daemon` refusals, `run_unsettled`, request job | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.3, errata 37–54) | 2026-11-11 |
+| 2026-11-18 | G3 wording only: the `grow_review` Gemini leg runs on agy, last (Kimi, Codex, Gemini pro); meaning unchanged ([ADR 0032](0032-omp-runtime-consolidated.md) 7.11) | [google only through agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md) | 2026-11-18 (spec approval) |

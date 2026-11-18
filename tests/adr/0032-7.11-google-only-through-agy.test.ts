@@ -46,6 +46,14 @@ describe("ADR 0032 7.11: no omp list names Google", () => {
     expect((GRANT_MODELS as string[]).filter((m) => m.startsWith(`${GOOGLE}/`) || m.includes("antigravity"))).toEqual([]);
   });
 
+  it("the ADR states the rule, and D7 no longer accepts the Antigravity login", () => {
+    const adr = srcText("docs/decisions/0032-omp-runtime-consolidated.md");
+    expect(adr).toContain("7.11 **Google models reach Houge only through `agy`, never through omp**");
+    expect(adr).toContain("a Gmail thread's text can\nstill reach agy indirectly, through Tiny's later prompts");
+    expect(adr).not.toContain("To be changed, spec 2026-11-18-google-only-through-agy");
+    expect(adr).not.toMatch(/`google-antigravity`, `kimi-code`, `openai-codex`\)/); // 7.4's old allow-list
+  });
+
   it("the Gemini tiers run on agy-cli", () => {
     expect(tierDef("gemini-flash").provider).toBe("agy-cli");
     expect(tierDef("gemini-pro").provider).toBe("agy-cli");

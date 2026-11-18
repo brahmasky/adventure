@@ -1,6 +1,6 @@
 # ADR 0027: Idea panel — weekly judge panel with a contained Claude chair
 
-- **Status:** accepted; **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (the chair is an omp seat — see end)
+- **Status:** accepted; **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (the chair is an omp seat — see end); **amended 2026-11-18 by [ADR 0032](0032-omp-runtime-consolidated.md) 7.11** (judge seat 2 runs on agy — see end)
 - **Date:** 2026-07-27
 - **Deciders:** Paco (2026-07-24 direction; spec-review-senior gate cleared 2026-07-25)
 - **Relates to:** builds R2 of the [ADR 0026](0026-idea-radar-read-surface.md) radar loop
@@ -234,3 +234,9 @@ extension-less, and spawned with the child env allowlist. The judges are omp one
 the Judges role (`HOUGE_OMP_JUDGES` until 2026-10-07), one model per seat index, with no fallback, so quorum semantics are kept.
 `HOUGE_CLAUDE_BIN` and `HOUGE_RADAR_CHAIR_TIMEOUT_MS` are no longer read. The deterministic
 mean-score fallback, quorum 2 and the `memory/briefs/` projection are unchanged.
+
+## Amendment (2026-11-18): judge seat 2 runs on agy (ADR 0032 7.11)
+
+Spec [2026-11-18-google-only-through-agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md). The judges are omp one-shot seats, except seat 2 (Gemini,
+technical novelty), which runs on `agy` under the `houge-text` agent: Google refuses omp's Antigravity login. One model
+per seat, no fallback inside a run, quorum 2 and the lenses are unchanged; the meaning of this ADR is unchanged.

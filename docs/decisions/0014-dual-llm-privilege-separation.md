@@ -1,6 +1,6 @@
 # ADR 0014: Dual-LLM privilege separation — the reader that touches untrusted bytes cannot act
 
-- **Status:** accepted (design; flag-gated build to follow, sequenced after the secrets firewall); **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (wall in the bridge; shell output exempt; family resolver); **amended 2026-10-06 by [ADR 0029](0029-jev-system-one.md)** (Jev beside the wall, lane 3 design — see end); **amended 2026-10-12 by [ADR 0030](0030-decision-ladder.md)** (injection judge before the reader — see end)
+- **Status:** accepted (design; flag-gated build to follow, sequenced after the secrets firewall); **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (wall in the bridge; shell output exempt; family resolver); **amended 2026-10-06 by [ADR 0029](0029-jev-system-one.md)** (Jev beside the wall, lane 3 design — see end); **amended 2026-10-12 by [ADR 0030](0030-decision-ladder.md)** (injection judge before the reader — see end); **amended 2026-11-18 by [ADR 0032](0032-omp-runtime-consolidated.md) 7.11** (the reader's agy leg runs under the `houge-text` agent, settings checked — see end)
 - **Date:** 2026-07-05
 - **Deciders:** Paco
 - **Relates to:** restores the reader/actor wall of [ADR 0006](0006-web-read-capability.md) inside the
@@ -97,7 +97,8 @@ secrets, and `--dangerously-skip-permissions` never passed — so any tool the m
 agy's own permission model and is auto-denied absent an explicit operator allow-rule. Denied attempts
 surface in the failure text rather than passing silently, which is what makes an injection attempt
 visible. Widening `permissions.allow` in agy's own settings widens the reader's blast radius; that is
-an operator decision, not a Houge default.
+an operator decision, not a Houge default. *(Superseded 2026-11-18: see the last amendment. A `permissions.allow` entry
+now refuses every agy spawn.)*
 
 **Scope discipline:** only **external-read** tool outputs are quarantined (`side_effect_level:
 "external_read"` — `web_search`, `http_fetch`, wiki source reads). Trusted-origin tool results
@@ -196,3 +197,16 @@ decides whether the wall applies. This is the design for lane 3; lane 1 does not
 ## Amendment (2026-10-12): decision ladder
 
 Amended by [ADR 0030](0030-decision-ladder.md). An injection judge (`tool.injection`) runs on wall-tool output before the quarantined reader; it withholds passages, never decides whether the wall applies.
+
+---
+
+## Amendment (2026-11-18): the reader's agy leg runs under a Houge agent (ADR 0032 7.11)
+
+Spec [2026-11-18-google-only-through-agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md). Gemini reaches the reader only through `agy`, as the Reader
+role's last leg (Kimi, Codex, then agy). The leg is no longer contained by agy's permission prompts alone: it runs under
+the `houge-text` agent file (`tools: []`), the stream is checked against an allowlist (any tool step kills the process
+group and latches agy off, `agy_containment_breach`), the agent is self-tested on every new agy version, and before every
+spawn a settings check refuses a `permissions.allow` entry, an MCP server or a global `~/.gemini/GEMINI.md`
+(`agy_settings_widened`, latched). So widening agy's settings no longer widens the reader's blast radius: it switches the
+leg off until Paco's `/agy clear`. Gmail and `google_api` reads never take the agy leg. The wall itself (digest,
+`contains_instructions`, `trusted_extract`) is unchanged.

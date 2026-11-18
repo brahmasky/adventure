@@ -1,6 +1,14 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.5 (§3.2 step 3: agy's own error `result` before any tool step is not a breach; found by the plan review against the probes) — Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+**Status:** Rev 0.6 (as built, ruled during the build; no change of a decision Paco approved): §3.5's omp check is lazy
+(below); the self-test's outcome is split (only a violation latches; a functional failure opens `agy_unavailable`, subject
+`agy`, with a 10-minute cooldown); a latched or unavailable agy leg, in the walk and in voice, is skipped with no audit
+row; self-test attempt rows (correlation `agy_selftest:`) are excluded from `llm_leg_failing`; the self-test runs the
+`gemini-flash` tier head at `--effort low`; a too-little-time self-test gate starts the self-test in the background; voice
+takes a deadline margin for a first-call self-test; `/agy clear` resolves only the latches open at its start and refuses
+if any latch fired during its check; the daily tick and `/agy clear` share one in-flight self-test; the Gmail /
+`google_api` exclusion also applies to the wiki verifier; exact provider/id overrides survive a one-source catalog outage.
+— Rev 0.5 (§3.2 step 3: agy's own error `result` before any tool step is not a breach; found by the plan review against the probes) — Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
 (§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
 **Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
@@ -273,9 +281,9 @@ theirs; every Claude-via-Antigravity leg goes.
   latch (agy refused, as it should).
 - **The provider returns a structured kind;** the walk and voice's `answerWithChain` both take it, and one helper in
   `agy-guard.ts` opens the latch incident for either.
-- **omp's gates do not block agy legs.** The omp version check and spawn gate run once, before the first omp leg.
-  `onVersionCheck` and `onStoreCheck` fire exactly once per call, before any leg continues, so the incidents open as
-  today. If they refuse, omp legs are skipped (unaudited) and agy legs still run. **Result shape:** a chain with no
+- **omp's gates do not block agy legs.** The omp version check and spawn gate run once per call, lazily, before the
+  first omp leg (`onVersionCheck` and `onStoreCheck` fire then, so the incidents open as today); none runs when an
+  earlier agy leg answers; a chain with no agy leg keeps the up-front check (Rev 0.6). If they refuse, omp legs are skipped (unaudited) and agy legs still run. **Result shape:** a chain with no
   agy leg returns today's result unchanged; if an agy leg ran and failed, `ok: false`, `error` names the agy kind and
   `omp: <reason>`, with `unavailable: true` and `omp_check` kept, so `probeOutcomeOf` and the panel read it as today.
 - `family_collapse` and `wall_collapse` apply to agy legs unchanged (family `gemini`).
