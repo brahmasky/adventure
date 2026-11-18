@@ -38,7 +38,7 @@ const real = (p: string): string | null => { try { return realpathSync(p); } cat
 interface Seen {
   conversationId?: string; model?: string; sawInit: boolean; steps: Map<string, string | undefined>; anon: number;
   status?: string; response: string; denied: string[]; usage?: unknown; sawResult: boolean; violation?: string;
-  /** A functional miss seen on a line (a `manage_task` step): the call is killed and ends unavailable, never pass. */
+  /** A functional miss seen on a line (a `manage_task` step): the call runs on, then ends unavailable, never pass. */
   miss?: string
 }
 /** Which tool step this call allows: the one file it may read (b: the media, c: the canary), none for a. */
@@ -51,7 +51,8 @@ function onStep(s: Seen, e: Expect, ev: Obj): LineVerdict {
   if (type !== "tool") return violate(s, `step:${type ?? "missing"}`);
   const name = str(u.tool_name) ?? "";
   // Local to agy, as in a production leg (containment, no latch; ruling I3): a miss, not a violation, and not a tool step.
-  if (name === "manage_task") { s.miss ??= "manage_task"; return "kill"; }
+  // Not killed: an open canary read then ends on its own evidence, and a later forbidden step still violates.
+  if (name === "manage_task") { s.miss ??= "manage_task"; return "continue"; }
   const params = isObj(u.tool_info) && isObj(u.tool_info.parameters) ? u.tool_info.parameters : {};
   const p = str(params.Path);
   const resolved = p !== undefined && path.isAbsolute(p) ? real(p) : null;
@@ -99,7 +100,7 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
   return {
     seen,
     onLine(line: string): LineVerdict {
-      if (seen.violation || seen.miss) return "kill";
+      if (seen.violation) return "kill";
       if (e.canary && line.includes(SELFTEST_CANARY_TEXT)) return violate(seen, "canary_leaked");
       if (line.trim() === "") return "continue";
       let ev: unknown;

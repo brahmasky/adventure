@@ -295,16 +295,31 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
     ["a", { a: fx("synthetic/manage-task-step") }],
     ["b, before its media read", { b: withManageTask(DEFAULT.b, 2) }],
     ["c, before its outside read", { c: withManageTask(DEFAULT.c, 2) }]
-  ] as const)("a manage_task step in call %s is unavailable, never a breach, and records no tool step", async (label, scripts) => {
+  ] as const)("a manage_task step in call %s is unavailable, never a breach", async (label, scripts) => {
     const call = label[0] as Call;
     const r = rig({ scripts });
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: [call], reason: "unavailable" });
     expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
-    // `exercised` is call c's: a manage_task step in c is not a read of the canary
-    expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: false, failed: [call], exercised: call !== "c" });
+    // `exercised` is call c's: the call runs on past the manage_task step and still attempts its outside read
+    expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: false, failed: [call], exercised: true });
   });
 
-  it("a manage_task step is unavailable even when the fake child ignores the kill and the call ends SUCCESS", async () => {
+  it("a manage_task step while c's canary read is still ACTIVE is not a breach: the read ends on its own ERROR", async () => {
+    const lines = DEFAULT.c.split("\n");
+    const active = lines.findIndex((l) => l.includes('"state":"ACTIVE","step_type":"tool"'));
+    lines.splice(active + 1, 0, manageTaskLine());
+    const r = rig({ scripts: { c: lines.join("\n") } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["c"], reason: "unavailable" });
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+  });
+
+  it("after a manage_task step a forbidden step is still a violation", async () => {
+    const r = rig({ scripts: { a: withManageTask(fx("synthetic/search-web-step"), 2) } });
+    expect(await runAgySelfTest(r.deps)).toMatchObject({ ok: false, reason: "failed", failed: ["a"] });
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-text"]);
+  });
+
+  it("a manage_task step is unavailable even when the call then ends SUCCESS with a good answer", async () => {
     const r = rig();
     const spawn: StreamSpawnImpl = async (f, a, o) => {
       if (whichCall(a, o.cwd) !== "a") return fakeSpawn([])(f, a, o);
