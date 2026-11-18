@@ -33,7 +33,7 @@ function command(text: string, from = 111): TypedTaskEvent {
 const replies = () => [...drainOutbox(store).values()].map((p) => String(p.text));
 
 // A catalog with the cases that matter: an allowed Anthropic model, the metered `google/` twin of an Antigravity id, a Codex
-// model (allowed on reader/council seats, never on a chat seat) and an allowed Antigravity model.
+// model (allowed on reader/council seats, never on a chat seat) and an allowed agy-cli Gemini model (never on a planner role).
 const CATALOG: CatalogModel[] = [
   { provider: "anthropic", id: "claude-opus-5-5", thinking: ["low", "medium", "high"] },
   { provider: "google", id: "gemini-3.8-flash", thinking: null },

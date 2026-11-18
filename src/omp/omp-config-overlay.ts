@@ -10,6 +10,6 @@ export const HOUGE_CONFIG_YML = "tools:\n  xdev: false\nstartup:\n  checkUpdate:
   // start, outside every gate, with the planner's rights (D11). Project MCP off, and every discovery provider that can
   // carry code off; a disabled provider wins over a project `enabledProviders`. Houge uses none of them: its hook is
   // `-e`, its prompt `--append-system-prompt`, its settings this overlay. mcp-json stays: its user file is under the
-  // write-denied ~/.omp. These ids are discovery providers, not model providers (anthropic, google-antigravity, kimi-code, openai-codex).
+  // write-denied ~/.omp. These ids are discovery providers, not model providers (anthropic, kimi-code, openai-codex; Google runs on agy-cli).
   + "mcp:\n  enableProjectConfig: false\n"
   + `disabledProviders:\n${OMP_DISABLED_DISCOVERY.map((id) => `  - ${id}\n`).join("")}`;
