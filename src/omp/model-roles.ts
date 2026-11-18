@@ -168,9 +168,13 @@ function dedupe(list: readonly ModelString[]): ModelString[] {
   });
 }
 
-/** Step 3's test: the catalog lists the selector's `provider/id` (its `:effort` is not part of the match). */
+/**
+ * Step 3's test: the catalog lists the selector's `provider/id` (its `:effort` is not part of the match), or lists nothing
+ * of its provider (spec 2026-11-18 §3.3, extends P13): a source absent from the catalog in hand keeps its legs, and a model
+ * it no longer offers fails at call time (`model_missing`) and the walk moves on.
+ */
 function catalogued(m: ModelString, catalog: readonly CatalogModel[]): boolean {
-  return catalog.some((c) => c.provider === m.provider && c.id === m.model);
+  return catalog.some((c) => c.provider === m.provider && c.id === m.model) || !catalog.some((c) => c.provider === m.provider);
 }
 
 /**
@@ -187,7 +191,7 @@ export function resolveRole(i: ResolveInput): ModelString[] {
   return dedupe([...overrideCandidates(i.role, i.seat, i.override, i.catalog, i.tiers), ...listed]).filter(fresh);
 }
 
-const EFFORT_ORDER: readonly OmpEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+export const EFFORT_ORDER: readonly OmpEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** The supported level nearest `target`; a tie rounds up (Decision 2: `medium` on a low/high/max model is `high`). */
 function nearestLevel(target: OmpEffort, levels: readonly OmpEffort[]): OmpEffort {
@@ -203,8 +207,8 @@ function nearestLevel(target: OmpEffort, levels: readonly OmpEffort[]): OmpEffor
 
 /**
  * Decision 2: the routed effort (or, when null, the selector's own) clamped to the model's catalogued `thinking` levels.
- * A model the catalog lists with no levels gets no effort (no `set_thinking_level`). Static mode, or no catalog, keeps
- * the selector exactly as listed (routed effort is ledgered, not applied).
+ * A model the catalog lists with no levels gets no effort (no `set_thinking_level`). Static mode, no catalog, or a model
+ * the catalog does not list (its provider absent included, spec 2026-11-18 §3.3) keeps the selector exactly as listed (routed effort is ledgered, not applied).
  */
 export function clampEffort(m: ModelString, effort: RoutedEffort | null, catalog: readonly CatalogModel[] | null, mode: ModelRolesMode): ModelString {
   if (mode === "static" || catalog === null) return m;

@@ -6,6 +6,7 @@ import {
 import { seedTierHeads, tierHeadsOf, type TierHeads } from "./model-tiers.js";
 import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
+import type { RoleCatalogRead } from "./model-catalog.js";
 
 /** A `/models` override key: a role, or one judge seat (spec §4.2). */
 export type OverrideKey = RoleName | `judges:${number}`;
@@ -24,8 +25,15 @@ type RoutedEffort = "low" | "medium" | "high";
 interface CandidateOptions { refused?: ReadonlySet<string>; effort?: RoutedEffort | null; seat?: number }
 /** One resolution's view: the mode and the overrides, read once so a chains() call is consistent across its eight roles. */
 interface Snapshot { mode: ModelRolesMode; overrides: Map<OverrideKey, string>; tiers: TierHeads }
+/** A catalog source and its incident subject (spec 2026-11-18 §3.3). */
+type CatalogSource = "omp" | "agy-cli";
+const SOURCES: readonly CatalogSource[] = ["omp", "agy-cli"];
+/** One read per source; `undefined` = that source was not read (a plain-list reader is omp's alone). */
+type SourceReads = Record<CatalogSource, CatalogModel[] | null | undefined>;
 interface ResolverDeps {
-  store: RunStore; env?: () => NodeJS.ProcessEnv; readCatalog: () => Promise<CatalogModel[] | null>;
+  store: RunStore; env?: () => NodeJS.ProcessEnv;
+  /** Both sources (readRoleCatalog), or a plain list = omp's source only, agy not read (scripts and older callers). */
+  readCatalog: () => Promise<RoleCatalogRead | CatalogModel[] | null>;
   /** Injectable clock (ms) for the retry and refresh windows; default Date.now. */
   now?: () => number;
 }
@@ -34,16 +42,23 @@ const NOTHING_REFUSED: ReadonlySet<string> = new Set();
 const keyOf = (role: RoleName, seat?: number): OverrideKey => (role === "judges" && seat !== undefined ? `judges:${seat}` : role);
 const seatOpt = (seat?: number): CandidateOptions => (seat === undefined ? {} : { seat });
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** A read in per-source form; a throw is omp's failure (the plain-list reader is omp's), agy unread. */
+function sourceReads(r: RoleCatalogRead | CatalogModel[] | null | "threw"): SourceReads {
+  if (r === "threw" || r === null || Array.isArray(r)) return { omp: r === "threw" ? null : r, "agy-cli": undefined };
+  return { omp: r.omp, "agy-cli": r.agy };
+}
 
 /**
  * The model-role service (spec 2026-10-06 §4), one per worker. It holds omp's catalog: read at boot, by the daily tick,
  * by `/models set`, hourly after a failed read (F14) and after a `no_planner_leg` (F7). It reads Paco's overrides from
  * the ledger at every resolution (no restart) and applies the pure resolution in model-roles.ts. `HOUGE_MODEL_ROLES`
- * is read per call. It is the one owner of the catalog-outage incident.
+ * is read per call. It is the one owner of the catalog-outage incident, one subject per source (spec 2026-11-18 §3.3):
+ * each source keeps its last good list and its own failure count, and the catalog is the two last-good lists joined.
  */
 export class RoleResolver {
   private cat: readonly CatalogModel[] | null = null;
-  private failures = 0;
+  private last: Record<CatalogSource, CatalogModel[] | null> = { omp: null, "agy-cli": null };
+  private failures: Record<CatalogSource, number> = { omp: 0, "agy-cli": 0 };
   private lastReadAt: number | undefined;
   private reading: Promise<boolean> | undefined;
   /** Roles that fell back to their static list since the last catalog read (one model_roles_fallback note each). */
@@ -52,7 +67,8 @@ export class RoleResolver {
   constructor(private readonly d: ResolverDeps) {}
 
   /**
-   * One catalog read (a read in flight is joined). A failed read keeps the last good catalog (none yet = Decision 4).
+   * One catalog read (a read in flight is joined); resolves to omp's source's success (the tick's catalogOk: an agy
+   * failure alone fails nothing). A failed source keeps its last good list (none yet = Decision 4).
    * Static mode has no catalog (spec §4.3, F3): no read, so no note and no page; every other read entry point
    * (retryFailedRead, requestRefresh, the tick, `/models set`) goes through here. Never throws.
    */
@@ -62,9 +78,9 @@ export class RoleResolver {
     return this.reading;
   }
 
-  /** F14: re-read when the last read failed and is at least CATALOG_RETRY_MS old; null = nothing due (the daemon asks every poll cycle). */
+  /** F14: re-read (both sources) when either source's last read failed and is at least CATALOG_RETRY_MS old; null = nothing due. */
   retryFailedRead(): Promise<boolean> | null {
-    if (this.failures === 0 || this.reading || !this.readOlderThan(CATALOG_RETRY_MS)) return null;
+    if (SOURCES.every((s) => this.failures[s] === 0) || this.reading || !this.readOlderThan(CATALOG_RETRY_MS)) return null;
     return this.refreshCatalog();
   }
 
@@ -116,27 +132,36 @@ export class RoleResolver {
   }
 
   private async read(): Promise<boolean> {
-    let next: CatalogModel[] | null = null;
-    try { next = await this.d.readCatalog(); } catch { next = null; }
+    let reads: SourceReads;
+    try { reads = sourceReads(await this.d.readCatalog()); } catch { reads = sourceReads("threw"); }
     this.lastReadAt = this.clock();
     this.fellBack.clear();
-    if (next !== null && next.length > 0) { this.cat = next; this.readOk(); return true; }
-    this.readFailed();
+    const ok = SOURCES.map((s) => this.settleSource(s, reads[s]));
+    const joined = [...(this.last.omp ?? []), ...(this.last["agy-cli"] ?? [])];
+    this.cat = this.last.omp === null && this.last["agy-cli"] === null ? null : joined;
+    return ok[0] === true;
+  }
+
+  /** One source's read: a non-empty list replaces its last good one; null or empty is a failure; unread changes nothing. */
+  private settleSource(source: CatalogSource, next: CatalogModel[] | null | undefined): boolean | undefined {
+    if (next === undefined) return undefined;
+    if (next !== null && next.length > 0) { this.last[source] = next; this.readOk(source); return true; }
+    this.readFailed(source);
     return false;
   }
 
-  private readOk(): void {
-    this.failures = 0;
-    try { resolveOpenIncidents(this.d.store, CATALOG_INCIDENT, "omp"); } catch (e) { console.warn(`[model-roles] could not resolve model_catalog_unavailable: ${why(e)}`); }
+  private readOk(source: CatalogSource): void {
+    this.failures[source] = 0;
+    try { resolveOpenIncidents(this.d.store, CATALOG_INCIDENT, source); } catch (e) { console.warn(`[model-roles] could not resolve model_catalog_unavailable: ${why(e)}`); }
   }
 
-  /** Decision 4: one ledger note per failed read; F14: the second consecutive failure pages Paco once (alerted incident). */
-  private readFailed(): void {
-    this.failures += 1;
+  /** Decision 4: one ledger note per failed source read; F14: its second consecutive failure pages Paco once (alerted incident, subject = source). */
+  private readFailed(source: CatalogSource): void {
+    const failures = (this.failures[source] += 1);
     try {
-      this.d.store.recordMemoryEvent("model_catalog_unavailable", { reason: "read_failed" }, "model_roles");
-      if (this.failures >= CATALOG_INCIDENT_AFTER) {
-        openAlertedIncident(this.d.store, { kind: "model_catalog_unavailable", subject: "omp", detail: { consecutive_failures: this.failures }, env: this.env() });
+      this.d.store.recordMemoryEvent("model_catalog_unavailable", { reason: "read_failed", source }, "model_roles");
+      if (failures >= CATALOG_INCIDENT_AFTER) {
+        openAlertedIncident(this.d.store, { kind: "model_catalog_unavailable", subject: source, detail: { consecutive_failures: failures }, env: this.env() });
       }
     } catch (e) {
       console.warn(`[model-roles] could not record model_catalog_unavailable: ${why(e)}`);

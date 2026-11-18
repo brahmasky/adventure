@@ -3,7 +3,8 @@ import { formatModelString, parseModelString, type ModelString } from "../../src
 import { STATIC_ROLE_LISTS, staticRoleChains, type CatalogModel, type RoleChains } from "../../src/omp/model-roles.js";
 import { CATALOG_RETRY_MS, NO_LEG_REFRESH_MS, RoleResolver } from "../../src/omp/role-resolver.js";
 import { RunStore } from "../../src/run/run-store.js";
-import { fixtureCatalog, pinnedRoles, SEED_LISTS } from "../helpers/model-roles.js";
+import { AGY_FIXTURE_MODELS, fixtureCatalog, pinnedRoles, SEED_LISTS, STILL_LISTED } from "../helpers/model-roles.js";
+import type { RoleCatalogRead } from "../../src/omp/model-catalog.js";
 
 const fmt = (l: ModelString[]) => l.map(formatModelString);
 const notes = (store: RunStore, type: "model_catalog_unavailable" | "model_roles_fallback") =>
@@ -38,7 +39,7 @@ describe("RoleResolver", () => {
     next = async () => { throw new Error("spawn EAGAIN"); };
     expect(await roles.refreshCatalog()).toBe(false);
     expect(roles.catalog()).toEqual(fixtureCatalog());
-    expect(notes(store, "model_catalog_unavailable")).toEqual([{ reason: "read_failed" }, { reason: "read_failed" }]);
+    expect(notes(store, "model_catalog_unavailable")).toEqual([{ reason: "read_failed", source: "omp" }, { reason: "read_failed", source: "omp" }]);
     store.close();
   });
 
@@ -108,7 +109,7 @@ describe("RoleResolver", () => {
     const store = RunStore.openInMemory();
     let env: NodeJS.ProcessEnv = { HOUGE_MODEL_ROLES: "static" };
     store.recordModelRoleOverride({ key: "default", pattern: "k3", actor: "paco" });
-    const roles = new RoleResolver({ store, env: () => env, readCatalog: async () => fixtureCatalog().filter((m) => m.provider === "kimi-code") });
+    const roles = new RoleResolver({ store, env: () => env, readCatalog: async () => [...fixtureCatalog().filter((m) => m.provider === "kimi-code"), ...STILL_LISTED] });
     expect(await roles.refreshCatalog()).toBe(false); // static has no catalog (F3): no read
     // chains() keeps one slot per judge seat, so static seat 2 (empty, D4-A) is a hole here where staticRoleChains() just has two entries.
     expect(roles.chains()).toEqual({ ...staticRoleChains(), judges: [...staticRoleChains().judges, undefined] });
@@ -152,7 +153,7 @@ describe("RoleResolver", () => {
   it("a catalog that empties Fast returns no candidate (the supervisor steps up); Default and Thinking fall back to their static list", async () => {
     const store = RunStore.openInMemory();
     // A catalog with one model no planner list names.
-    const roles = await pinnedRoles(store, fixtureCatalog().filter((m) => m.provider === "google-antigravity" && m.id === "gemini-3.1-pro"));
+    const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => m.provider === "google-antigravity" && m.id === "gemini-3.1-pro"), ...STILL_LISTED]);
     expect(roles.candidates("fast")).toEqual([]);
     expect(fmt(roles.candidates("default"))).toEqual([...STATIC_ROLE_LISTS.default]);
     expect(fmt(roles.candidates("thinking", { effort: "high" }))).toEqual([...STATIC_ROLE_LISTS.thinking]); // unfiltered, unclamped
@@ -163,7 +164,7 @@ describe("RoleResolver", () => {
 
   it("notes model_roles_fallback once per role per catalog read, however often the role is resolved", async () => {
     const store = RunStore.openInMemory();
-    const roles = await pinnedRoles(store, fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)));
+    const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)), ...STILL_LISTED]);
     roles.candidates("default"); roles.candidates("default"); roles.chains();
     // No claude and no k3 in the catalog: Default, judge seat 0, Chair and Reviewer resolve empty (Fast and Tiny keep gemini-3.8-flash).
     // judges:2 (gemini-pro tier has no head) resolves empty too, but its static seat is empty (D4-A): there is nothing to fall
@@ -180,7 +181,7 @@ describe("RoleResolver", () => {
     // No Codex, no Gemini Flash, and no Opus 5.5 on Anthropic: chair (one leg) is the role this catalog empties.
     const trimmed = fixtureCatalog().filter((m) => m.provider !== "openai-codex" && !(m.provider === "agy-cli" && m.id === "gemini-3.8-flash")
       && !(m.provider === "anthropic" && m.id === "claude-opus-5-5"));
-    const roles = await pinnedRoles(store, trimmed, { "judges:0": "claude-3-haiku" });
+    const roles = await pinnedRoles(store, [...trimmed, ...STILL_LISTED], { "judges:0": "claude-3-haiku" });
     const c = roles.chains();
     // Seat 2 is a hole: the gemini-pro tier is empty and its static seat is empty (D4-A), so that seat fails alone.
     expect(c.judges.map((m) => (m ? formatModelString(m) : null))).toEqual(["anthropic/claude-3-haiku-20240307", "openai-codex/gpt-6.1-sol", null]);
@@ -199,8 +200,122 @@ describe("RoleResolver", () => {
     expect(all.find((r) => r.key === "vision")).toEqual({ key: "vision", head: "agy-cli/gemini-3.1-pro:low",
       candidates: ["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"], source: "override" });
     expect(all.find((r) => r.key === "default")?.source).toBe("list");
-    const bare = await pinnedRoles(store, fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)));
+    const bare = await pinnedRoles(store, [...fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)), ...STILL_LISTED]);
     expect(bare.resolveAll().find((r) => r.key === "default")).toMatchObject({ head: null, candidates: [] }); // role_unresolved sees it (Task 11)
+    store.close();
+  });
+});
+
+// Spec 2026-11-18 §3.3: the catalog has two sources, omp's `models --json` and `agy models`, read and failed apart. An agy
+// outage must not page as omp's, must not fail the tick, and must keep every Gemini leg (a model agy no longer offers fails
+// at call time and the walk moves on); omp's outage keeps its own subject and text.
+describe("RoleResolver — two catalog sources, each with its own outage", () => {
+  const ompOnly = () => fixtureCatalog().filter((m) => m.provider !== "agy-cli");
+  const agyOnly = () => [...AGY_FIXTURE_MODELS];
+  const incidentSubjects = (store: RunStore) => openCatalogIncidents(store).map((i) => i.subject).sort();
+  function twoSource(store: RunStore) {
+    const s = { omp: ompOnly() as CatalogModel[] | null, agy: agyOnly() as CatalogModel[] | null };
+    const roles = new RoleResolver({ store, env: () => ({}), readCatalog: async (): Promise<RoleCatalogRead> => ({ omp: s.omp, agy: s.agy }) });
+    return { s, roles };
+  }
+
+  it("the catalog is both sources' lists joined; refreshCatalog answers omp's success", async () => {
+    const store = RunStore.openInMemory();
+    const { roles } = twoSource(store);
+    expect(await roles.refreshCatalog()).toBe(true);
+    expect(roles.catalog()).toEqual([...ompOnly(), ...agyOnly()]);
+    store.close();
+  });
+
+  it("agy failing twice with omp fine opens the agy-cli incident only; Gemini legs still resolve; agy's next good read resolves it", async () => {
+    const store = RunStore.openInMemory();
+    const { s, roles } = twoSource(store);
+    s.agy = null;
+    expect(await roles.refreshCatalog()).toBe(true); // omp's source succeeded: the tick's catalogOk
+    expect(incidentSubjects(store)).toEqual([]);     // one failure is a note, not a page
+    expect(await roles.refreshCatalog()).toBe(true);
+    expect(incidentSubjects(store)).toEqual(["agy-cli"]);
+    expect(notes(store, "model_catalog_unavailable")).toEqual([{ reason: "read_failed", source: "agy-cli" }, { reason: "read_failed", source: "agy-cli" }]);
+    // No agy-cli entry in hand (never read): every Gemini leg is kept, never dropped (spec §3.3 resolution rule).
+    expect(fmt(roles.candidates("vision"))).toEqual(SEED_LISTS.vision);
+    expect(fmt(roles.candidates("reader"))).toEqual(SEED_LISTS.reader);
+    s.agy = agyOnly();
+    await roles.refreshCatalog();
+    expect(incidentSubjects(store)).toEqual([]);
+    store.close();
+  });
+
+  it("omp failing twice with agy fine opens the omp incident only, and refreshCatalog answers false", async () => {
+    const store = RunStore.openInMemory();
+    const { s, roles } = twoSource(store);
+    s.omp = null;
+    expect(await roles.refreshCatalog()).toBe(false);
+    expect(await roles.refreshCatalog()).toBe(false);
+    expect(incidentSubjects(store)).toEqual(["omp"]);
+    expect(notes(store, "model_catalog_unavailable")).toEqual([{ reason: "read_failed", source: "omp" }, { reason: "read_failed", source: "omp" }]);
+    s.omp = ompOnly();
+    expect(await roles.refreshCatalog()).toBe(true);
+    expect(incidentSubjects(store)).toEqual([]);
+    store.close();
+  });
+
+  it("keeps each source's last good list across that source's failure", async () => {
+    const store = RunStore.openInMemory();
+    const { s, roles } = twoSource(store);
+    await roles.refreshCatalog();
+    s.agy = null;
+    await roles.refreshCatalog();
+    expect(roles.catalog()).toEqual([...ompOnly(), ...agyOnly()]);
+    s.agy = agyOnly(); s.omp = null;
+    await roles.refreshCatalog();
+    expect(roles.catalog()).toEqual([...ompOnly(), ...agyOnly()]);
+    s.omp = null; s.agy = null;
+    const fresh = new RoleResolver({ store, env: () => ({}), readCatalog: async () => ({ omp: null, agy: null }) });
+    await fresh.refreshCatalog();
+    expect(fresh.catalog()).toBeNull(); // neither source ever read: no catalog (Decision 4)
+    store.close();
+  });
+
+  it("an agy-only failure is retried hourly like omp's (the re-read covers both sources)", async () => {
+    const store = RunStore.openInMemory();
+    let t = 0; let reads = 0; let agyOk = false;
+    const roles = new RoleResolver({ store, env: () => ({}), now: () => t,
+      readCatalog: async () => { reads++; return { omp: ompOnly(), agy: agyOk ? agyOnly() : null }; } });
+    await roles.refreshCatalog();
+    t = CATALOG_RETRY_MS - 1;
+    expect(roles.retryFailedRead()).toBeNull();
+    t = CATALOG_RETRY_MS; agyOk = true;
+    expect(await roles.retryFailedRead()).toBe(true);
+    t += 10 * CATALOG_RETRY_MS;
+    expect(roles.retryFailedRead()).toBeNull();
+    expect(reads).toBe(2);
+    store.close();
+  });
+
+  // Known limit (task 10 report): an override matches catalog entries only, so with omp unread and agy read the catalog is
+  // agy's alone and an omp-model override is not applied; the role runs its list whole (no omp entry: every omp leg kept).
+  it("omp unread, agy read: an override on an omp model is not applied; the role runs its whole list", async () => {
+    const store = RunStore.openInMemory();
+    const { s, roles } = twoSource(store);
+    s.omp = null;
+    store.recordModelRoleOverride({ key: "default", pattern: "kimi-code/k3", actor: "paco" });
+    await roles.refreshCatalog();
+    expect(roles.resolveAll().find((r) => r.key === "default")).toMatchObject({ head: SEED_LISTS.default![0], source: "list" });
+    store.close();
+  });
+
+  it("a reader that returns a plain list (or null, or throws) is omp's alone: agy's state and incident are untouched", async () => {
+    const store = RunStore.openInMemory();
+    let next: () => Promise<RoleCatalogRead | CatalogModel[] | null> = async () => ({ omp: ompOnly(), agy: null });
+    const roles = new RoleResolver({ store, env: () => ({}), readCatalog: () => next() });
+    await roles.refreshCatalog(); await roles.refreshCatalog();
+    expect(incidentSubjects(store)).toEqual(["agy-cli"]);
+    next = async () => ompOnly();
+    await roles.refreshCatalog();
+    next = async () => { throw new Error("spawn EAGAIN"); };
+    await roles.refreshCatalog();
+    expect(incidentSubjects(store)).toEqual(["agy-cli"]); // neither resolved nor re-noted: agy was not read
+    expect(notes(store, "model_catalog_unavailable").map((n) => n.source)).toEqual(["agy-cli", "agy-cli", "omp"]);
     store.close();
   });
 });

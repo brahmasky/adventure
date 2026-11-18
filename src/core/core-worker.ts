@@ -134,7 +134,8 @@ import { ompRoot, readGatewayToken, registerGatewayTokenWithBroker } from "../om
 import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
 import { GatewayHealthMonitor, installGatewayMonitor, ompLoginsBoot, STORE_INCIDENT_KINDS, STORE_INCIDENT_SUBJECT } from "../omp/omp-gateway-health.js";
 import { ompConfigProblems, resolveOmpCatalogConfig, resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
-import { readOmpCatalog } from "../omp/model-catalog.js";
+import { readRoleCatalog } from "../omp/model-catalog.js";
+import type { SpawnImpl } from "../omp/child-env.js";
 import { RoleResolver } from "../omp/role-resolver.js";
 import { PlannerSupervisor, type QuoteRef, type SupervisorDeps, type TriageInput, type TriageOutcome, type TurnOutcomeSink, type TurnRoute } from "../omp/planner-supervisor.js";
 import { calibrationRows, type CalibrationRow } from "../jev/calibration.js";
@@ -350,6 +351,8 @@ export interface OmpWorkerOptions {
   jevNow?: () => Date;
   /** The model-role service; default one over `omp models --json`. Tests inject a resolver over a fixture catalog. */
   roles?: RoleResolver;
+  /** Tests only: the default resolver's `agy models` spawn (no suite may run agy outside an injected spawn). */
+  agyCatalogSpawn?: SpawnImpl;
   /** Live-gate seam only (scripts/live-gate-ladder-2b-hooks.mjs): holds inside judge_read and settle. */
   gateHold?: GateHold;
 }
@@ -530,7 +533,7 @@ export class CoreWorker {
     // Daemon temp space and self-write worktrees live under the data dir (B13); unset, it is the cwd (houge.sqlite's dir).
     if (ompOptions.dataDir) setDaemonDataDir(ompOptions.dataDir);
     // One resolver per worker; the daemon reads its catalog at boot, on bin/profile/passthrough only (F5: never the lease TTL).
-    this.roles = ompOptions.roles ?? new RoleResolver({ store: runStore, readCatalog: () => readOmpCatalog(resolveOmpCatalogConfig(process.env)) });
+    this.roles = ompOptions.roles ?? new RoleResolver({ store: runStore, readCatalog: () => readRoleCatalog(resolveOmpCatalogConfig(process.env), ompOptions.agyCatalogSpawn ? { agySpawn: ompOptions.agyCatalogSpawn } : {}) });
     // When the DEFAULT llm adapter is in use (production), `llmAdapterFor` builds a run-scoped,
     // audited adapter per role. A test-INJECTED adapter is used as-is (it brings its own fakes).
     this.llmAdapterIsDefault = llmAdapter === undefined;

@@ -13,7 +13,7 @@ import type { SecretBroker } from "../../src/config/secret-broker.js";
 import type { Identity } from "../../src/domain/types.js";
 import type { RunStore } from "../../src/run/run-store.js";
 import type { ToolAdapterResult } from "../../src/tools/tool-registry.js";
-import { tmpOmpDist } from "./omp-env.js";
+import { fakeAgyCatalogSpawn, tmpOmpDist } from "./omp-env.js";
 import type { InjectionJudge } from "../../src/decisions/injection-judge.js";
 
 type Adapter = (input: Record<string, unknown>) => Promise<ToolAdapterResult>;
@@ -36,7 +36,7 @@ export function ompWorker(
     o.google, o.media, {
       dataDir: root, distDir: tmpOmpDist(root), ...(o.operator ? { operator: o.operator } : {}),
       ...(o.jevFetch ? { jevFetch: o.jevFetch } : {}), ...(o.jevNow ? { jevNow: o.jevNow } : {}), ...(o.roles ? { roles: o.roles } : {}),
-      ...(o.gateHold ? { gateHold: o.gateHold } : {}), growWriter: o.growWriter ?? true
+      ...(o.gateHold ? { gateHold: o.gateHold } : {}), growWriter: o.growWriter ?? true, agyCatalogSpawn: fakeAgyCatalogSpawn
     }
   );
 }

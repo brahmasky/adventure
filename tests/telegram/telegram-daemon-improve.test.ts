@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
-import { pinOmpEnv } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, pinOmpEnv } from "../helpers/omp-env.js";
 
 // Final fix F1 (testing review 1): the daemon wires of 2b-ii, which only the live gate exercised before. The signal-path tick runs the improve tick with the operator chat and
 // WITHOUT job hooks or a skill store: a recurrence gives the planner a hint (ADR 0035), it never starts a job; there is no
@@ -24,7 +24,7 @@ describe("runTelegramDaemon — the improvement wiring (2b-ii, final fix F1)", (
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-improve-")); dirs.push(root);
     const store = RunStore.openInMemory();
     const controller = new AbortController();
-    await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
+    await runTelegramDaemon({ omp: FAKE_AGY_CATALOG, store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
       llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
       telegramClient: { getUpdates: async () => { controller.abort(); return []; }, sendMessage: async () => ({ message_id: 1 }) } });
     expect(calls.order).toEqual(["improve"]);

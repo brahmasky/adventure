@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { invalidateAgyVoiceModel, parseAgyModels, pickVoiceModel, resetAgyModelCacheForTest, resolveAgyVoiceModel } from "../../../src/llm/providers/agy-models.js";
-import { childTmpRoot } from "../../../src/run/daemon-tmp.js";
+import { invalidateAgyVoiceModel, parseAgyCatalog, parseAgyModels, pickVoiceModel, readAgyCatalog, resetAgyModelCacheForTest, resolveAgyVoiceModel } from "../../../src/llm/providers/agy-models.js";
+import { agyHome } from "../../../src/llm/providers/agy-agents.js";
+import { childTmpRoot, daemonTmpRoot } from "../../../src/run/daemon-tmp.js";
 import type { SpawnImpl, SpawnResult } from "../../../src/omp/child-env.js";
 
 // Live `agy models` output shape (probed 2026-10-07): a progress line, then `<id>\t<display name>`, newest first.
@@ -75,5 +76,74 @@ describe("agy voice model — resolved from agy's own catalog, never a pinned ve
     // a stale listing still shows the refused name: it is skipped for the next-best Flash low, never cached again
     expect(await resolveAgyVoiceModel("agy", spawnImpl)).toBe("Gemini 3.8 Flash (Low)");
     expect(spawnImpl).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The agy 1.5.10 listing shape (probed 2026-11-18): a progress line, then `<id>\t<display name>`, one line per effort.
+const ROLE_LISTING = [
+  "Fetching available models...",
+  "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
+  "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+  "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+  "gemini-4-argon-low\tGemini 4 Argon (Low)",
+  "gemini-4-argon-high\tGemini 4 Argon (High)",
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+  "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+  "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+  "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)",
+  "gemini-pro-orchestrator-g1-pro\tGemini Pro Orchestrator",
+  "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+  "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
+  ""
+].join("\n");
+
+// Spec 2026-11-18 §3.3: Google is reached only through agy, so agy's own listing is the Gemini half of the role catalog.
+// One entry per base id with its efforts; agy's Claude and GPT-OSS ids are never Houge candidates; an id without an effort
+// suffix is not a selector agy's --model/--effort split can carry.
+describe("parseAgyCatalog — agy's listing as role-catalog entries", () => {
+  it("groups the effort suffixes into one agy-cli entry per Gemini base id, efforts in order; skips the rest", () => {
+    expect(parseAgyCatalog(ROLE_LISTING)).toEqual([
+      { provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "medium", "high"] },
+      { provider: "agy-cli", id: "gemini-4-argon", thinking: ["low", "high"] },
+      { provider: "agy-cli", id: "gemini-4-hydrogen", thinking: ["low", "medium", "high", "xhigh"] }
+    ]);
+  });
+
+  it("orders efforts by level, not by listing order", () => {
+    expect(parseAgyCatalog("gemini-4-argon-high\tA (High)\ngemini-4-argon-low\tA (Low)\n")).toEqual([
+      { provider: "agy-cli", id: "gemini-4-argon", thinking: ["low", "high"] }
+    ]);
+  });
+
+  // An exit-0 listing with no Gemini id is that source failing (spec §3.3), not "agy offers nothing".
+  it.each([["Fetching available models...\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"], [""], ["gemini-pro-orchestrator-g1-pro\tGemini Pro Orchestrator\n"]])(
+    "is null with no usable Gemini entry: %j", (raw) => {
+      expect(parseAgyCatalog(raw)).toBeNull();
+    });
+});
+
+describe("readAgyCatalog — one bounded `agy models`, never the real agy home in a test", () => {
+  it("runs `<agy> models` under agy's home, the child temp root and the daemon temp cwd, bounded; parses the listing", async () => {
+    const spawnImpl = vi.fn<SpawnImpl>(async () => ok(ROLE_LISTING));
+    expect((await readAgyCatalog(spawnImpl))?.map((m) => m.id)).toEqual(["gemini-3.8-flash", "gemini-4-argon", "gemini-4-hydrogen"]);
+    const [file, args, opts] = spawnImpl.mock.calls[0]!;
+    expect(file).toBe(process.env.HOUGE_AGY_BIN);
+    expect(args).toEqual(["models"]);
+    expect(opts).toMatchObject({ timeoutMs: 10_000, maxBytes: 65_536, cwd: daemonTmpRoot(), input: "" });
+    expect(opts.env.HOME).toBe(agyHome());
+    expect(opts.env.TMPDIR).toBe(childTmpRoot());
+  });
+
+  it.each([
+    ["a non-zero exit", { stdout: ROLE_LISTING, stderr: "", code: 1, timedOut: false }],
+    ["a timeout", { stdout: ROLE_LISTING, stderr: "", code: null, timedOut: true }],
+    ["a spawn error", { stdout: "", stderr: "", code: null, timedOut: false, spawnError: { code: "ENOENT", message: "x" } }],
+    ["no Gemini id", ok("claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n")]
+  ])("is null on %s", async (_label, result) => {
+    expect(await readAgyCatalog(async () => result as SpawnResult)).toBeNull();
+  });
+
+  it("is null, never a throw, when the spawn itself throws", async () => {
+    expect(await readAgyCatalog(async () => { throw new Error("EAGAIN"); })).toBeNull();
   });
 });

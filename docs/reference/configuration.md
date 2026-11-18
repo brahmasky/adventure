@@ -191,15 +191,20 @@ The override's matches serve first, then the catalogued list, so a retired overr
 `model_change` change-log row per role whose head moved ("Thinking now resolves to X, was Y"); read them with `/changes`, they do not go to chat. A role with no candidate opens the alerted incident
 `role_unresolved` (subject = the role key). Only the daily tick opens and clears it, so after a fix it can stay open up
 to 24 h, until the next tick sees the role resolve. Meanwhile a turn routed to an empty Fast steps up to Default; an empty Default
-leaves the planner no candidate to spawn on and an empty Thinking has nothing above it, so those turns end `no_planner_leg`. A failed catalog read is retried
-hourly; two consecutive failures open the alerted incident `model_catalog_unavailable` (subject `omp`), and the next
-good read resolves it. A `no_planner_leg` asks for a re-read at most once per 10 minutes. With no catalog, roles run
-their lists whole (no catalog check, no clamp), so an outage never empties a role. The boot read is awaited before the
-first poll and bounded at 15 s. With `HOUGE_MODEL_ROLES=static` there is no catalog: no boot read, no retry, no tick, and
+leaves the planner no candidate to spawn on and an empty Thinking has nothing above it, so those turns end `no_planner_leg`. The catalog has two
+sources, read in parallel and failed apart: omp's `models --json` and `agy models` (Gemini ids only, provider `agy-cli`;
+spec 2026-11-18 §3.3). Each keeps its last good list; the catalog is the two joined. A failed read is retried
+hourly; two consecutive failures of one source open the alerted incident `model_catalog_unavailable` with that source as
+subject (`omp` or `agy-cli`), and that source's next good read resolves it. The tick's catalog check follows omp's
+source: an agy failure alone does not fail the tick. A `no_planner_leg` asks for a re-read at most once per 10 minutes.
+With no catalog, roles run their lists whole (no catalog check, no clamp), so an outage never empties a role; a selector
+whose provider has no entry in the catalog is kept and runs as written, so an agy outage keeps every Gemini leg (a model
+agy no longer offers fails at call time and the walk moves on). The boot read is awaited before the first poll and
+bounded at 15 s (omp) and 10 s (agy). With `HOUGE_MODEL_ROLES=static` there is no catalog: no boot read, no retry, no tick, and
 so no `model_catalog_unavailable`.
 
 **Ledger rows** (ids, enums and numbers only): `model_role_override` (`key`, `pattern`, `actor`; an empty pattern is a reset),
-`model_roles_resolved` (the tick's resolution of every role key), `model_catalog_unavailable` (one per failed read),
+`model_roles_resolved` (the tick's resolution of every role key), `model_catalog_unavailable` (one per failed source read; `reason`, `source`),
 `model_roles_fallback` (resolved mode: a role other than Fast resolved empty and ran on its static list instead,
 once per role per catalog read; an empty Fast never falls back, its turns step up a role), `routed_escalation` (`from`, `to`, `kind`: a routed turn stepped up a role).
 

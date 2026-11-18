@@ -26,14 +26,14 @@ import { RADAR_EXTRACT_DISCIPLINE } from "../../src/capabilities/idea-radar.js";
 import { LESSON_CONSOLIDATE_DISCIPLINE } from "../../src/capabilities/lesson-consolidate.js";
 import { PLANNER_EXIT_TEXT } from "../../src/omp/planner-supervisor.js";
 import { RoleResolver } from "../../src/omp/role-resolver.js";
-import { NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 import { gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
 import { setGatewayFixture } from "../helpers/gateway-fixture.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
 import { withAgyGemini } from "../helpers/model-roles.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
-const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
+const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o, omp: { ...FAKE_AGY_CATALOG, ...o.omp } });
 
 // PINNED_ENV (ROADMAP §3.5): no omp variable from the real .env reaches this suite; turns never reach a real omp.
 pinOmpEnv();
@@ -110,7 +110,7 @@ const worker_runs_failed = (store: RunStore) =>
  */
 function fakeOmp(root: string, scenario: Record<string, unknown> = { "*": { rpcText: "A:", rpcEcho: true } }) {
   useFakeOmp(scenario, root);
-  return { dataDir: root, distDir: tmpOmpDist(root) };
+  return { dataDir: root, distDir: tmpOmpDist(root), ...FAKE_AGY_CATALOG };
 }
 
 /**
@@ -1276,7 +1276,7 @@ describe("the daemon's sweep wiring (M9)", () => {
       const controller = new AbortController(); controller.abort();
       await runTelegramDaemon({ store, projectRoot: root, omp: fakeOmp(root, { modelsExit: 1 }), allowlist: ALLOWLIST, stopSignal: controller.signal,
         telegramClient: { getUpdates: async () => [], sendMessage: async () => ({ message_id: 1 }) } as never });
-      expect(store.getLedgerEvents().filter((e) => e.event_type === "model_catalog_unavailable").map((e) => e.payload)).toEqual([{ reason: "read_failed" }]);
+      expect(store.getLedgerEvents().filter((e) => e.event_type === "model_catalog_unavailable").map((e) => e.payload)).toEqual([{ reason: "read_failed", source: "omp" }]);
     } finally {
       store.close();
     }

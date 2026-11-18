@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ProbeResult } from "../../src/omp/omp-contract-probe.js";
 import { runOmpProbeCli } from "../../src/omp/omp-probe-cli.js";
 import { RunStore } from "../../src/run/run-store.js";
-import { pinOmpEnv } from "../helpers/omp-env.js";
+import { fakeAgyCatalogSpawn, pinOmpEnv } from "../helpers/omp-env.js";
 
 // Spec §5 Manual: `houge omp probe` is how Paco checks an omp upgrade by hand. Its exit code must tell pass, drift,
 // inconclusive and "omp not even runnable" apart (scripts branch on it), and an unrunnable omp must not spend a probe.
@@ -26,7 +26,7 @@ afterEach(() => { rmSync(cwd, { recursive: true, force: true }); });
 const openStore = () => { opens += 1; return RunStore.openInMemory(); };
 
 const run = (r: ProbeResult["result"] | null) => runOmpProbeCli({
-  openStore, env: process.env, cwd, out: (l) => { lines.push(l); },
+  openStore, env: process.env, cwd, out: (l) => { lines.push(l); }, agyCatalogSpawn: fakeAgyCatalogSpawn,
   runner: () => ({ probeNow: async (v) => { probed.push(v); return result(r ?? "pass"); } }),
   versionCheck: async () => (r === null
     ? { ok: false, kind: "not_runnable", version: null, reason: "omp not runnable: ENOENT" }
@@ -63,7 +63,7 @@ describe("houge omp probe", () => {
   // An unexpected throw must not read as drift (exit 1): it is "could not probe", and omp's text never reaches the terminal.
   it("a probe that throws exits 3 with its code only", async () => {
     const code = await runOmpProbeCli({
-      openStore, env: process.env, cwd, out: (l) => { lines.push(l); },
+      openStore, env: process.env, cwd, out: (l) => { lines.push(l); }, agyCatalogSpawn: fakeAgyCatalogSpawn,
       runner: () => ({ probeNow: () => Promise.reject(Object.assign(new Error("omp said /secret/path"), { code: "EACCES" })) }),
       versionCheck: async () => ({ ok: true, version: "18.7.0" })
     });
@@ -86,7 +86,7 @@ describe("houge omp probe", () => {
     const ac = new AbortController();
     let runnerSignal: AbortSignal | undefined;
     const code = runOmpProbeCli({
-      openStore, env: process.env, cwd, out: (l) => { lines.push(l); }, signal: ac.signal,
+      openStore, env: process.env, cwd, out: (l) => { lines.push(l); }, agyCatalogSpawn: fakeAgyCatalogSpawn, signal: ac.signal,
       runner: (signal) => { runnerSignal = signal; return { probeNow: () => new Promise<ProbeResult>((_res, rej) => {
         signal.addEventListener("abort", () => rej(new Error("probe_aborted")), { once: true });
       }) }; },

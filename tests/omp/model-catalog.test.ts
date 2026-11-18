@@ -2,7 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CATALOG_TIMEOUT_MS, parseOmpCatalog, readOmpCatalog, readOmpCatalogResult, type ExecFileAsync } from "../../src/omp/model-catalog.js";
+import { CATALOG_TIMEOUT_MS, parseOmpCatalog, readOmpCatalog, readOmpCatalogResult, readRoleCatalog, type ExecFileAsync } from "../../src/omp/model-catalog.js";
+import type { SpawnImpl } from "../../src/omp/child-env.js";
 import { childTmpRoot } from "../../src/run/daemon-tmp.js";
 import { CATALOG_FIXTURE } from "../helpers/model-roles.js";
 import { NO_OMP_BIN } from "../helpers/omp-env.js";
@@ -127,5 +128,41 @@ describe("readOmpCatalogResult — the stop signal", () => {
       expect(await readOmpCatalogResult({ ...cfg, bin }, undefined, ac.signal)).toEqual({ kind: "unavailable", code: "ABORT_ERR" });
       expect(Date.now() - t0).toBeLessThan(2_000);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// Spec 2026-11-18 §3.3: one reader for every role-catalog caller: omp's listing and agy's, read independently, so one
+// source's failure never hides the other's list.
+describe("readRoleCatalog — omp and agy, read apart", () => {
+  const AGY = "Fetching available models...\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n";
+  const agyOk: SpawnImpl = async () => ({ stdout: AGY, stderr: "", code: 0, timedOut: false });
+  const agyDown: SpawnImpl = async () => ({ stdout: "", stderr: "", code: 1, timedOut: false });
+  const ompOk: ExecFileAsync = (async () => ({ stdout: readFileSync(CATALOG_FIXTURE, "utf8"), stderr: "" })) as unknown as ExecFileAsync;
+  const ompDown: ExecFileAsync = (async () => { throw Object.assign(new Error("x"), { code: 1 }); }) as unknown as ExecFileAsync;
+
+  it("returns both sources' lists", async () => {
+    const r = await readRoleCatalog(cfg, { exec: ompOk, agySpawn: agyOk });
+    expect(r.omp?.length).toBeGreaterThan(0);
+    expect(r.agy).toEqual([{ provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "high"] }]);
+  });
+
+  it("one source failing leaves the other's list", async () => {
+    const a = await readRoleCatalog(cfg, { exec: ompDown, agySpawn: agyOk });
+    expect(a.omp).toBeNull();
+    expect(a.agy).toHaveLength(1);
+    const b = await readRoleCatalog(cfg, { exec: ompOk, agySpawn: agyDown });
+    expect(b.omp?.length).toBeGreaterThan(0);
+    expect(b.agy).toBeNull();
+  });
+
+  it("reads both at once, not one after the other", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let agyStarted = false;
+    const slowOmp = (async () => { await gate; return { stdout: readFileSync(CATALOG_FIXTURE, "utf8"), stderr: "" }; }) as unknown as ExecFileAsync;
+    const agy: SpawnImpl = async (...a) => { agyStarted = true; release(); return agyOk(...a); };
+    const r = await readRoleCatalog(cfg, { exec: slowOmp, agySpawn: agy });
+    expect(agyStarted).toBe(true);
+    expect(r.omp).not.toBeNull();
   });
 });

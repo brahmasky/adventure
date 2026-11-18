@@ -128,3 +128,15 @@ describe("agy guard kinds", () => {
     });
   }
 });
+
+// Spec 2026-11-18 §3.3: the catalog has two sources; the page names the one that failed and what it means for the legs.
+describe("model_catalog_unavailable by subject", () => {
+  it("the agy-cli subject names agy and says the Gemini legs keep their last known models; the omp subject keeps omp's text", () => {
+    const agy = incidentNotice("model_catalog_unavailable", "agy-cli");
+    expect(agy).toMatchObject({ topic: "incident_log" });
+    expect(agy?.text).toContain("I couldn't read agy's model list; Gemini legs keep their last known models.");
+    expect(incidentResolvedNotice("model_catalog_unavailable", "agy-cli", 5)?.text).toContain("agy's model list");
+    expect(incidentNotice("model_catalog_unavailable", "omp")?.text).toContain("I couldn't read omp's model list");
+    expect(incidentResolvedNotice("model_catalog_unavailable", "omp", 5)?.text).toContain("omp's model list");
+  });
+});

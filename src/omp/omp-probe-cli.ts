@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { errorCode } from "../domain/error-code.js";
 import type { RunStore } from "../run/run-store.js";
-import { readOmpCatalog } from "./model-catalog.js";
+import { readRoleCatalog } from "./model-catalog.js";
+import type { SpawnImpl } from "./child-env.js";
 import { resolveOmpCatalogConfig, resolveOmpConfig } from "./omp-config.js";
 import { ompRoot } from "./omp-gateway.js";
 import { createOmpProbeRunner, type OmpProbeRunner } from "./omp-probe-runner.js";
@@ -24,6 +25,8 @@ interface ProbeCliDeps {
   /** SIGINT (cli.ts): stops the probe through the runner's stop signal. */
   signal?: AbortSignal;
   runner?: (signal: AbortSignal) => Pick<OmpProbeRunner, "probeNow">; versionCheck?: () => Promise<OmpCheckResult>;
+  /** Tests only: the catalog read's `agy models` spawn. */
+  agyCatalogSpawn?: SpawnImpl;
 }
 
 /**
@@ -58,7 +61,7 @@ function interrupted(d: ProbeCliDeps): number {
 }
 
 async function probeAndPrint(d: ProbeCliDeps, store: RunStore, signal: AbortSignal): Promise<number> {
-  const roles = new RoleResolver({ store, readCatalog: () => readOmpCatalog(resolveOmpCatalogConfig(d.env)) });
+  const roles = new RoleResolver({ store, readCatalog: () => readRoleCatalog(resolveOmpCatalogConfig(d.env), d.agyCatalogSpawn ? { agySpawn: d.agyCatalogSpawn } : {}) });
   await roles.refreshCatalog();
   const cfg = resolveOmpConfig(d.env, roles.chains());
   // The daemon's data dir is its cwd (cli.ts telegram-poll): there is no data-dir variable.

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach } from "vitest";
 import { OMP_ENV_VARS, RETIRED_OMP_CHAIN_VARS } from "../../src/omp/omp-config.js";
 import type { RunTelegramDaemonOptions } from "../../src/telegram/telegram-daemon.js";
+import type { SpawnImpl } from "../../src/omp/child-env.js";
 
 /** A path that is never an executable: a suite that forgets to point at the fake can never reach a real omp. */
 export const NO_OMP_BIN = "/nonexistent/houge-tests/omp";
@@ -80,3 +81,17 @@ export function pinEnabledFlags(): void {
     saved.clear();
   });
 }
+
+/**
+ * The role catalog's `agy models` (spec 2026-11-18 §3.3) for a worker or daemon on the default catalog reader: no suite may
+ * run agy outside an injected spawn. Lists the flash model the role lists and the gemini-flash tier seed name, and no other
+ * tier member, so the daemon's tier tick has no agy probe to run (a probe would reach the agy self-test's real spawn).
+ */
+export const fakeAgyCatalogSpawn: SpawnImpl = async () => ({ code: 0, timedOut: false, stderr: "", stdout: [
+  "Fetching available models...",
+  "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)", "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)", "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+  ""
+].join("\n") });
+
+/** Daemon/worker `omp` options for a suite on the default catalog reader: agy's listing comes from the fake spawn. */
+export const FAKE_AGY_CATALOG = { agyCatalogSpawn: fakeAgyCatalogSpawn } as const;

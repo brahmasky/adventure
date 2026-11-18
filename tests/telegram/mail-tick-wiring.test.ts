@@ -7,7 +7,7 @@ import type { GoogleAuthClient } from "../../src/capabilities/google-auth.js";
 import type { MailJudge } from "../../src/mail/judge.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { MAIL_TICK_SHUTDOWN_CAP_MS, runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
-import { pinOmpEnv } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, pinOmpEnv } from "../helpers/omp-env.js";
 
 // SP2 mail wiring (spec 2026-11-09 §7): the poll loop runs the mail tick on its own detached job. With the env switch and the
 // stored switch on and a fake Gmail, one cycle stores a mail and enqueues exactly one mail_card; with the flag off no Gmail call is made.
@@ -38,7 +38,7 @@ function fakeGmail(onMessage: (signal?: AbortSignal | null) => Promise<void> | v
 
 async function runOnce(store: RunStore, mailDeps: { gmail: GoogleApiDeps; auth: GoogleAuthClient; judge?: MailJudge }, stop: AbortController, polls: { n: number }) {
   const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
-  await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { judge: JUDGE, ...mailDeps },
+  await runTelegramDaemon({ omp: FAKE_AGY_CATALOG, store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { judge: JUDGE, ...mailDeps },
     llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
     telegramClient: { getUpdates: async () => { polls.n += 1; if (polls.n >= 3 && !stop.signal.aborted) stop.abort(); return []; }, sendMessage: async () => ({ message_id: 1 }) } });
 }
@@ -90,7 +90,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     const stop = new AbortController();
     let polls = 0;
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
-    await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: fakeGmail(() => undefined).deps, auth: client, judge: JUDGE },
+    await runTelegramDaemon({ omp: FAKE_AGY_CATALOG, store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: fakeGmail(() => undefined).deps, auth: client, judge: JUDGE },
       llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
       telegramClient: { getUpdates: async () => {
         polls += 1;
@@ -123,7 +123,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
     const stall = setTimeout(() => stop.abort(), 8_000);
     try {
-      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
+      await runTelegramDaemon({ omp: FAKE_AGY_CATALOG, store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
         llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
         telegramClient: { getUpdates: async () => {
           polls += 1;
@@ -140,7 +140,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     let polls = 0; let stoppedAt = 0;
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
     try {
-      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
+      await runTelegramDaemon({ omp: FAKE_AGY_CATALOG, store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
         llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
         telegramClient: { getUpdates: async () => {
           polls += 1;

@@ -7,7 +7,7 @@ import { Gateway } from "../../src/gateway/gateway.js";
 import type { RoleResolver } from "../../src/omp/role-resolver.js";
 import { RunStore } from "../../src/run/run-store.js";
 import type { ToolAdapterResult } from "../../src/tools/tool-registry.js";
-import { fixtureCatalog, pinnedRoles } from "../helpers/model-roles.js";
+import { fixtureCatalog, pinnedRoles, STILL_LISTED } from "../helpers/model-roles.js";
 import { FAKE_OMP_BIN, pinEnabledFlags, pinOmpEnv, shortTmp, tmpOmpDist } from "../helpers/omp-env.js";
 import { bridgeTurn } from "../helpers/omp-worker.js";
 
@@ -56,7 +56,7 @@ describe("the reader seat knows the planner's family (D10 skip rule, audited deg
   it("every reader candidate on the planner's family (claude): the read answers, recording family_collapse + wall_collapse", async () => {
     useFake();
     // A one-model catalog: Default resolves to Opus (planner family claude) and the reader override leaves only Opus.
-    const roles = await pinnedRoles(store, fixtureCatalog().filter((m) => m.provider === "anthropic" && m.id === "claude-opus-5-5"), { reader: "claude-opus-5-5" });
+    const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => m.provider === "anthropic" && m.id === "claude-opus-5-5"), ...STILL_LISTED], { reader: "claude-opus-5-5" });
     const run_id = await readOnce(roles);
     expect(readerRow(run_id)).toMatchObject({ family: "claude", family_collapse: true });
     expect(collapses(run_id)).toHaveLength(1);

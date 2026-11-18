@@ -10,7 +10,7 @@ import { runTelegramDaemon as runDaemon } from "../../src/telegram/telegram-daem
 import { APPROVAL_TAP_ANSWER_TIMEOUT_MS, answerApprovalTap, runTelegramPollOnce } from "../../src/telegram/telegram-poll-runner.js";
 import { parseApprovalCallback } from "../../src/triggers/telegram-command-parser.js";
 import { normalizeTelegramUpdate, type TelegramUpdate } from "../../src/triggers/telegram-trigger-adapter.js";
-import { NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
@@ -120,14 +120,14 @@ describe("a tap resolves the approval through the gateway, end to end", () => {
       useFakeOmp({ "*": { rpcText: "x" } }, r);
       const omp = { dataDir: r, distDir: tmpOmpDist(r) };
       const telegramClient = client(store, () => [tap(70, `approval:approve:${id}`)], sent, answered);
-      await runTelegramPollOnce({ store, projectRoot: r, omp, allowlist: ALLOWLIST, telegramClient });
+      await runTelegramPollOnce({ store, projectRoot: r, omp: { ...FAKE_AGY_CATALOG, ...omp }, allowlist: ALLOWLIST, telegramClient });
       expect(answered).toEqual(["cb70"]);
       expect(store.getToolApproval(id)?.state).toBe("approved");
       expect(sent.some((t) => t.includes("Approval approved"))).toBe(true);
       expect(sent.some((t) => t.includes("/approve"))).toBe(true); // the card itself, flushed in the same cycle
       const resolvedBefore = store.getLedgerEvents().filter((e) => e.event_type === "approval_resolved").length;
       store.setOffset("telegram", 0);
-      await runTelegramPollOnce({ store, projectRoot: r, omp, allowlist: ALLOWLIST, telegramClient });
+      await runTelegramPollOnce({ store, projectRoot: r, omp: { ...FAKE_AGY_CATALOG, ...omp }, allowlist: ALLOWLIST, telegramClient });
       expect(store.getLedgerEvents().filter((e) => e.event_type === "approval_resolved").length).toBe(resolvedBefore);
     } finally { store.close(); }
   });
@@ -144,7 +144,7 @@ describe("a tap resolves the approval through the gateway, end to end", () => {
         ...client(store, () => [tap(71, `approval:approve:${id}`), { update_id: 72, message: { message_id: 72, text: "/approvals", from: { id: 111 }, chat: { id: 222 } } }], sent, []),
         answerCallbackQuery: async () => { stateAtAnswer.push(store.getToolApproval(id)?.state); throw new Error("HTTP 400 query is too old"); }
       };
-      const result = await runTelegramPollOnce({ store, projectRoot: r, omp: { dataDir: r, distDir: tmpOmpDist(r) }, allowlist: ALLOWLIST, telegramClient });
+      const result = await runTelegramPollOnce({ store, projectRoot: r, omp: { ...FAKE_AGY_CATALOG, dataDir: r, distDir: tmpOmpDist(r) }, allowlist: ALLOWLIST, telegramClient });
       expect(stateAtAnswer).toEqual(["approved"]); // intake first, then the best-effort answer
       expect(store.getToolApproval(id)?.state).toBe("approved");
       expect(result.processed_updates).toBe(2); // the loop went on to the next update
@@ -169,7 +169,7 @@ describe("a tap resolves the approval through the gateway, end to end", () => {
       const r = root();
       useFakeOmp({ "*": { rpcText: "x" } }, r);
       let calls = 0;
-      await runTelegramDaemon({ store, projectRoot: r, omp: { dataDir: r, distDir: tmpOmpDist(r) }, allowlist: ALLOWLIST,
+      await runTelegramDaemon({ store, projectRoot: r, omp: { ...FAKE_AGY_CATALOG, dataDir: r, distDir: tmpOmpDist(r) }, allowlist: ALLOWLIST,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0,
         telegramClient: client(store, async () => {
           calls += 1;

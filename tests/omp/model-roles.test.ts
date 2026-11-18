@@ -184,3 +184,22 @@ describe("mode, step-up and override keys", () => {
     expect(["planner", "judges:x", "judges:-1", "Thinking", ""].some(isOverrideKey)).toBe(false);
   });
 });
+
+// Spec 2026-11-18 §3.3 (extends P13): the catalog in hand may lack a whole source (agy unread at boot, or down). A
+// selector whose provider has no entry is kept, never dropped, so an agy outage keeps every Gemini leg; a provider the
+// catalog does list is still filtered, so a model agy stopped offering leaves the role.
+describe("resolution with a provider absent from the catalog", () => {
+  const noAgy = () => fixtureCatalog().filter((m) => m.provider !== "agy-cli");
+  it("keeps the agy leg when the catalog has no agy-cli entry at all", () => {
+    expect(resolved({ role: "vision", catalog: noAgy() })).toEqual(SEED_LISTS.vision);
+    expect(resolved({ role: "tiny", catalog: noAgy() })).toEqual(SEED_LISTS.tiny);
+  });
+  it("drops the agy leg when the catalog lists other agy-cli ids but not this one", () => {
+    const otherAgy = [...noAgy(), { provider: "agy-cli", id: "gemini-4-argon", thinking: ["low", "high"] as const }];
+    expect(resolved({ role: "vision", catalog: otherAgy })).toEqual(["kimi-code/k3:low"]);
+  });
+  it("clampEffort leaves a selector whose provider the catalog does not list exactly as written", () => {
+    const leg = parseModelString("agy-cli/gemini-3.8-flash:low");
+    expect(clampEffort(leg, "high", noAgy(), "resolved")).toEqual(leg);
+  });
+});

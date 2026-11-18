@@ -124,8 +124,12 @@ type Notice = { topic: "incident_page" | "incident_log"; text: string };
 
 /** The grow zone's apply subject is one change's database half being retried, not the zone being unwritable: the page says what the code does. */
 const GROW_APPLY_RULE: IncidentRule = page("A skill write finished but I could not record it in my database yet; I retry it and writing continues.");
+/** Spec 2026-11-18 §3.3: the role catalog has two sources; agy's outage says what it means for the Gemini legs. */
+const AGY_CATALOG_RULE: IncidentRule = log("I couldn't read agy's model list; Gemini legs keep their last known models.");
 function ruleFor(kind: string, subject: string): IncidentRule {
-  return kind === "grow_zone_unavailable" && subject === "apply" ? GROW_APPLY_RULE : ruleOf(kind);
+  if (kind === "grow_zone_unavailable" && subject === "apply") return GROW_APPLY_RULE;
+  if (kind === "model_catalog_unavailable" && subject === "agy-cli") return AGY_CATALOG_RULE;
+  return ruleOf(kind);
 }
 
 /** What an opened incident says and where; null for a card kind (its caller sends the card). */

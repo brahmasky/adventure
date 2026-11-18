@@ -5,6 +5,8 @@ import { ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } 
 import { parseModelString, type OmpEffort } from "./model-string.js";
 import type { CatalogModel, CatalogPrice } from "./model-roles.js";
 import type { OmpConfig } from "./omp-config.js";
+import type { SpawnImpl } from "./child-env.js";
+import { readAgyCatalog } from "../llm/providers/agy-models.js";
 
 /** The exec seam (tests inject a fake; production is the promisified execFile). */
 export type ExecFileAsync = typeof execFileAsync;
@@ -83,4 +85,17 @@ export async function readOmpCatalog(cfg: Pick<OmpConfig, "bin" | "profile" | "e
   const r = await readOmpCatalogResult(cfg, exec);
   if (r.kind === "unavailable") console.warn(`[model-catalog] omp models failed: ${r.code}`);
   return r.kind === "ok" ? r.models : null;
+}
+
+/** The role catalog per source (spec 2026-11-18 §3.3): omp's `models --json` and `agy models`; null = that source failed. */
+export interface RoleCatalogRead { omp: CatalogModel[] | null; agy: CatalogModel[] | null }
+
+/**
+ * The one role-catalog reader for every RoleResolver caller: omp and agy read in parallel, each bounded by its own
+ * timeout, so one source's failure or stall never hides the other's list. Never throws.
+ */
+export async function readRoleCatalog(cfg: Pick<OmpConfig, "bin" | "profile" | "envPassthrough" | "logins" | "gatewayProfile" | "gatewayUrl">,
+  deps: { exec?: ExecFileAsync; agySpawn?: SpawnImpl } = {}): Promise<RoleCatalogRead> {
+  const [omp, agy] = await Promise.all([readOmpCatalog(cfg, deps.exec ?? execFileAsync), readAgyCatalog(deps.agySpawn)]);
+  return { omp, agy };
 }

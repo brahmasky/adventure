@@ -6,7 +6,7 @@
 // the two sites cannot drift apart (the CLI site once kept firing metered APIs after the daemon moved).
 import { formatModelString } from "../omp/model-string.js";
 import { judgeSeat, oneShotAdapter, seatChain, type OneShotAdapterOptions } from "../llm/registry.js";
-import { readOmpCatalog } from "../omp/model-catalog.js";
+import { readRoleCatalog, type RoleCatalogRead } from "../omp/model-catalog.js";
 import { resolveOmpCatalogConfig, resolveOmpConfig } from "../omp/omp-config.js";
 import type { CatalogModel, RoleChains } from "../omp/model-roles.js";
 import { RoleResolver } from "../omp/role-resolver.js";
@@ -44,7 +44,7 @@ export interface OmpPanelSeatsInput {
  * (RoleResolver.chains), and records the resolver's usual `model_catalog_unavailable` note; static mode reads nothing.
  */
 export async function resolvedPanelChains(store: RunStore, env: NodeJS.ProcessEnv,
-  readCatalog: () => Promise<CatalogModel[] | null> = () => readOmpCatalog(resolveOmpCatalogConfig(env))): Promise<RoleChains> {
+  readCatalog: () => Promise<RoleCatalogRead | CatalogModel[] | null> = () => readRoleCatalog(resolveOmpCatalogConfig(env))): Promise<RoleChains> {
   const roles = new RoleResolver({ store, env: () => env, readCatalog });
   await roles.refreshCatalog();
   return roles.chains();

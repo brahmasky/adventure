@@ -1,7 +1,10 @@
 // The voice leg's model, resolved from agy's own catalog (`agy models`) instead of a pinned version (Paco, 2026-10-07:
 // no hard-coded model versions): the highest-versioned Gemini Flash at low effort.
 import { childTmpRoot, daemonTmpRoot } from "../../run/daemon-tmp.js";
-import { buildChildEnv, type SpawnImpl } from "../../omp/child-env.js";
+import { buildChildEnv, defaultSpawnImpl, type SpawnImpl } from "../../omp/child-env.js";
+import { EFFORT_ORDER, type CatalogModel } from "../../omp/model-roles.js";
+import { parseModelString, type OmpEffort } from "../../omp/model-string.js";
+import { agyBinary, agyHome, resolveAgyBinary } from "./agy-agents.js";
 
 export interface AgyModel { id: string; name: string }
 
@@ -26,6 +29,44 @@ export function parseAgyModels(stdout: string): AgyModel[] {
     const [id, name, extra] = line.split("\t").map((s) => s.trim());
     return id && name && extra === undefined && SAFE_NAME.test(name) ? [{ id, name }] : [];
   });
+}
+
+/** A Gemini listing id: its base id and the effort suffix agy encodes in it (`gemini-4-argon-high`). */
+const AGY_GEMINI_EFFORT = /^(gemini-.+)-(minimal|low|medium|high|xhigh|max)$/;
+
+/**
+ * `agy models` as role-catalog entries (spec 2026-11-18 §3.3): Gemini ids only, one entry per base id with provider
+ * `agy-cli` and its efforts in level order. An id with no effort suffix (the orchestrator) is skipped, as is a base id
+ * the selector syntax cannot carry. Null when no Gemini entry is left: an exit-0 listing with none is that source failing.
+ */
+export function parseAgyCatalog(stdout: string): CatalogModel[] | null {
+  const byBase = new Map<string, Set<OmpEffort>>();
+  for (const { id } of parseAgyModels(stdout)) {
+    const m = AGY_GEMINI_EFFORT.exec(id);
+    if (!m) continue;
+    const [, base, effort] = m as unknown as [string, string, OmpEffort];
+    try { parseModelString(`agy-cli/${base}`); } catch { continue; }
+    byBase.set(base, (byBase.get(base) ?? new Set<OmpEffort>()).add(effort));
+  }
+  const out = [...byBase].map(([id, efforts]): CatalogModel => ({ provider: "agy-cli", id, thinking: EFFORT_ORDER.filter((e) => efforts.has(e)) }));
+  return out.length > 0 ? out : null;
+}
+
+/**
+ * One `agy models` for the role catalog, bounded like the voice listing, under agy's own home and the child temp root.
+ * Null on any failure (exit, timeout, spawn error, no Gemini entry); never throws. Tests inject the spawn.
+ */
+export async function readAgyCatalog(spawnImpl: SpawnImpl = defaultSpawnImpl): Promise<CatalogModel[] | null> {
+  try {
+    const env = { ...buildChildEnv(process.env.HOUGE_AGY_ENV_PASSTHROUGH), HOME: agyHome(), TMPDIR: childTmpRoot() };
+    const r = await spawnImpl(resolveAgyBinary() ?? agyBinary(), ["models"], { timeoutMs: LIST_TIMEOUT_MS, cwd: daemonTmpRoot(), env, maxBytes: LIST_MAX_BYTES, input: "" });
+    const models = r.code === 0 && !r.timedOut && !r.spawnError ? parseAgyCatalog(r.stdout) : null;
+    if (models === null) console.warn(`[agy] model catalog read failed (exit ${r.code ?? "null"}${r.timedOut ? ", timed out" : ""})`);
+    return models;
+  } catch (error) {
+    console.warn(`[agy] model catalog read failed: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
 }
 
 /** Dotted numeric versions compared part by part: "3.10" is newer than "3.9". */

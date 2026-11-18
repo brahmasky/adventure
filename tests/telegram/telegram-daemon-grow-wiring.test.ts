@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXEMPLAR_NAME } from "../../src/grow/seed.js";
 import { runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
 import { growFields, growSetup, mkTmp } from "../helpers/grow.js";
-import { pinEnabledFlags, pinOmpEnv } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, pinEnabledFlags, pinOmpEnv } from "../helpers/omp-env.js";
 
 // The daemon's own wiring: the grow boot step and the per-poll grow jobs are called by runTelegramDaemon itself.
 // A wiring bug once survived 225 green unit tests, so this goes through the real loop with only Telegram, the model and omp stubbed.
@@ -22,7 +22,7 @@ type Setup = Awaited<ReturnType<typeof growSetup>>;
 async function twoCycles(s: Setup, root: string): Promise<void> {
   process.env.HOUGE_GROW_DIR = join(s.dir, "grow");
   const stop = new AbortController(); let polls = 0;
-  await runTelegramDaemon({
+  await runTelegramDaemon({ omp: FAKE_AGY_CATALOG,
     store: s.store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0,
     llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
     telegramClient: { getUpdates: async () => { if (++polls >= 2) stop.abort(); return []; }, sendMessage: async () => ({ message_id: 1 }) }

@@ -343,7 +343,8 @@ const requiredPayloadFields = {
   // `resolved_at` is the tick's instant (the 24 h latch; occurred_at is the real clock); `catalog_ok` false marks an outage,
   // which is never a diff baseline.
   model_roles_resolved: ["resolved_at", "catalog_ok", "roles"],
-  // `omp --profile houge models --json` failed or returned no parseable list (a fixed reason code; Task 7).
+  // A role-catalog source failed or returned no parseable list (a fixed reason code; Task 7). An optional `source`
+  // (omp | agy-cli, spec 2026-11-18 §3.3) names which; this list is required fields only, so `source` is not in it.
   model_catalog_unavailable: ["reason"],
   // Paco's /models set or reset: an append-only override row ("" pattern = reset; Task 7 writes, Task 11 validates).
   // An optional `via: "tap"` marks a tier-card tap (2026-11-03 §6.4); /models set omits it. This list is required fields only, so `via` is not in it.

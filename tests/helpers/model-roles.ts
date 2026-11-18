@@ -18,6 +18,12 @@ export function withAgyGemini(c: readonly CatalogModel[]): CatalogModel[] {
   return c.map((m) => (m.provider === "google-antigravity" && m.id.startsWith("gemini-") ? { ...m, provider: "agy-cli" } : m));
 }
 
+/**
+ * Spec 2026-11-18 §3.3: a provider with no entry in the catalog keeps its legs. A test that means "this provider's list
+ * models left" adds these, so each allowed provider stays listed with an id no list names and the catalog filter applies.
+ */
+export const STILL_LISTED: readonly CatalogModel[] = ["anthropic", "agy-cli", "kimi-code", "openai-codex"].map((provider) => ({ provider, id: "no-list-names-this", thinking: null }));
+
 /** The fixture through the real parser plus the agy listing, so a test sees exactly what the resolver would. */
 export function fixtureCatalog(): CatalogModel[] {
   const c = parseOmpCatalog(readFileSync(CATALOG_FIXTURE, "utf8"));

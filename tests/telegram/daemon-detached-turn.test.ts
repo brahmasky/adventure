@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KILLED_TEXT, PlannerSupervisor } from "../../src/omp/planner-supervisor.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramDaemon as runDaemon } from "../../src/telegram/telegram-daemon.js";
-import { NO_OMP_PROBE, pinEnabledFlags, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinEnabledFlags, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
 const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o });
@@ -48,7 +48,7 @@ describe("detached turns in the daemon (Task 13)", () => {
     let calls = 0;
     try {
       await runTelegramDaemon({
-        store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
+        store, projectRoot: root, omp: { ...FAKE_AGY_CATALOG, dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0, outboxPumpMs: 20,
         telegramClient: {
           getUpdates: async () => {
@@ -87,7 +87,7 @@ describe("detached turns in the daemon (Task 13)", () => {
     const seen = { nextPollWhileRunning: false };
     try {
       await runTelegramDaemon({
-        store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
+        store, projectRoot: root, omp: { ...FAKE_AGY_CATALOG, dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0, outboxPumpMs: 20,
         telegramClient: {
           getUpdates: async () => {
@@ -119,7 +119,7 @@ describe("detached turns in the daemon (Task 13)", () => {
     let calls = 0;
     try {
       await runTelegramDaemon({
-        store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
+        store, projectRoot: root, omp: { ...FAKE_AGY_CATALOG, dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0, outboxPumpMs: 20,
         telegramClient: {
           getUpdates: async () => {
@@ -153,7 +153,7 @@ describe("detached turns in the daemon (Task 13)", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       await runTelegramDaemon({
-        store, projectRoot: root, omp: { dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
+        store, projectRoot: root, omp: { ...FAKE_AGY_CATALOG, dataDir: root, distDir: tmpOmpDist(root) }, allowlist: ALLOWLIST,
         stopSignal: controller.signal, longPollTimeoutSeconds: 0, outboxPumpMs: 20,
         telegramClient: {
           getUpdates: async () => {

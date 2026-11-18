@@ -225,6 +225,7 @@ describe("Run Ledger events", () => {
     // the tick's 24 h latch reads resolved_at, and an outage row must say so, or it becomes the diff baseline
     expect(ev("model_roles_resolved", { roles: [] }).ok).toBe(false);
     expect(ev("model_catalog_unavailable", { reason: "read_failed" }).ok).toBe(true);
+    expect(ev("model_catalog_unavailable", { reason: "read_failed", source: "agy-cli" }).ok).toBe(true); // which source failed (spec 2026-11-18 §3.3)
     expect(ev("model_catalog_unavailable", {}).ok).toBe(false);
     expect(ev("model_role_override", { key: "thinking", pattern: "opus", actor: "paco" }).ok).toBe(true);
     expect(ev("model_role_override", { key: "thinking", pattern: "opus" }).ok).toBe(false);

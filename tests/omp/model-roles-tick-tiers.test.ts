@@ -172,6 +172,37 @@ describe("a partial read (P13, review W1)", () => {
   });
 });
 
+// Spec 2026-11-18 §3.3: an agy outage alone does not fail the tick (catalogOk follows omp's source) and, with no agy-cli entry
+// in the merged catalog, plans no Gemini tier as retired (tier-step's P13 early return): the Gemini legs keep running.
+describe("an agy-only outage (two-source catalog)", () => {
+  const ompHalf = () => FULL().filter((m) => m.provider !== "agy-cli");
+  const agyHalf = () => FULL().filter((m) => m.provider === "agy-cli");
+  const twoSource = (agy: () => CatalogModel[] | null) =>
+    new RoleResolver({ store, env: () => ({ HOUGE_MODEL_ROLES: "resolved" }), readCatalog: async () => ({ omp: ompHalf(), agy: agy() }) });
+  const gemini = () => [store.getModelTier("gemini-flash"), store.getModelTier("gemini-pro")];
+
+  it("agy never read: the tick runs, plans the other tiers from the merged catalog, and leaves the Gemini tiers alone", async () => {
+    const r = twoSource(() => null); const calls: string[] = [];
+    const before = gemini();
+    expect(await tick(r, probeBy(() => PASS, calls), day(0))).toMatchObject({ ran: true });
+    expect(store.latestModelRolesResolved()).toMatchObject({ catalog_ok: true });
+    expect(calls).toEqual(FIRST_CALLS.filter((c) => !c.startsWith("agy-cli/")));
+    expect(gemini()).toEqual(before);
+    expect(r.resolveAll().find((x) => x.key === "vision")?.candidates).toContain("agy-cli/gemini-3.8-flash:low");
+  });
+
+  it("agy failing after a good read: the tick still runs and retires no Gemini tier", async () => {
+    let agyOk = true;
+    const r = twoSource(() => (agyOk ? agyHalf() : null));
+    await tick(r, probeBy(() => PASS), day(0));
+    const before = gemini();
+    agyOk = false;
+    expect(await tick(r, probeBy(() => PASS), day(1))).toMatchObject({ ran: true });
+    expect(store.latestModelRolesResolved()).toMatchObject({ resolved_at: day(1), catalog_ok: true }); // not an outage tick
+    expect(gemini().map((t) => t?.adopted)).toEqual(before.map((t) => t?.adopted));
+  });
+});
+
 describe("a shadowing override", () => {
   it("is named when its tier's head moves", async () => {
     const r = roles(); const notes: string[] = [];
