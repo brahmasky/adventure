@@ -19,7 +19,7 @@ export type LlmAttemptOutcome = "ok" | "error" | "unavailable";
  * Bounded classifier for a failed attempt. Never raw provider text — the ledger must not carry
  * bytes that could be untrusted. Derived from OUR OWN bounded provider strings, plus — for the
  * agy leg — a length-capped, whitespace-flattened excerpt of agy's own error text (see
- * `errorExcerpt` in `src/llm/providers/agy-cli.ts`): the excerpt is bounded so substring matching
+ * `bound` in `src/llm/providers/agy-leg.ts`): the excerpt is bounded so substring matching
  * stays safe, but it is not a closed enumeration.
  */
 export type LlmErrorKind =

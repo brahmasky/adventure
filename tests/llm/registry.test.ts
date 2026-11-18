@@ -259,3 +259,17 @@ describe("answerWithChain with media (multimodal ingest, spec 2026-09-29)", () =
     expect(result).toMatchObject({ ok: true, provider: "b" });
   });
 });
+
+describe("answerWithChain audits the structured error_kind", () => {
+  it("a failed result's error_kind wins over text classification", async () => {
+    const sink = recordingSink();
+    await answerWithChain([provider("agy-cli", { ok: false, provider: "agy-cli", error: "invalid model selection", error_kind: "containment" })], { question: "q" }, sink);
+    expect(sink.attempts[0]).toMatchObject({ outcome: "error", error_kind: "containment" });
+  });
+
+  it("without error_kind the text is classified as before", async () => {
+    const sink = recordingSink();
+    await answerWithChain([provider("x", { ok: false, provider: "x", error: "invalid model selection" })], { question: "q" }, sink);
+    expect(sink.attempts[0]).toMatchObject({ error_kind: "model_missing" });
+  });
+});

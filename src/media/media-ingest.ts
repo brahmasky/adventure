@@ -6,6 +6,8 @@ import { classifyLlmError } from "../llm/audit.js";
 import type { ToolAdapterResult } from "../tools/tool-registry.js";
 import { answerWithChain, llmToolAdapter, oneShotAdapter } from "../llm/registry.js";
 import { createAgyCliProvider } from "../llm/providers/agy-cli.js";
+import type { AgyLegDeps } from "../llm/providers/agy-guard.js";
+import { agyLegDeps } from "../llm/providers/agy-selftest.js";
 import type { LlmProvider } from "../llm/types.js";
 import { resolveOmpConfig } from "../omp/omp-config.js";
 import type { RoleChains } from "../omp/model-roles.js";
@@ -274,7 +276,7 @@ export function buildMediaCall(d: MediaCallDeps): MediaIngestDeps["mediaCall"] {
   if (d.kind === "photo") {
     return llmToolAdapter(oneShotAdapter(d.store, resolveOmpConfig(d.env, d.chains), { run_id: d.run_id, role: "reader" }));
   }
-  const chain = d.voiceLeg ? [d.voiceLeg] : voiceChain(d.env);
+  const chain = d.voiceLeg ? [d.voiceLeg] : voiceChain(d.env, agyLegDeps(d.store));
   if (chain.length === 0) return async () => ({ ok: false, error: "no media-capable leg" });
   const audit = d.store.llmAuditSink({ run_id: d.run_id, role: "media_transcribe" });
   return llmToolAdapter({ answer: (req) => answerWithChain(chain, req, audit) });
@@ -290,7 +292,7 @@ const warnedVoiceLists = new Set<string>();
  * other name is dropped with ONE warning per configured list; an empty result is the caller's
  * normal media failure (leg_failed + its reply + a media_ingested row).
  */
-export function voiceChain(env: NodeJS.ProcessEnv): LlmProvider[] {
+export function voiceChain(env: NodeJS.ProcessEnv, agy: AgyLegDeps): LlmProvider[] {
   const timeoutMs = resolveMediaLegTimeoutMs(env);
   const names = resolveMediaProviders(env).split(",").map((n) => n.trim()).filter(Boolean);
   const dropped = names.filter((n) => n !== "agy-cli");
@@ -300,5 +302,5 @@ export function voiceChain(env: NodeJS.ProcessEnv): LlmProvider[] {
     const why = dropped.map((n) => `${n} (${RETIRED_VOICE_PROVIDERS.has(n) ? "retired" : "unknown"})`).join(", ");
     console.warn(`[media-ingest] HOUGE_LLM_MEDIA_PROVIDERS: dropped ${why}; only agy-cli transcribes voice`);
   }
-  return names.filter((n) => n === "agy-cli").slice(0, 1).map(() => createAgyCliProvider({ timeoutMs }));
+  return names.filter((n) => n === "agy-cli").slice(0, 1).map(() => createAgyCliProvider({ agy, timeoutMs }));
 }

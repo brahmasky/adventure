@@ -1,4 +1,5 @@
 import type { LlmUsage } from "../run/llm-usage.js";
+import type { LlmErrorKind } from "./audit.js";
 import type { OmpCheckFailure } from "../omp/omp-version.js";
 
 /** Multimodal ingest (spec 2026-09-29): a file under the media temp dir, handed to a media-capable leg. */
@@ -25,7 +26,7 @@ export interface LlmRequest {
 
 export type LlmResult =
   | { ok: true; provider: string; model: string; answer: string; usage?: LlmUsage; family_collapse?: boolean }
-  | { ok: false; provider: string; error: string; unavailable?: boolean; omp_check?: OmpCheckFailure; aborted?: true };
+  | { ok: false; provider: string; error: string; /** The leg's own structured verdict; audited in place of classifying `error`. */ error_kind?: LlmErrorKind; unavailable?: boolean; omp_check?: OmpCheckFailure; aborted?: true };
 
 export interface LlmProvider {
   name: string;

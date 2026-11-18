@@ -4,6 +4,7 @@ import path from "node:path";
 import { daemonTmpRoot } from "../../src/run/daemon-tmp.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildMediaCall, voiceChain } from "../../src/media/media-ingest.js";
+import { agyLegDeps } from "../../src/llm/providers/agy-selftest.js";
 import { RunStore } from "../../src/run/run-store.js";
 import type { LlmProvider } from "../../src/llm/types.js";
 import { FAKE_OMP_BIN, pinOmpEnv } from "../helpers/omp-env.js";
@@ -106,8 +107,8 @@ describe("buildMediaCall — which leg reads a photo and which hears a voice not
   it("never throws on a stale voice list: pi (retired) and unknown names are dropped with ONE warning; agy-cli still serves", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     process.env.HOUGE_LLM_MEDIA_PROVIDERS = "pi,agy-cli,whisper";
-    expect(voiceChain(process.env).map((p) => p.name)).toEqual(["agy-cli"]);
-    expect(voiceChain(process.env).map((p) => p.name)).toEqual(["agy-cli"]);
+    expect(voiceChain(process.env, agyLegDeps(store)).map((p) => p.name)).toEqual(["agy-cli"]);
+    expect(voiceChain(process.env, agyLegDeps(store)).map((p) => p.name)).toEqual(["agy-cli"]);
     const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("HOUGE_LLM_MEDIA_PROVIDERS"));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("pi (retired)");

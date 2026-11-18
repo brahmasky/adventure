@@ -94,7 +94,7 @@ export async function answerWithChain(
           latency_ms,
           attempt_group,
           leg_index,
-          error_kind: classifyLlmError(result.error)
+          error_kind: result.error_kind ?? classifyLlmError(result.error)
         });
       }
     } catch (error) {
@@ -113,7 +113,7 @@ export async function answerWithChain(
     }
     const tag = result.unavailable ? "unavailable" : "error";
     // A media leg's error text can echo the prompt (a caption) or the temp path; keep the kind only.
-    const detail = req.media ? classifyLlmError(result.error) : result.error;
+    const detail = req.media ? (result.error_kind ?? classifyLlmError(result.error)) : result.error;
     reasons.push(`${result.provider}: ${detail} (${tag})`);
   }
 
