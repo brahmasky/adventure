@@ -13,6 +13,7 @@ import { recordingSink, UNAUDITED_TEST_SINK } from "../helpers/llm-audit.js";
 import { FAKE_OMP_BIN, NO_OMP_BIN, pinOmpEnv } from "../helpers/omp-env.js";
 import { staticRoleChains } from "../../src/omp/model-roles.js";
 import { parseModelChain } from "../../src/omp/model-string.js";
+import { INERT_AGY } from "../helpers/agy-deps.js";
 
 pinOmpEnv();
 
@@ -249,7 +250,7 @@ describe("the reviewer judges what the writer was asked (run_79faefea: it saw on
 
   it("the omp reviewer seat receives the focus and the thread, not just the message", async () => {
     const env = ompEnv({ "*": { text: '{"verdict":"pass"}' } });
-    await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: GO_AHEAD_TASK, diff: "diff --git a/x b/x", env });
+    await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: GO_AHEAD_TASK, diff: "diff --git a/x b/x", env });
     const [call] = ompArgv();
     expect(call?.stdin).toContain("createSrcPhraseChecker matches substrings");
     expect(call?.stdin).toContain("Want me to fix it with self_write_propose?");
@@ -260,7 +261,7 @@ describe("the reviewer judges what the writer was asked (run_79faefea: it saw on
     const stdinFile = join(mkdtempSync(join(tmpdir(), "houge-rev-in-")), "stdin");
     temps.push(join(stdinFile, ".."));
     const bin = capturingBin("codex", codexJsonl('{"verdict":"pass"}'), { stdinFile });
-    await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: GO_AHEAD_TASK, diff: "d", env: { ...NO_OMP, HOUGE_SELFWRITE_REVIEWER: "codex", HOUGE_CODEX_BIN: bin } });
+    await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: GO_AHEAD_TASK, diff: "d", env: { ...NO_OMP, HOUGE_SELFWRITE_REVIEWER: "codex", HOUGE_CODEX_BIN: bin } });
     const stdin = readFileSync(stdinFile, "utf8");
     expect(stdin).toContain("createSrcPhraseChecker matches substrings");
     expect(stdin).toContain("Want me to fix it with self_write_propose?");
@@ -304,20 +305,20 @@ describe("the reviewer's untrusted block is nonce-fenced (a thread cannot forge 
 
 describe("reviewDiff", () => {
   it("defaults to the omp reviewer seat; an unreachable omp is a clean error, never a crash", async () => {
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: NO_OMP });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: NO_OMP });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/omp reviewer unavailable/);
   });
 
   it("I2: an unrunnable omp reviewer reports the structured check to the caller's reporter (omp_unavailable path)", async () => {
     const checks: unknown[] = [];
-    await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: NO_OMP, onOmpCheck: (c) => checks.push(c) });
+    await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: NO_OMP, onOmpCheck: (c) => checks.push(c) });
     expect(checks).toEqual([expect.objectContaining({ kind: "not_runnable" })]);
   });
 
   it("reviewer=claude (stale .env value) falls back to the DEFAULT omp reviewer — the verdict comes from omp", async () => {
     const env = ompEnv({ "*": { text: '{"verdict":"pass","fixes_task":true}' } }, { HOUGE_SELFWRITE_REVIEWER: "claude" });
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "fix it", diff: "the diff", env });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "fix it", diff: "the diff", env });
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.verdict.verdict).toBe("pass");
@@ -327,7 +328,7 @@ describe("reviewDiff", () => {
 
   it("dispatches to the Codex fallback (--json JSONL) when reviewer=codex and returns usage", async () => {
     const bin = fakeBin("codex", codexJsonl('{"verdict":"pass","fixes_task":true}'));
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "fix it",
       diff: "the diff",
       env: { ...NO_OMP, HOUGE_SELFWRITE_REVIEWER: "codex", HOUGE_CODEX_BIN: bin }
@@ -347,22 +348,22 @@ describe("reviewDiff", () => {
   });
 
   it("parses a pass and a reject from the omp seat (a reject is a real answer, not retried)", async () => {
-    const pass = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: 'Looks right.\n{"verdict":"pass","fixes_task":true,"introduces_bugs":false,"scope_creep":false}' } }) });
+    const pass = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: 'Looks right.\n{"verdict":"pass","fixes_task":true,"introduces_bugs":false,"scope_creep":false}' } }) });
     expect(pass.ok && pass.verdict.verdict).toBe("pass");
-    const reject = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: '{"verdict":"reject","reasons":["deletes a test to pass the gate"]}' } }) });
+    const reject = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: '{"verdict":"reject","reasons":["deletes a test to pass the gate"]}' } }) });
     expect(reject.ok && reject.verdict.verdict).toBe("reject");
     expect(ompArgv()).toHaveLength(1); // one leg, no retry
   });
 
   it("maps an unparseable omp answer to a clean error", async () => {
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: "I think it looks fine to me, no JSON here." } }) });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: "I think it looks fine to me, no JSON here." } }) });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toMatch(/unparseable/);
   });
 
   it("runs the reviewer seat TOOL-LESS on the reviewer chain's first string, with the adversarial prompt on stdin (writer≠checker isolation)", async () => {
     const env = ompEnv({ "*": { text: '{"verdict":"pass"}' } });
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "fix the 猴哥 bug", diff: "diff --git a/x b/x", env });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "fix the 猴哥 bug", diff: "diff --git a/x b/x", env });
     expect(result.ok).toBe(true);
     const [call] = ompArgv();
     expect(call?.argv).toEqual(expect.arrayContaining(["--profile", "houge", "--no-tools", "--no-extensions", "--no-session", "--model", "kimi-code/k3"]));
@@ -374,7 +375,7 @@ describe("reviewDiff", () => {
   it("falls through the reviewer chain inside the seat: a dead kimi leg → the claude leg's verdict", async () => {
     const env = ompEnv({ "kimi-code/k3": { exit: 1, stderr: "401 unauthenticated" }, "*": { text: '{"verdict":"pass"}' } });
     const sink = recordingSink();
-    const result = await reviewDiff({ audit: sink, task: "t", diff: "d", env });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: sink, task: "t", diff: "d", env });
     expect(result.ok && result.reviewer).toBe("omp");
     expect(sink.attempts.map((a) => [a.provider, a.outcome])).toEqual([["kimi-code", "error"], ["google-antigravity", "ok"]]);
   });
@@ -382,14 +383,14 @@ describe("reviewDiff", () => {
 
 describe("reviewDiff — H1 fallback chain (unavailable → next backend; a delivered verdict is terminal)", () => {
   it("records the winning backend on a primary success (attribution)", async () => {
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: '{"verdict":"pass","fixes_task":true}' } }) });
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK, task: "t", diff: "d", env: ompEnv({ "*": { text: '{"verdict":"pass","fixes_task":true}' } }) });
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.reviewer).toBe("omp");
   });
 
   it("a fallback REJECT is a delivered verdict (never an error): omp unavailable → codex's reject is returned", async () => {
     const codex = fakeBin("codex", codexJsonl('{"verdict":"reject","reasons":["scope creep"]}'));
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "fix it",
       diff: "the diff",
       env: {
@@ -410,7 +411,7 @@ describe("reviewDiff — H1 fallback chain (unavailable → next backend; a deli
     const codexArgv = join(mkdtempSync(join(tmpdir(), "houge-rev-cap-")), "argv");
     temps.push(codexArgv);
     const codex = capturingBin("codex", codexJsonl('{"verdict":"pass"}'), { argvFile: codexArgv });
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "fix it",
       diff: "the diff",
       env: {
@@ -431,7 +432,7 @@ describe("reviewDiff — H1 fallback chain (unavailable → next backend; a deli
     const codexArgv = join(mkdtempSync(join(tmpdir(), "houge-rev-cap-")), "argv");
     temps.push(codexArgv);
     const codex = capturingBin("codex", codexJsonl('{"verdict":"pass"}'), { argvFile: codexArgv });
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "t",
       diff: "d",
       env: { ...NO_OMP, HOUGE_CODEX_BIN: codex }
@@ -446,7 +447,7 @@ describe("reviewDiff — H1 fallback chain (unavailable → next backend; a deli
 
   it("falls through to an ENABLED codex when omp is unavailable", async () => {
     const codex = fakeBin("codex", codexJsonl('{"verdict":"pass","fixes_task":true}'));
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "fix it",
       diff: "the diff",
       env: {
@@ -460,7 +461,7 @@ describe("reviewDiff — H1 fallback chain (unavailable → next backend; a deli
   });
 
   it("whole chain unavailable → the attempt fails exactly as before, with every backend's detail", async () => {
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "t",
       diff: "d",
       env: {
@@ -479,7 +480,7 @@ describe("reviewDiff — H1 fallback chain (unavailable → next backend; a deli
   it("the chain honors the configured reviewer FIRST (codex configured → omp is the fallback, never reached)", async () => {
     const codex = fakeBin("codex", codexJsonl('{"verdict":"pass"}'));
     const omp = ompEnv({ "*": { text: '{"verdict":"reject","reasons":["should not be reached"]}' } });
-    const result = await reviewDiff({ audit: UNAUDITED_TEST_SINK,
+    const result = await reviewDiff({ agy: INERT_AGY, audit: UNAUDITED_TEST_SINK,
       task: "t",
       diff: "d",
       env: { ...omp, HOUGE_SELFWRITE_REVIEWER: "codex", HOUGE_CODEX_ENABLED: "1", HOUGE_CODEX_BIN: codex }
@@ -499,6 +500,7 @@ describe("reviewDiff — per-leg audit (Task 12 fix 2: the reviewer's own fallba
     const codex = fakeBin("codex", codexJsonl('{"verdict":"pass","fixes_task":true}'));
     const sink = recordingSink();
     const result = await reviewDiff({
+      agy: INERT_AGY,
       audit: sink,
       task: "fix it",
       diff: "the diff",
@@ -520,6 +522,7 @@ describe("reviewDiff — per-leg audit (Task 12 fix 2: the reviewer's own fallba
     const bin = fakeBin("codex", codexJsonl('{"verdict":"pass","fixes_task":true}'));
     const sink = recordingSink();
     const result = await reviewDiff({
+      agy: INERT_AGY,
       audit: sink,
       task: "fix it",
       diff: "the diff",

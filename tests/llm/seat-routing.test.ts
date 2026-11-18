@@ -10,6 +10,7 @@ import { judgeSeat, oneShotAdapter, seatBudgetMs, seatChain, tickSeat } from "..
 import { RunStore } from "../../src/run/run-store.js";
 import { LEG_EXIT_GRACE_MS, OMP_AUDIO_REFUSED, spawnOneShot } from "../../src/llm/providers/omp.js";
 import { FAKE_OMP_BIN, pinOmpEnv } from "../helpers/omp-env.js";
+import { INERT_AGY } from "../helpers/agy-deps.js";
 
 pinOmpEnv();
 
@@ -191,7 +192,7 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
     const cfg = fakeCfg({ "*": { text: "invented transcript" } });
     const seat = oneShotAdapter(store, cfg, { correlation_id: "tick:a", role: "reader" });
     expect(await seat.answer({ question: "q", media: { path: "/tmp/houge-media-x/media.opus", mime: "audio/ogg" } })).toEqual({ ok: false, provider: "omp", error: OMP_AUDIO_REFUSED });
-    expect(await spawnOneShot({ seat: "reader", chain: cfg.media, prompt: "q", files: ["/tmp/x/voice.ogg"], correlationId: "c" }, { cfg, audit: store.llmAuditSink({ correlation_id: "tick:a", role: "reader" }) }))
+    expect(await spawnOneShot({ seat: "reader", chain: cfg.media, prompt: "q", files: ["/tmp/x/voice.ogg"], correlationId: "c" }, { cfg, agy: INERT_AGY, audit: store.llmAuditSink({ correlation_id: "tick:a", role: "reader" }) }))
       .toEqual({ ok: false, provider: "omp", error: OMP_AUDIO_REFUSED });
     expect(existsSync(join(dir, "argv.log"))).toBe(false); // nothing spawned, not even the version check
     expect(store.getLedgerEventsByCorrelation("tick:a")).toEqual([]);

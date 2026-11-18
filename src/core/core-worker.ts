@@ -61,6 +61,7 @@ import { resolveLocalTimeZone, resolveTimeZone } from "../prompt/tz-convert.js";
 import { resolveWebMaxResults } from "../web/registry.js";
 import type { WebResult } from "../web/types.js";
 import { llmToolAdapter, oneShotAdapter, reportOmpCheck, RUNNER_TIMEOUT_BUFFER_MS, seatBudgetMs } from "../llm/registry.js";
+import { agyLegDeps } from "../llm/providers/agy-selftest.js";
 import type { ModelFamily, ModelString } from "../omp/model-string.js";
 import type { LlmResult } from "../llm/types.js";
 import { createLocalProjectWriteAdapter } from "../capabilities/local-project-write-adapter.js";
@@ -1476,6 +1477,7 @@ export class CoreWorker {
           task: reviewTask,
           diff,
           audit: this.runStore.llmAuditSink({ run_id: claim.run_id, role: "reviewer" }),
+          agy: agyLegDeps(this.runStore),
           chains: this.roles.chains(),
           onOmpCheck: (check) => reportOmpCheck(this.runStore, resolveOmpConfig(process.env), check)
         });

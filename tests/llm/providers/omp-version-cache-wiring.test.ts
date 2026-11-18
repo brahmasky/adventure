@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { resolveOmpConfig } from "../../../src/omp/omp-config.js";
 import { setSharedOmpVersionCacheForTest } from "../../../src/omp/omp-version-cache.js";
 import { spawnOneShot } from "../../../src/llm/providers/omp.js";
+import { INERT_AGY } from "../../helpers/agy-deps.js";
 
 const cfg = resolveOmpConfig({ HOUGE_OMP_BIN: "/nonexistent/omp", HOUGE_OMP_SANDBOX: "0" });
 const input = { seat: "ticks" as const, chain: [], prompt: "x", correlationId: "c" };
@@ -17,7 +18,7 @@ describe("one-shot version check goes through the shared cache", () => {
       current: async () => { asked += 1; return { ok: false, kind: "not_runnable", version: null, reason: "omp not runnable: ENOENT" }; },
       lastVersion: () => null, setNewVersionListener: () => {}
     });
-    const r = await spawnOneShot(input, { cfg, audit });
+    const r = await spawnOneShot(input, { cfg, agy: INERT_AGY, audit });
     expect(asked).toBe(1);
     expect(r).toMatchObject({ ok: false, unavailable: true, omp_check: { kind: "not_runnable" } });
   });
@@ -26,7 +27,7 @@ describe("one-shot version check goes through the shared cache", () => {
   it("an injected versionCheck still wins over the cache", async () => {
     let asked = 0;
     setSharedOmpVersionCacheForTest(cfg, { current: async () => { asked += 1; return { ok: true, version: "x" }; }, lastVersion: () => null, setNewVersionListener: () => {} });
-    await spawnOneShot(input, { cfg, audit, versionCheck: () => ({ ok: false, kind: "no_version", version: null, reason: "r" }) });
+    await spawnOneShot(input, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: false, kind: "no_version", version: null, reason: "r" }) });
     expect(asked).toBe(0);
   });
 });

@@ -26,6 +26,15 @@ function sourceFiles(dir: string, acc: string[] = []): string[] {
 }
 const files = sourceFiles(join(process.cwd(), "src"));
 const read = (f: string) => readFileSync(f, "utf8");
+/** The text of the call's argument list: from the `(` at `open` to its matching `)` (parens counted; no string in src's call sites holds one). */
+function argSpan(text: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")" && --depth === 0) return text.slice(open, i + 1);
+  }
+  return text.slice(open);
+}
 
 describe("audit chokepoint coverage (structural, not by convention)", () => {
   it("no onUsage hook survives anywhere in src/", () => {
@@ -39,8 +48,33 @@ describe("audit chokepoint coverage (structural, not by convention)", () => {
   it("the omp one-shot seat audits EVERY leg through a REQUIRED sink (ok, error and shutdown all recorded)", () => {
     const omp = read(join(process.cwd(), "src", "llm", "providers", "omp.ts"));
     expect(omp).toMatch(/audit: LlmAuditSink;/); // required, never `audit?:`
-    expect(omp.match(/deps\.audit\.record\(/g) ?? []).toHaveLength(3);
-    expect(omp).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: "shutdown" \}\)/);
+    expect(omp.match(/deps\.audit\.record\(/g) ?? []).toHaveLength(6); // three in each leg helper
+    const helper = (name: string) => omp.slice(omp.indexOf(`async function ${name}(`), omp.indexOf("\n}\n", omp.indexOf(`async function ${name}(`)));
+    for (const name of ["runOmpLegAudited", "runAgyLegAudited"]) {
+      const body = helper(name);
+      expect(body.match(/deps\.audit\.record\(/g) ?? [], name).toHaveLength(3);
+      expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "ok"/);
+      expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: (?:kind|r\.kind) \}\)/);
+      expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: "shutdown" \}\)/);
+    }
+  });
+
+  // spec 2026-11-18 §3.5: the agy guard is REQUIRED like the sink, so no caller can walk an agy-cli leg without its latch.
+  it("every spawnOneShot( call in src passes agy: inside the call's argument span, and the field is required", () => {
+    expect(read(join(process.cwd(), "src", "llm", "providers", "omp.ts"))).toMatch(/\n  agy: AgyLegDeps & \{ spawn\?: StreamSpawnImpl \};/);
+    const offenders: string[] = [];
+    let sites = 0;
+    for (const f of files) {
+      if (f.endsWith(join("src", "llm", "providers", "omp.ts"))) continue;
+      const text = read(f);
+      for (let i = text.indexOf("spawnOneShot("); i !== -1; i = text.indexOf("spawnOneShot(", i + 1)) {
+        if (text.slice(Math.max(0, i - 40), i).includes("import")) continue;
+        sites += 1;
+        if (!/\bagy:/.test(argSpan(text, i + "spawnOneShot".length))) offenders.push(`${f}@${i}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(sites).toBe(3); // registry, diff-reviewer, telegram-daemon
   });
 
   it("every spawnOneShot( call site builds its sink inline from the store, or forwards the caller's REQUIRED sink explicitly", () => {
@@ -52,7 +86,7 @@ describe("audit chokepoint coverage (structural, not by convention)", () => {
       for (let i = text.indexOf("spawnOneShot("); i !== -1; i = text.indexOf("spawnOneShot(", i + 1)) {
         if (text.slice(Math.max(0, i - 40), i).includes("import")) continue;
         sites += 1;
-        if (!/audit:\s*(?:(?:stampRoutedBy\()?[A-Za-z_.]*llmAuditSink\(|input\.audit\b)/.test(text.slice(i, i + 600))) offenders.push(`${f}@${i}`);
+        if (!/audit:\s*(?:(?:stampRoutedBy\()?[A-Za-z_.]*llmAuditSink\(|input\.audit\b)/.test(argSpan(text, i + "spawnOneShot".length))) offenders.push(`${f}@${i}`);
       }
     }
     expect(offenders).toEqual([]);

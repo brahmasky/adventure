@@ -13,6 +13,7 @@ import { gatewayFixtureCalls, setGatewayFixture } from "../../helpers/gateway-fi
 import { recordingSink } from "../../helpers/llm-audit.js";
 import { maxLoopGap, slowVersionBin } from "../../helpers/event-loop.js";
 import { plantStore } from "../../helpers/planted-store.js";
+import { INERT_AGY } from "../../helpers/agy-deps.js";
 
 const FAKE = new URL("../../fixtures/fake-omp.mjs", import.meta.url).pathname;
 const saved: Record<string, string | undefined> = {};
@@ -39,7 +40,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const cfg = resolveOmpConfig({ HOUGE_OMP_BIN: slowVersionBin(800), HOUGE_OMP_SANDBOX: "0" });
     const seen: unknown[] = [];
     const { gap } = await maxLoopGap(() => spawnOneShot({ seat: "ticks", chain: [], prompt: "x", correlationId: "c" },
-      { cfg, audit: recordingSink(), onVersionCheck: (v) => seen.push(v) }));
+      { cfg, agy: INERT_AGY, audit: recordingSink(), onVersionCheck: (v) => seen.push(v) }));
     expect(seen).toEqual([{ ok: true, version: "18.7.0" }]); // the default check really ran, on the slow binary
     expect(gap).toBeLessThan(400);
   });
@@ -49,7 +50,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const audit = recordingSink();
     const r = await spawnOneShot(
       { seat: "reader", chain: cfg.reader, prompt: "summarise", correlationId: "tick:test:1" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(r).toMatchObject({ ok: true, answer: "digest ok", provider: "google-antigravity" });
     expect(audit.attempts).toHaveLength(1);
@@ -62,7 +63,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "quota"], ["ok", undefined]]);
   });
@@ -75,7 +76,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   ])("a leg that fails with the gateway's %s text calls onGatewayFailure once per leg, kind unchanged", async (_n, errorMessage, kind) => {
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "from kimi" } });
     const audit = recordingSink(); let calls = 0;
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", kind], ["ok", undefined]]);
     expect(calls).toBe(1);
@@ -85,7 +86,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const errorMessage = "ECONNREFUSED: Unable to connect. Is the computer able to access the url?";
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage }, "kimi-code/k3": { text: "", stopReason: "error", errorMessage }, "*": { text: "third leg" } });
     let calls = 0;
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(r).toMatchObject({ ok: true, answer: "third leg" });
     expect(calls).toBe(2);
   });
@@ -93,13 +94,13 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("a provider quota failure never calls onGatewayFailure", async () => {
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "429 usage limit reached" }, "kimi-code/k3": { text: "from kimi" } });
     let calls = 0;
-    await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
+    await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { calls++; } });
     expect(calls).toBe(0);
   });
 
   it("a throwing onGatewayFailure never changes the call's outcome", async () => {
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" }, "kimi-code/k3": { text: "from kimi" } });
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayFailure: () => { throw new Error("boom"); } });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
   });
 
@@ -112,7 +113,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r.ok).toBe(false);
     expect(audit.attempts.map((a) => [a.model, a.error_kind])).toEqual([["gemini-3.8-flash", kind]]);
     expect(argvLog()).toHaveLength(1);
@@ -124,7 +125,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
       "kimi-code/k3": { text: "from kimi" }
     });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.outcome, a.error_kind])).toEqual([["error", "model_missing"], ["ok", undefined]]);
   });
@@ -132,7 +133,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("falls through a model omp refuses at process start (live 18.4.4 stderr: Model \"…\" not found + hint) to the next leg", async () => {
     const cfg = setup({ rpcBadModelAtStart: ["google-antigravity/gemini-3.8-flash"], "kimi-code/k3": { text: "from kimi" } });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "from kimi" });
     expect(audit.attempts.map((a) => [a.model, a.outcome, a.error_kind])).toEqual([["gemini-3.8-flash", "error", "model_missing"], ["k3", "ok", undefined]]);
   });
@@ -146,7 +147,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("keeps the gateway client token out of the leg env (omp reads its profile file) and reports it present", async () => {
     const cfg = setup({ "*": { text: "ok" } });
     const seen: boolean[] = [];
-    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
+    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
     expect(argvLog()[0].envKeys).not.toContain("HOUGE_OMP_GATEWAY_TOKEN"); // task 14: omp reads the token from its profile file
     expect(argvLog()[0].argv).toContain("--config");
     expect(seen).toEqual([false]);
@@ -157,7 +158,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     try {
       const cfg = setup({ "*": { text: "ok" } });
       const audit = recordingSink(); const seen: boolean[] = [];
-      const r = await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
+      const r = await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onGatewayToken: (m) => seen.push(m) });
       expect(r.ok).toBe(false);
       expect(r.ok === false && r.error).toContain("spawn");
       expect(existsSync(join(dir, "argv.log"))).toBe(false); // nothing spawned
@@ -168,7 +169,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
 
   it("runs the one-shot with TMPDIR=<cache>/children — a sibling of the clean rooms, never their parent", async () => {
     const cfg = setup({ "*": { text: "ok" } });
-    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(argvLog()[0].tmpdir).toBe(childTmpRoot());
   });
 
@@ -176,7 +177,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const cfg = setup({ "*": { text: "ok" } });
     process.env.HOUGE_TEST_CANARY_SECRET = "canary-oneshot";
     try {
-      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     } finally { delete process.env.HOUGE_TEST_CANARY_SECRET; }
     const [call] = argvLog();
     expect(call.envKeys).toContain("FAKE_OMP_SCENARIO"); // the passthrough reached it: the log really lists the child's env
@@ -185,7 +186,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
 
   it("delivers the prompt on stdin, never argv, and disables every tool and extension", async () => {
     const cfg = setup({ "*": { text: "ok" } });
-    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "--help me", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "--help me", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     const [call] = argvLog();
     expect(call.stdin).toBe("--help me");
     expect(call.argv).not.toContain("--help me");
@@ -198,7 +199,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const audit = recordingSink();
     await spawnOneShot(
       { seat: "reader", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c", plannerFamily: "kimi" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family_collapse: true });
   });
@@ -212,7 +213,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     await spawnOneShot(
       { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low"),
         prompt: "x", correlationId: "c", plannerFamily: "claude" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["google-antigravity/gemini-3.8-flash"]);
     expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "gemini" });
@@ -229,7 +230,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const r = await spawnOneShot(
       { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low,kimi-code/k3:low"),
         prompt: "x", correlationId: "c", plannerFamily: "claude" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(r).toMatchObject({ ok: true, answer: "from claude" });
     expect(audit.attempts.map((a) => [a.model, a.outcome, a.family_collapse]))
@@ -241,7 +242,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const audit = recordingSink();
     await spawnOneShot(
       { seat: "reader", chain: parseModelChain("kimi-code/k3:low,kimi-code/k3-256k:low"), prompt: "x", correlationId: "c", plannerFamily: "kimi" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(audit.attempts.map((a) => [a.model, a.family_collapse])).toEqual([["k3", true], ["k3-256k", true]]);
   });
@@ -250,7 +251,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const cfg = setup({ "*": { text: "ok" } });
     await spawnOneShot(
       { seat: "chair", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
-      { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5"]);
   });
@@ -261,7 +262,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const audit = recordingSink();
     await spawnOneShot(
       { seat: "reader", chain: parseModelChain("anthropic/claude-opus-5-5:low,google-antigravity/gemini-3.8-flash:low"), prompt: "x", correlationId: "c", plannerFamily: "claude" },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) }
     );
     expect(argvLog().map((c: { argv: string[] }) => c.argv[c.argv.indexOf("--model") + 1])).toEqual(["anthropic/claude-opus-5-5"]);
     expect(audit.attempts[0]).toMatchObject({ outcome: "ok", family: "claude", family_collapse: true });
@@ -270,7 +271,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("refuses every leg when omp cannot report a version", async () => {
     const cfg = setup({ "*": { text: "ok" } });
     const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c" },
-      { cfg, audit: recordingSink(), versionCheck: () => ({ ok: false, kind: "no_version" as const, version: null, reason: "omp --version printed no version" }) });
+      { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: false, kind: "no_version" as const, version: null, reason: "omp --version printed no version" }) });
     expect(r).toMatchObject({ ok: false, unavailable: true });
   });
 
@@ -279,7 +280,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
   it("times out a hung leg and moves on", { timeout: 20_000 }, async () => {
     const cfg = setup({ "google-antigravity/gemini-3.8-flash": { sleepMs: 30_000, text: "late" }, "kimi-code/k3": { text: "on time" } });
     const audit = recordingSink();
-    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", timeoutMs: 2_000 }, { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+    const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", timeoutMs: 2_000 }, { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(r).toMatchObject({ ok: true, answer: "on time" });
     expect(audit.attempts[0]).toMatchObject({ outcome: "error", error_kind: "timeout" });
   });
@@ -294,7 +295,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     setTimeout(() => controller.abort(), 300);
     const t0 = Date.now();
     const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(Date.now() - t0).toBeLessThan(300 + LEG_EXIT_GRACE_MS + 1_500);
     expect(r).toMatchObject({ ok: false, aborted: true });
     expect(audit.attempts).toHaveLength(1);
@@ -309,7 +310,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
       const controller = new AbortController();
       setTimeout(() => controller.abort(), 300);
       await spawnOneShot({ seat: "reader", chain: cfg.reader.slice(0, 1), prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
-        { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+        { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       await new Promise((res) => setTimeout(res, LEG_EXIT_GRACE_MS + 500));
       const groupKills = kill.mock.calls.filter(([pid]) => typeof pid === "number" && pid < 0);
       expect(groupKills).toHaveLength(1);
@@ -323,7 +324,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const audit = recordingSink();
     let checked = 0;
     const r = await spawnOneShot({ seat: "reader", chain: cfg.reader, prompt: "x", correlationId: "c", signal: AbortSignal.abort() },
-      { cfg, audit, versionCheck: () => { checked += 1; return { ok: true, version: "18.4.4" }; } });
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => { checked += 1; return { ok: true, version: "18.4.4" }; } });
     expect(r).toMatchObject({ ok: false, aborted: true });
     expect(checked).toBe(0);
     expect(audit.attempts).toEqual([]);
@@ -343,7 +344,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const { cfg, pidFile } = lingeringBin(`${ANSWER}\nexit 0`);
     const t0 = Date.now();
     const r = await spawnOneShot({ seat: "ticks", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c", timeoutMs: 5_000 },
-      { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(Date.now() - t0).toBeLessThan(LEG_EXIT_GRACE_MS + 4_000); // the helper lives 30 s
     expect(r).toMatchObject({ ok: true, answer: "ok" });
     const pid = Number(readFileSync(pidFile, "utf8"));
@@ -356,7 +357,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const t0 = Date.now();
     const audit = recordingSink();
     const r = await spawnOneShot({ seat: "ticks", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c", timeoutMs: 2_000 },
-      { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     expect(Date.now() - t0).toBeLessThan(2_000 + LEG_EXIT_GRACE_MS + 3_000); // the leg sleeps 30 s
     expect(r.ok).toBe(false);
     expect(audit.attempts[0]).toMatchObject({ outcome: "error", error_kind: "timeout" });
@@ -371,7 +372,7 @@ describe("omp one-shot seat — every non-planner LLM call in Houge", () => {
     const until = Date.now() + 3_000;
     const started = (async () => { while (!existsSync(pidFile) && Date.now() < until) await new Promise((res) => setTimeout(res, 20)); controller.abort(); })();
     const r = await spawnOneShot({ seat: "ticks", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c", timeoutMs: 10_000, signal: controller.signal },
-      { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
     await started;
     expect(r).toMatchObject({ ok: false, aborted: true });
     await new Promise((res) => setTimeout(res, 100));
@@ -397,7 +398,7 @@ describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
     const audit = recordingSink(); const seen: unknown[] = [];
     try {
       const r = await spawnOneShot({ seat: "ticks", chain: parseModelChain("kimi-code/k3"), prompt: "x", correlationId: "c" },
-        { cfg, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onStoreCheck: (v) => seen.push(v) });
+        { cfg, agy: INERT_AGY, audit, versionCheck: () => ({ ok: true, version: "18.4.4" }), onStoreCheck: (v) => seen.push(v) });
       expect(r).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
       expect(seen).toMatchObject([{ ok: false, reason: "omp_planner_store_has_credentials" }]);
       expect(audit.attempts).toHaveLength(0);
@@ -417,17 +418,17 @@ describe("one-shot seat — planner store check (ADR 0032 D11)", () => {
       const empty = mkdtempSync(join(tmpdir(), "houge-omp-empty-root-"));
       const real = process.env.HOUGE_OMP_ROOT!;
       vi.stubEnv("HOUGE_OMP_ROOT", empty);
-      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       expect(store.listOpenIncidents().map((i) => i.kind)).toEqual(["omp_gateway_token_missing"]);
       vi.stubEnv("HOUGE_OMP_ROOT", real);
-      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks, prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       expect(store.listOpenIncidents()).toEqual([]);
     });
 
     it("a leg that fails on the gateway runs the monitor's forced check; and a down gateway opens omp_gateway_down", async () => {
       const cfg = setup({ "*": { text: "", stopReason: "error", errorMessage: "ECONNREFUSED: Unable to connect. Is the computer able to access the url?" } }); install(cfg);
       setGatewayFixture({ mode: "down" });
-      await spawnOneShot({ seat: "ticks", chain: cfg.ticks.slice(0, 1), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
+      await spawnOneShot({ seat: "ticks", chain: cfg.ticks.slice(0, 1), prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ({ ok: true, version: "18.4.4" }) });
       await vi.waitFor(() => expect(store.listOpenIncidents().map((i) => i.kind)).toContain("omp_gateway_down"));
       expect(gatewayFixtureCalls().some((c) => c.endsWith("/v1/models"))).toBe(true);
     });
@@ -453,7 +454,7 @@ describe("one-shot seat — every spawn is gated (ADR 0032 5.1 m: fresh store ch
     const cfg = setup({ "kimi-code/k3": { text: "fine" } });
     const root = ownRoot();
     await withRoot(root, async () => {
-      const call = () => spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      const call = () => spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ok });
       expect(await call()).toMatchObject({ ok: true });
       plantStore(root, 1);
       expect(await call()).toMatchObject({ ok: false, error: "omp_planner_store_has_credentials" });
@@ -463,7 +464,7 @@ describe("one-shot seat — every spawn is gated (ADR 0032 5.1 m: fresh store ch
   it("outside a test run a set HOUGE_OMP_ROOT refuses the call and spawns nothing", async () => {
     const cfg = setup({ "kimi-code/k3": { text: "must not run" } });
     vi.stubEnv("VITEST", "");
-    const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+    const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ok });
     expect(r).toMatchObject({ ok: false, error: "omp_root_override" });
     expect(existsSync(join(dir, "argv.log"))).toBe(false);
   });
@@ -473,7 +474,7 @@ describe("one-shot seat — every spawn is gated (ADR 0032 5.1 m: fresh store ch
     const cfg = { ...base, logins: "staged" as const };
     const root = ownRoot(); plantStore(root, 2);
     await withRoot(root, async () => {
-      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ok });
       expect(r).toMatchObject({ ok: true });
       expect(readFileSync(join(root, "profiles", "houge", "agent", "models.yml"), "utf8")).toContain("baseUrl:");
     });
@@ -484,7 +485,7 @@ describe("one-shot seat — every spawn is gated (ADR 0032 5.1 m: fresh store ch
     const root = ownRoot(); plantStore(root, 2);
     mkdirSync(join(root, "profiles", "houge", "agent", "models.yml"), { recursive: true }); // a file cannot be renamed over a directory
     await withRoot(root, async () => {
-      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, audit: recordingSink(), versionCheck: () => ok });
+      const r = await spawnOneShot({ seat: "ticks", chain: chain(), prompt: "x", correlationId: "c" }, { cfg, agy: INERT_AGY, audit: recordingSink(), versionCheck: () => ok });
       expect(r).toMatchObject({ ok: false, error: "omp_routing_write_failed" });
       expect(existsSync(join(dir, "argv.log"))).toBe(false);
     });

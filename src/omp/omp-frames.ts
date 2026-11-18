@@ -65,6 +65,9 @@ export function frameErrorText(frame: OmpFrame): string {
 /** Error kinds that move a call to the next model string (spec §8); every other kind is final for that call. */
 export const RETRYABLE_ERROR_KINDS: ReadonlySet<LlmErrorKind> = new Set<LlmErrorKind>(["quota", "auth", "transport", "timeout", "model_missing"]);
 
+/** The one-shot walk's set (spec 2026-11-18 §3.5): the retryable kinds plus `containment` (an agy leg has no side effect to protect). The planner's set above is unchanged. */
+export const ONESHOT_WALK_KINDS: ReadonlySet<LlmErrorKind> = new Set<LlmErrorKind>([...RETRYABLE_ERROR_KINDS, "containment"]);
+
 /**
  * turn.retry's predicate (spec R4 §4.2), shared by PlannerSupervisor.mayRetry and the entry's rule: a retryable kind, or
  * `other` once, on a routed turn, while no tool has run (a failure after a side effect is never re-spent on another model).

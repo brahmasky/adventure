@@ -3,7 +3,7 @@ import { execFileAsync } from "../run/exec-file-async.js";
 import { resolveCodexBin, resolveCodexEnabled, resolveCodexTimeoutMs } from "./coding-agent.js";
 import { normalizeCodexUsage, type LlmUsage } from "../run/llm-usage.js";
 import { classifyLlmError, type LlmAttemptOutcome, type LlmAuditSink, type LlmErrorKind } from "../llm/audit.js";
-import { spawnOneShot } from "../llm/providers/omp.js";
+import { spawnOneShot, type OneShotDeps } from "../llm/providers/omp.js";
 import { resolveOmpConfig } from "../omp/omp-config.js";
 import type { OmpCheckResult } from "../omp/omp-version.js";
 import { familyOf, formatModelString } from "../omp/model-string.js";
@@ -164,6 +164,8 @@ export interface ReviewDiffInput {
    * actually tried, recorded here at the point of attempt, in order.
    */
   audit: LlmAuditSink;
+  /** Required, beside `audit`: the agy guard for an agy-cli reviewer leg (`/models set reviewer gemini` can add one). */
+  agy: OneShotDeps["agy"];
   /** A refused omp version check (no leg ran): the caller opens the incident (reportOmpCheck). */
   onOmpCheck?: (check: OmpCheckResult) => void;
   /** The worker's resolved chains (`roles.chains()`); absent = the static role lists. */
@@ -323,7 +325,7 @@ async function reviewViaOmp(input: ReviewDiffInput, env: NodeJS.ProcessEnv): Pro
   const cfg = resolveOmpConfig(env, input.chains);
   const r = await spawnOneShot(
     { seat: "reviewer", chain: cfg.reviewer, prompt: buildReviewPrompt(input.task, input.diff), correlationId: `review:${randomUUID()}` },
-    { cfg, audit: input.audit, ...(input.onOmpCheck ? { onVersionCheck: input.onOmpCheck } : {}) }
+    { cfg, audit: input.audit, agy: input.agy, ...(input.onOmpCheck ? { onVersionCheck: input.onOmpCheck } : {}) }
   );
   if (!r.ok) return { ok: false, error: `omp reviewer unavailable: ${r.error}` };
   const verdict = parseVerdict(r.answer);

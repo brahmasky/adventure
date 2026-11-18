@@ -51,6 +51,7 @@ import { resolveGrowEnabled } from "../grow/flags.js";
 import { EXEMPLAR_NAME, legacySkillsDir, migrateLegacySkills, seedExemplars } from "../grow/seed.js";
 import { GROW_CLAIM_STALE_MS, runGrowTick } from "../grow/tick.js";
 import { spawnOneShot } from "../llm/providers/omp.js";
+import { agyLegDeps } from "../llm/providers/agy-selftest.js";
 import { turnTrustFinal } from "../decisions/trust.js";
 import { BACKUP_DIR_NAME, resolveBackupEnabled, runDbBackupTick } from "../run/db-backup.js";
 import type { LlmCallRole, ReloadMarker, RunStore } from "../run/run-store.js";
@@ -489,7 +490,7 @@ export async function runGrowTickSafe(options: RunTelegramDaemonOptions, worker:
     const cfg = (): ReturnType<typeof resolveOmpConfig> => resolveOmpConfig(process.env, worker.modelRoles().chains());
     await runGrowTick({ store: options.store, svc, env: process.env, now, signal: options.stopSignal,
       chain: () => worker.modelRoles().candidates("grow_review"),
-      spawn: async (input) => spawnOneShot({ ...input, deadlineAt: Date.parse(now) + GROW_CLAIM_STALE_MS - GROW_REVIEW_MARGIN_MS }, { cfg: cfg(), audit: options.store.llmAuditSink({ correlation_id: input.correlationId, role: "grow_review" }) }),
+      spawn: async (input) => spawnOneShot({ ...input, deadlineAt: Date.parse(now) + GROW_CLAIM_STALE_MS - GROW_REVIEW_MARGIN_MS }, { cfg: cfg(), audit: options.store.llmAuditSink({ correlation_id: input.correlationId, role: "grow_review" }), agy: agyLegDeps(options.store) }),
       exemplar: async () => (await svc.zone.readHead(EXEMPLAR_NAME)) ?? "", settled: (id) => turnTrustFinal(options.store, id) !== null });
   } catch (error) { console.error(`[telegram-daemon] grow tick failed: ${errorCode(error)}`); }
   await growBundleStep(options, worker, now);

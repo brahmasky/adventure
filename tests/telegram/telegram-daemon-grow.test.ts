@@ -2,6 +2,9 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelString } from "../../src/omp/model-string.js";
+import { parseModelChain } from "../../src/omp/model-string.js";
+import type { OneShotDeps, OneShotInput } from "../../src/llm/providers/omp.js";
+import { AGY_BREACH, latchAgy } from "../../src/llm/providers/agy-guard.js";
 
 const tick = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("../../src/grow/tick.js", async (orig) => ({ ...(await orig<typeof import("../../src/grow/tick.js")>()), runGrowTick: tick.run }));
@@ -122,6 +125,26 @@ describe("runGrowTickSafe", () => {
     const passed = oneShot.spawn.mock.calls[0]![0] as { deadlineAt: number };
     expect(passed.deadlineAt).toBeLessThan(Date.parse(NOW) + GROW_CLAIM_STALE_MS);   // the stale release can never free a row mid-review
     expect(passed.deadlineAt).toBeGreaterThan(Date.parse(NOW));
+  });
+
+  // spec 2026-11-18 §3.5: grow_review may hold an agy-cli leg; the closure passes the store's agy guard, so the walk reaches it
+  // (here latched: the real walk skips it before any spawn, unaudited, and says unavailable).
+  it("the spawn closure passes the store-bound agy guard, and the real walk reaches the agy leg through it", async () => {
+    const s = await growSetup();
+    oneShot.spawn.mockResolvedValue({ ok: true, provider: "omp", answer: "x" });
+    await runGrowTickSafe(opts(s, mkTmp()), fakeWorker(s), NOW);
+    const deps = tick.run.mock.calls[0]![0] as { spawn(i: unknown): Promise<unknown> };
+    await deps.spawn({ correlationId: "grow_review:7:1:t", seat: "grow_review", chain: [], prompt: "p" });
+    const [input, oneShotDeps] = oneShot.spawn.mock.calls[0]! as [OneShotInput, OneShotDeps];
+    expect(typeof oneShotDeps.agy.latched).toBe("function");
+    latchAgy(s.store, AGY_BREACH, "houge-text", {});
+    expect(oneShotDeps.agy.latched()).toBe(true); // bound to this store
+    const real = (await vi.importActual<typeof import("../../src/llm/providers/omp.js")>("../../src/llm/providers/omp.js")).spawnOneShot;
+    const audit = { attempts: [] as unknown[], record(a: unknown) { this.attempts.push(a); } };
+    // NOW is a fixed past instant, so the closure's deadline has passed: give the real walk a live one.
+    const r = await real({ ...input, deadlineAt: Date.now() + 60_000, chain: parseModelChain("agy-cli/gemini-4-argon:high") }, { ...oneShotDeps, audit });
+    expect(r).toMatchObject({ ok: false, unavailable: true, error: "all grow_review legs failed — agy-cli/gemini-4-argon:high: containment" });
+    expect(audit.attempts).toEqual([]);
   });
 
   it("still runs the bundle step when the tick rejects: a failing bundle opens the incident, a good one is written", async () => {

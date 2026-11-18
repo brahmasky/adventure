@@ -1,6 +1,7 @@
 import { reportStoreVerdict } from "../omp/omp-gateway-health.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { OMP_AUDIO_REFUSED, spawnOneShot, type OneShotDeps } from "./providers/omp.js";
+import { agyLegDeps } from "./providers/agy-selftest.js";
 import type { OmpCheckResult } from "../omp/omp-version.js";
 import { resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
 import type { ModelFamily, ModelString } from "../omp/model-string.js";
@@ -186,6 +187,10 @@ export interface OneShotAdapterOptions {
   routed_by?: string;
   /** Tests only: bypass the `omp --version` spawn. */
   versionCheck?: OneShotDeps["versionCheck"];
+  /** Providers the walk drops before it starts (the quarantine: `agy-cli` never reads Gmail or google_api output). */
+  excludeProviders?: readonly string[];
+  /** Tests only: the agy guard and spawn; default {@link agyLegDeps} bound to the store. */
+  agy?: OneShotDeps["agy"];
 }
 
 /** Every attempt the sink records carries `routed_by` when one is given (stage B §4); otherwise the sink is unchanged. */
@@ -212,11 +217,12 @@ export function oneShotAdapter(
           seat: scope.role, chain, prompt: req.system ? `${req.system}\n\n${req.question}` : req.question,
           files: req.media ? [req.media.path] : [], correlationId: `${base}:${scope.role}:${randomUUID()}`,
           ...(plannerFamily !== undefined ? { plannerFamily } : {}), ...(req.signal ? { signal: req.signal } : {}),
-          ...(opts.deadlineMs !== undefined ? { deadlineAt: Date.now() + opts.deadlineMs } : {})
+          ...(opts.deadlineMs !== undefined ? { deadlineAt: Date.now() + opts.deadlineMs } : {}),
+          ...(opts.excludeProviders ? { excludeProviders: opts.excludeProviders } : {})
         },
         {
           cfg, audit: stampRoutedBy(store.llmAuditSink(scope), opts.routed_by), onVersionCheck: (check) => reportOmpCheck(store, cfg, check), onStoreCheck: (v) => reportStoreVerdict(store, v),
-          ...(opts.versionCheck ? { versionCheck: opts.versionCheck } : {})
+          agy: opts.agy ?? agyLegDeps(store), ...(opts.versionCheck ? { versionCheck: opts.versionCheck } : {})
         }
       );
       return r;

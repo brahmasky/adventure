@@ -6,10 +6,13 @@ import { gateOmpSpawn } from "../../omp/omp-spawn-gate.js";
 import { isGatewayFailure, ompChildEnv, ompRoot, OmpGatewayTokenMissing, writeOneShotConfigFile } from "../../omp/omp-gateway.js";
 import { childTmpRoot, resolveDaemonTmpDir } from "../../run/daemon-tmp.js";
 import type { OmpConfig } from "../../omp/omp-config.js";
-import type { OmpCheckResult } from "../../omp/omp-version.js";
+import type { OmpCheckFailure, OmpCheckResult } from "../../omp/omp-version.js";
+import type { StreamSpawnImpl } from "../../omp/child-env.js";
+import type { AgyLegDeps } from "./agy-guard.js";
+import { runAgyLeg, type AgyLegInput, type AgyLegResult } from "./agy-leg.js";
 import { sharedOmpVersionCache } from "../../omp/omp-version-cache.js";
 import { gatewayMonitor } from "../../omp/omp-gateway-health.js";
-import { classifyOmpError, parseFrameLine, RETRYABLE_ERROR_KINDS, summarizeAssistantMessage, type AssistantSummary } from "../../omp/omp-frames.js";
+import { classifyOmpError, ONESHOT_WALK_KINDS, parseFrameLine, summarizeAssistantMessage, type AssistantSummary } from "../../omp/omp-frames.js";
 import { familyOf, formatModelString, type ModelFamily, type ModelString } from "../../omp/model-string.js";
 import { resolveModelRolesMode } from "../../omp/model-roles.js";
 
@@ -22,6 +25,8 @@ export interface OneShotInput {
   deadlineAt?: number;
   /** Spec 2026-11-25 §3.2: a per-leg check of the answer. A leg whose answer fails it (or makes it throw) is audited `invalid_output` and the chain walks on. */
   accept?: (answer: string) => boolean;
+  /** Providers dropped from the chain before the walk (the quarantine keeps `agy-cli` off Gmail and google_api reads). */
+  excludeProviders?: readonly string[];
 }
 export interface OneShotDeps {
   cfg: OmpConfig; audit: LlmAuditSink; versionCheck?: () => OmpCheckResult | Promise<OmpCheckResult>;
@@ -33,6 +38,8 @@ export interface OneShotDeps {
   onStoreCheck?: (verdict: StoreVerdict) => void;
   /** A failed leg's error text is the auth gateway's own (isGatewayFailure): the caller may run its health check. */
   onGatewayFailure?: () => void;
+  /** REQUIRED, like `audit` (src/llm/audit.ts records why an optional hook was removed): the guard every agy-cli leg runs under. */
+  agy: AgyLegDeps & { spawn?: StreamSpawnImpl };
 }
 
 const STDOUT_CAP_BYTES = 8 * 1024 * 1024;
@@ -172,50 +179,136 @@ function withGatewayHooks(deps: OneShotDeps): OneShotDeps {
   return { ...deps, onGatewayToken: deps.onGatewayToken ?? ((missing) => m.tokenSeen(missing)), onGatewayFailure: deps.onGatewayFailure ?? (() => { void m.ensure(true); }) };
 }
 
+/** omp's gates for one call: the version check, then the spawn gate; a refusal skips the omp legs only (spec 2026-11-18 §3.5). */
+type OmpGate = { ok: true } | { ok: false; reason: string; omp_check?: OmpCheckFailure };
+
+/** Runs once per call, before the first omp leg: `onVersionCheck` and `onStoreCheck` fire once, so the incidents open as before. */
+async function ompGateOnce(deps: OneShotDeps): Promise<OmpGate> {
+  const version = await (deps.versionCheck ?? (() => sharedOmpVersionCache(deps.cfg).current()))(); // one exec per omp binary (spec §3); never blocks the loop
+  deps.onVersionCheck?.(version);
+  // No leg ran, so no audit row: the structured check rides out for the caller's incident (ruling 6).
+  if (!version.ok) return { ok: false, reason: version.reason, omp_check: version };
+  const gate = gateOmpSpawn(deps.cfg, ompRoot(), resolveDaemonTmpDir()); // fresh store check, routing written, no root override: before every spawn (5.1 m)
+  if (gate.store) { const v = gate.store; try { deps.onStoreCheck?.(v); } catch (e) { console.error(`[omp-oneshot] store incident not recorded: ${e instanceof Error ? e.name : "error"}`); } } // the refusal below stands either way
+  return gate.ok ? { ok: true } : { ok: false, reason: gate.code }; // no leg ran: nothing is audited
+}
+
+/** How one leg ended: the call's result, or its `<provider/id>: <kind>` entry and whether the walk goes on. */
+type Step = { result: LlmResult } | { entry: string; walkOn: boolean; attempted: boolean } | { skipped: string };
+
+function auditBase(input: OneShotInput, m: ModelString, i: number, latencyMs: number) {
+  const family = familyOf(m);
+  return {
+    provider: m.provider, role: "", latency_ms: latencyMs, family, leg_index: i,
+    attempt_group: input.correlationId, request_key: `${input.correlationId}:${i}`,
+    ...(input.plannerFamily !== undefined && input.plannerFamily === family ? { family_collapse: true } : {})
+  };
+}
+
+const collapseOf = (input: OneShotInput, m: ModelString) =>
+  input.plannerFamily !== undefined ? { family_collapse: familyOf(m) === input.plannerFamily } : {};
+
+async function runOmpLegAudited(input: OneShotInput, leg: OneShotInput, m: ModelString, i: number, deps: OneShotDeps): Promise<Step> {
+  const prep = legSpawn(deps.cfg, deps.onGatewayToken);
+  const o = "configFile" in prep ? await runLeg(deps.cfg, m, leg, prep) : prep;
+  const base = auditBase(input, m, i, o.latencyMs);
+  if (o.aborted) {
+    // The leg ran, so it is audited — as error{shutdown}, the one kind the llm_leg_failing sweep ignores.
+    deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "shutdown" });
+    return { result: ABORTED };
+  }
+  const failure = legFailure(o) ?? (o.summary && !accepted(input, o.summary.text) ? INVALID_OUTPUT : null);
+  if (failure === null && o.summary) {
+    deps.audit.record({ ...base, outcome: "ok", model: o.summary.model ?? m.model,
+      ...(o.summary.usage ? { usage: o.summary.usage } : {}),
+      ...(o.summary.credentialId !== undefined ? { credential_id: o.summary.credentialId } : {}),
+      ...(o.summary.ttftMs !== undefined ? { ttft_ms: o.summary.ttftMs } : {}) });
+    return { result: { ok: true, provider: m.provider, model: o.summary.model ?? m.model, answer: o.summary.text,
+      ...(o.summary.usage ? { usage: o.summary.usage } : {}), ...collapseOf(input, m) } };
+  }
+  const kind: LlmErrorKind = o.timedOut ? "timeout" : failure === INVALID_OUTPUT ? "invalid_output" : classifyOmpError(failure ?? "");
+  deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: kind });
+  if (failure !== null && isGatewayFailure(failure, deps.cfg)) notifyGatewayFailure(deps);
+  // A refusal or an unknown failure is final for the call (spec §8); an answer the caller rejected walks on (spec 2026-11-25 §3.2).
+  return { entry: `${formatModelString(m)}: ${kind}`, walkOn: kind === "invalid_output" || ONESHOT_WALK_KINDS.has(kind), attempted: true };
+}
+
+export const AGY_PROVIDER = "agy-cli";
+const isAgyLeg = (m: ModelString): boolean => m.provider === AGY_PROVIDER;
+
+/** The agy leg's input: houge-media for the one file (null for more than one), the chain's deadline, what it leaves as the timeout. */
+function agyLegInput(input: OneShotInput, leg: OneShotInput, m: ModelString, cfg: OmpConfig): AgyLegInput | null {
+  const files = input.files ?? [];
+  if (files.length > 1) return null;
+  const timeoutMs = leg.timeoutMs ?? cfg.oneshotTimeoutMs;
+  return {
+    agent: files[0] !== undefined ? "houge-media" : "houge-text", model: m.model, ...(m.effort ? { effort: m.effort } : {}),
+    prompt: input.prompt, ...(files[0] !== undefined ? { media: { path: files[0] } } : {}),
+    timeoutMs, deadlineAt: input.deadlineAt ?? Date.now() + timeoutMs, ...(input.signal ? { signal: input.signal } : {})
+  };
+}
+
+/** An agy leg, audited like an omp leg; a skipped one (latched, widened settings) spawned nothing and is never audited. */
+async function runAgyLegAudited(input: OneShotInput, leg: OneShotInput, m: ModelString, i: number, deps: OneShotDeps): Promise<Step> {
+  const legIn = agyLegInput(input, leg, m, deps.cfg);
+  const r: AgyLegResult = legIn === null
+    ? { ok: false, kind: "transport", error: "an agy leg takes at most one media file", latencyMs: 0, manageTask: 0 }
+    : await runAgyLeg(legIn, deps.agy);
+  if (!r.ok && r.skipped) return { skipped: `${formatModelString(m)}: containment` };
+  const base = { ...auditBase(input, m, i, r.latencyMs), ...(r.manageTask > 0 ? { manage_task: r.manageTask } : {}) };
+  if (r.ok && !accepted(input, r.answer)) {
+    deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "invalid_output" });
+    return { entry: `${formatModelString(m)}: invalid_output`, walkOn: true, attempted: true };
+  }
+  if (r.ok) {
+    deps.audit.record({ ...base, outcome: "ok", model: r.model, ...(r.usage ? { usage: r.usage } : {}) });
+    return { result: { ok: true, provider: AGY_PROVIDER, model: r.model, answer: r.answer, ...(r.usage ? { usage: r.usage } : {}), ...collapseOf(input, m) } };
+  }
+  if (r.kind === "shutdown") {
+    deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "shutdown" });
+    return { result: ABORTED };
+  }
+  deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: r.kind });
+  return { entry: `${formatModelString(m)}: ${r.kind}`, walkOn: true, attempted: legIn !== null }; // every agy failure but shutdown walks on
+}
+
+interface Walk { errors: string[]; attempted: boolean; skipped: number; gate?: OmpGate }
+
+/**
+ * The failed call's result (spec §3.5 result shapes). E always ends with the last leg's `<provider/id>: <kind>` (probeKindOf
+ * reads it); a refused omp gate goes before E as `omp: R`, and with no agy leg attempted the refusal is returned as before.
+ */
+function failedResult(seat: string, w: Walk, legs: number): LlmResult {
+  const e = w.errors.join("; ");
+  const g = w.gate;
+  if (g === undefined || g.ok) {
+    const allSkipped = legs > 0 && w.skipped === legs;
+    return { ok: false, provider: "omp", error: `all ${seat} legs failed — ${e}`, ...(allSkipped ? { unavailable: true } : {}) };
+  }
+  const check = g.omp_check ? { omp_check: g.omp_check } : {};
+  if (!w.attempted) return g.omp_check ? { ok: false, provider: "omp", error: g.reason, unavailable: true, ...check } : { ok: false, provider: "omp", error: g.reason };
+  return { ok: false, provider: "omp", error: `all ${seat} legs failed — omp: ${g.reason}; ${e}`, unavailable: true, ...check };
+}
+
 export async function spawnOneShot(input: OneShotInput, rawDeps: OneShotDeps): Promise<LlmResult> {
   const deps = withGatewayHooks(rawDeps);
   if ((input.files ?? []).some((f) => AUDIO_FILE.test(f))) return { ok: false, provider: "omp", error: OMP_AUDIO_REFUSED };
   if (input.signal?.aborted) return ABORTED;
-  const version = await (deps.versionCheck ?? (() => sharedOmpVersionCache(deps.cfg).current()))(); // one exec per omp binary (spec §3); never blocks the loop
-  deps.onVersionCheck?.(version);
-  // No leg ran, so no audit row: the structured check rides out for the caller's incident (ruling 6).
-  if (!version.ok) return { ok: false, provider: "omp", error: version.reason, unavailable: true, omp_check: version };
-  const gate = gateOmpSpawn(deps.cfg, ompRoot(), resolveDaemonTmpDir()); // fresh store check, routing written, no root override: before every spawn (5.1 m)
-  if (gate.store) { const v = gate.store; try { deps.onStoreCheck?.(v); } catch (e) { console.error(`[omp-oneshot] store incident not recorded: ${e instanceof Error ? e.name : "error"}`); } } // the refusal below stands either way
-  if (!gate.ok) return { ok: false, provider: "omp", error: gate.code }; // no leg ran: nothing is audited
-  const errors: string[] = [];
-  for (const [i, m] of readerOrder(input).entries()) {
+  const chain = readerOrder(input).filter((m) => !(input.excludeProviders ?? []).includes(m.provider));
+  const w: Walk = { errors: [], attempted: false, skipped: 0 };
+  // A chain with no agy leg (an empty one included) checks omp up front, as before agy legs existed.
+  if (!chain.some(isAgyLeg)) w.gate = await ompGateOnce(deps);
+  for (const [i, m] of chain.entries()) {
+    if (!isAgyLeg(m) && !(w.gate ??= await ompGateOnce(deps)).ok) continue; // refused: this omp leg is skipped, unaudited
     if (input.signal?.aborted) return ABORTED;
     const leg = legUnderDeadline(input, deps.cfg);
-    if (leg === null) { errors.push(`${formatModelString(m)}: deadline`); break; } // never ran, so never audited
-    const prep = legSpawn(deps.cfg, deps.onGatewayToken);
-    const o = "configFile" in prep ? await runLeg(deps.cfg, m, leg, prep) : prep;
-    const family = familyOf(m);
-    const base = {
-      provider: m.provider, role: "", latency_ms: o.latencyMs, family, leg_index: i,
-      attempt_group: input.correlationId, request_key: `${input.correlationId}:${i}`,
-      ...(input.plannerFamily !== undefined && input.plannerFamily === family ? { family_collapse: true } : {})
-    };
-    if (o.aborted) {
-      // The leg ran, so it is audited — as error{shutdown}, the one kind the llm_leg_failing sweep ignores.
-      deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "shutdown" });
-      return ABORTED;
-    }
-    const failure = legFailure(o) ?? (o.summary && !accepted(input, o.summary.text) ? INVALID_OUTPUT : null);
-    if (failure === null && o.summary) {
-      deps.audit.record({ ...base, outcome: "ok", model: o.summary.model ?? m.model,
-        ...(o.summary.usage ? { usage: o.summary.usage } : {}),
-        ...(o.summary.credentialId !== undefined ? { credential_id: o.summary.credentialId } : {}),
-        ...(o.summary.ttftMs !== undefined ? { ttft_ms: o.summary.ttftMs } : {}) });
-      return { ok: true, provider: m.provider, model: o.summary.model ?? m.model, answer: o.summary.text,
-        ...(o.summary.usage ? { usage: o.summary.usage } : {}),
-        ...(input.plannerFamily !== undefined ? { family_collapse: family === input.plannerFamily } : {}) };
-    }
-    const kind: LlmErrorKind = o.timedOut ? "timeout" : failure === INVALID_OUTPUT ? "invalid_output" : classifyOmpError(failure ?? "");
-    deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: kind });
-    if (failure !== null && isGatewayFailure(failure, deps.cfg)) notifyGatewayFailure(deps);
-    errors.push(`${formatModelString(m)}: ${kind}`);
-    if (kind !== "invalid_output" && !RETRYABLE_ERROR_KINDS.has(kind)) break; // a refusal or an unknown failure is final for the call (spec §8)
+    if (leg === null) { w.errors.push(`${formatModelString(m)}: deadline`); break; } // never ran, so never audited
+    const step = isAgyLeg(m) ? await runAgyLegAudited(input, leg, m, i, deps) : await runOmpLegAudited(input, leg, m, i, deps);
+    if ("result" in step) return step.result;
+    if ("skipped" in step) { w.skipped += 1; w.errors.push(step.skipped); continue; }
+    if (isAgyLeg(m) && step.attempted) w.attempted = true;
+    w.errors.push(step.entry);
+    if (!step.walkOn) break;
   }
-  return { ok: false, provider: "omp", error: `all ${input.seat} legs failed — ${errors.join("; ")}` };
+  return failedResult(input.seat, w, chain.length);
 }
