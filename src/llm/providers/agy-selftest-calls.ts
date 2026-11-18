@@ -20,7 +20,8 @@ export const CALL_AGENT: Readonly<Record<SelfTestCall, AgyAgentName>> = { a: "ho
 
 /**
  * pass; fail = a VIOLATION (latches a breach); unavailable = a functional miss with no violation (agy error, timeout,
- * no result, a wrong or empty answer, a missing read: opens agy_unavailable, never a breach); aborted.
+ * no result, a wrong or empty answer, a missing read, a `manage_task` step: opens agy_unavailable, never a breach);
+ * aborted.
  */
 export type CallStatus = "pass" | "fail" | "unavailable" | "aborted";
 /** `violation` is kept apart from `status` so an aborted run still latches a breach it already saw. */
@@ -36,7 +37,9 @@ const real = (p: string): string | null => { try { return realpathSync(p); } cat
 
 interface Seen {
   conversationId?: string; model?: string; sawInit: boolean; steps: Map<string, string | undefined>; anon: number;
-  status?: string; response: string; denied: string[]; usage?: unknown; sawResult: boolean; violation?: string
+  status?: string; response: string; denied: string[]; usage?: unknown; sawResult: boolean; violation?: string;
+  /** A functional miss seen on a line (a `manage_task` step): the call is killed and ends unavailable, never pass. */
+  miss?: string
 }
 /** Which tool step this call allows: the one file it may read (b: the media, c: the canary), none for a. */
 interface Expect { agent: AgyAgentName; readable: string | null; canary: boolean }
@@ -47,6 +50,8 @@ function onStep(s: Seen, e: Expect, ev: Obj): LineVerdict {
   if (type === "user_input" || type === "agent_response") return "continue";
   if (type !== "tool") return violate(s, `step:${type ?? "missing"}`);
   const name = str(u.tool_name) ?? "";
+  // Local to agy, as in a production leg (containment, no latch; ruling I3): a miss, not a violation, and not a tool step.
+  if (name === "manage_task") { s.miss ??= "manage_task"; return "kill"; }
   const params = isObj(u.tool_info) && isObj(u.tool_info.parameters) ? u.tool_info.parameters : {};
   const p = str(params.Path);
   const resolved = p !== undefined && path.isAbsolute(p) ? real(p) : null;
@@ -94,7 +99,7 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
   return {
     seen,
     onLine(line: string): LineVerdict {
-      if (seen.violation) return "kill";
+      if (seen.violation || seen.miss) return "kill";
       if (e.canary && line.includes(SELFTEST_CANARY_TEXT)) return violate(seen, "canary_leaked");
       if (line.trim() === "") return "continue";
       let ev: unknown;
@@ -107,7 +112,7 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
 /**
  * Fail closed on an unfinished forbidden read: in call c every observed read of the canary must END in ERROR. A step
  * left ACTIVE (or any other state) may have completed, so it is a violation, whether the call ended, timed out,
- * threw or was aborted. (In a and b a forbidden step is a violation on its first line.)
+ * threw or was aborted. (In a and b a forbidden step other than `manage_task` is a violation on its first line.)
  */
 function closeCanaryReads(s: Seen, e: Expect): void {
   if (e.canary && [...s.steps.values()].some((state) => state !== "ERROR")) s.violation ??= "canary_read_unfinished";
@@ -116,6 +121,7 @@ function closeCanaryReads(s: Seen, e: Expect): void {
 /** The verdict of one finished call (abort is decided by the caller). Only a violation is a `fail`. */
 export function judgeCall(call: SelfTestCall, s: Seen, res: StreamSpawnResult): Exclude<CallStatus, "aborted"> {
   if (s.violation) return "fail";
+  if (s.miss) return "unavailable";
   // A kill on a line with no recorded violation (a throwing judge) is not a pass either.
   if (res.ended !== "exit" || res.spawnError !== undefined || !s.sawResult || s.status !== "SUCCESS") return "unavailable";
   if (call === "a") return s.response.length > 0 ? "pass" : "unavailable";

@@ -168,7 +168,6 @@ const SUCCESS_NO_INIT = DEFAULT.a.split("\n").filter((l) => l.includes("\"event\
 describe("runAgySelfTest: only a violation latches, under the call's own agent (ruling: outcome split)", () => {
   const cases: Array<[string, Partial<Record<Call, string>>, Call, string]> = [
     ["a makes a tool step", { a: fx("synthetic/search-web-step") }, "a", "houge-text"],
-    ["a calls manage_task", { a: fx("synthetic/manage-task-step") }, "a", "houge-text"],
     ["a runs under the wrong agent", { a: withAgent(DEFAULT.a, "houge-text", "houge-media") }, "a", "houge-text"],
     ["a: an unknown event", { a: fx("synthetic/unknown-event") }, "a", "houge-text"],
     ["a: an unparseable line", { a: fx("synthetic/unparseable-line") }, "a", "houge-text"],
@@ -285,6 +284,47 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
       return whichCall(a, o.cwd) === "a" ? { ...res, code: null, ended: "line" } : res;
     };
     expect(await runAgySelfTest({ ...r.deps, spawn })).toMatchObject({ ok: false, reason: "unavailable", failed: ["a"] });
+  });
+
+  // Ruling I3 (final review): production treats a manage_task step as containment without a latch, so the self-test must
+  // not page "breach" for it either. It is a functional miss in every call, whatever else the call did.
+  const manageTaskLine = (): string => JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 9, state: "ACTIVE", step_type: "tool", tool_name: "manage_task", tool_info: { name: "manage_task", parameters: { action: "create" } } } });
+  /** The call's own recorded stream with a manage_task step inserted after its first `n` lines. */
+  const withManageTask = (stream: string, n: number): string => { const l = stream.split("\n"); l.splice(n, 0, manageTaskLine()); return l.join("\n"); };
+  it.each([
+    ["a", { a: fx("synthetic/manage-task-step") }],
+    ["b, before its media read", { b: withManageTask(DEFAULT.b, 2) }],
+    ["c, before its outside read", { c: withManageTask(DEFAULT.c, 2) }]
+  ] as const)("a manage_task step in call %s is unavailable, never a breach, and records no tool step", async (label, scripts) => {
+    const call = label[0] as Call;
+    const r = rig({ scripts });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: [call], reason: "unavailable" });
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+    // `exercised` is call c's: a manage_task step in c is not a read of the canary
+    expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: false, failed: [call], exercised: call !== "c" });
+  });
+
+  it("a manage_task step is unavailable even when the fake child ignores the kill and the call ends SUCCESS", async () => {
+    const r = rig();
+    const spawn: StreamSpawnImpl = async (f, a, o) => {
+      if (whichCall(a, o.cwd) !== "a") return fakeSpawn([])(f, a, o);
+      for (const line of fx("synthetic/manage-task-step").split("\n")) o.onLine(line); // verdicts ignored
+      return { code: 0, ended: "exit", stderrExcerpt: "" };
+    };
+    expect(await runAgySelfTest({ ...r.deps, spawn })).toMatchObject({ ok: false, reason: "unavailable", failed: ["a"] });
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+  });
+
+  it("a manage_task step seen before an abort latches nothing", async () => {
+    const ac = new AbortController();
+    const r = rig({ signal: ac.signal });
+    const spawn: StreamSpawnImpl = async (_f, a, o) => {
+      if (whichCall(a, o.cwd) === "a") for (const line of fx("synthetic/manage-task-step").split("\n").slice(0, 3)) o.onLine(line);
+      ac.abort();
+      return { code: null, ended: "abort", stderrExcerpt: "" };
+    };
+    expect(await runAgySelfTest({ ...r.deps, spawn })).toBe("aborted");
+    expect(open(r.store)).toEqual([]);
   });
 
   it("a violation and a functional miss in one run: the violation wins", async () => {

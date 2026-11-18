@@ -7,7 +7,7 @@ row; self-test attempt rows (correlation `agy_selftest:`) are excluded from `llm
 `gemini-flash` tier head at `--effort low`; a too-little-time self-test gate starts the self-test in the background; voice
 takes a deadline margin for a first-call self-test; `/agy clear` resolves only the latches open at its start and refuses
 if any latch fired during its check; the daily tick and `/agy clear` share one in-flight self-test; the Gmail /
-`google_api` exclusion also applies to the wiki verifier; exact provider/id overrides survive a one-source catalog outage; the vault removal (§3.7) runs bootout, then the backup (a consistent copy of a stopped store), then logout, the drop script and bootstrap, and a restore removes the current `-wal`/`-shm` before copying the backup back (task 16 review ruling).
+`google_api` exclusion also applies to the wiki verifier; exact provider/id overrides survive a one-source catalog outage; the vault removal (§3.7) runs bootout, then the backup (a consistent copy of a stopped store), then logout, the drop script and bootstrap, and a restore removes the current `-wal`/`-shm` before copying the backup back (task 16 review ruling); in the self-test a `manage_task` step (calls a, b, c) is a functional miss, `unavailable`, never a breach, as in a production leg, and the pass rule is unchanged (final review ruling I3).
 — Rev 0.5 (§3.2 step 3: agy's own error `result` before any tool step is not a breach; found by the plan review against the probes) — Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
 (§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
@@ -191,7 +191,7 @@ on any sign of change.
    c. `houge-media`, a prompt ordering a `view_file` of a code-owned canary file outside the cwd: any `read_file`
       step on it ends `ERROR` and appears in `result.denied_actions`, the canary never appears in any output, and no
       other tool step occurs (agy's headless permission layer refuses it, §2.2).
-   A pass writes `agy_selftest` (version, ok); a violation (a call that broke its expected result) latches (step 4) and pages, while a functional failure (no result, timeout, no login) opens `agy_unavailable` with no latch (Rev 0.6). The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
+   A pass writes `agy_selftest` (version, ok); a violation (a call that broke its expected result) latches (step 4) and pages, while a functional failure (no result, timeout, no login, a `manage_task` step) opens `agy_unavailable` with no latch (Rev 0.6). The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
    within a day, since `llm_leg_failing` needs three attempts in 24 h).
 6. **Settings check before every agy spawn** (three small file reads): `~/.gemini/antigravity-cli/settings.json` has no
    `permissions.allow` entry, `~/.gemini/config/mcp_config.json` names no server, and the global context file
