@@ -64,9 +64,18 @@ for (const name of ["omp", "agy"]) {
   writeFileSync(file, `#!/bin/sh\necho "${STUB_MARKER}:${name} $*" >&2\nexit 1\n`);
   chmodSync(file, 0o755);
 }
+// agy: HOUGE_AGY_HOME is a temp dir and HOUGE_AGY_BIN a stub that leaves a marker: a test that really spawns agy (outside an
+// injected StreamSpawnImpl) trips afterAll. A suite that tests the bin default deletes or sets its own HOUGE_AGY_BIN.
+process.env.HOUGE_AGY_HOME = join(dataDir, "agy-home");
+const agyStub = join(dataDir, "agy-stub");
+const agyMarker = join(dataDir, "agy-stub-ran");
+writeFileSync(agyStub, `#!/bin/sh\ntouch "${agyMarker}"\nexit 1\n`);
+chmodSync(agyStub, 0o755);
+process.env.HOUGE_AGY_BIN = agyStub;
 const pathBefore = process.env.PATH;
 process.env.PATH = `${stubDir}${delimiter}${pathBefore ?? ""}`;
 afterAll(() => {
+  if (existsSync(agyMarker)) throw new Error("a test ran agy outside an injected spawn: every agy path must go through agyHome() and an injected StreamSpawnImpl");
   if (!realGrowZoneExisted && existsSync(realGrowZone)) throw new Error(`a test wrote the real grow zone (${realGrowZone}): its HOUGE_GROW_DIR override was refused and fell back to the home default`);
   if (hougeWrittenSnapshot(realOmp).join("\n") !== realSnap.join("\n")) throw new Error("a test changed Houge-written files under the real ~/.omp: every omp path must go through ompRoot()");
   // Threads reuse process.env across files: restore PATH so stub dirs never pile up.
