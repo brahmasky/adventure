@@ -259,7 +259,11 @@ export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Pr
   if (!down && version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
   if (!affordable(d, deadlineAt)) {
     // Too little time for this leg: start the run for the next one (its own budget; the leg's signal never reaches it).
-    if (!st.inflight) void startRun(backgroundDeps(d), st, key);
+    if (!st.inflight) {
+      startRun(backgroundDeps(d), st, key).catch((e: unknown) => {
+        console.warn(`[agy-selftest] background self-test failed: ${e instanceof Error ? e.message : String(e)}`);
+      });
+    }
     return "unavailable";
   }
   if (st.inflight) return toGate(await untilAbort(st.inflight, d.signal), d.signal, false);

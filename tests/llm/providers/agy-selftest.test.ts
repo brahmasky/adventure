@@ -489,6 +489,22 @@ describe("ensureAgySelfTest", () => {
     expect(rows(r.store, "agy_selftest")).toHaveLength(1);
   });
 
+  it("a background run that rejects is logged, never an unhandledRejection (final review M1)", async () => {
+    const r = rig();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown): void => { unhandled.push(e); };
+    process.on("unhandledRejection", onUnhandled);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      vi.spyOn(r.store, "llmAuditSink").mockImplementation(() => { throw new Error("sink gone"); });
+      expect(await ensureAgySelfTest(r.deps, Date.now() + 10_000)).toBe("unavailable");
+      for (let i = 0; i < 5; i++) await new Promise((res) => setImmediate(res));
+      await new Promise((res) => setTimeout(res, 20));
+      expect(unhandled).toEqual([]);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("background self-test failed"))).toBe(true);
+    } finally { process.off("unhandledRejection", onUnhandled); }
+  });
+
   it("the background run uses backgroundSignal, not the leg's signal, and survives the leg's abort", async () => {
     const leg = new AbortController(); const bg = new AbortController();
     const r = rig({ hang: true });
