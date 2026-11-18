@@ -29,7 +29,11 @@ steps work on any macOS machine (e.g. this laptop, for verification).
   and reports an `x.y.z` version (there is no pin); `bash deploy/launchd/setup-new-host.sh --check-only` runs only the checks and renders the plist
   to a temp file.
   Every spawn checks that omp runs and prints a version; one that does not is refused with an incident (`omp_unavailable`).
-- `agy` (voice notes) and `codex` (self-diagnose, self-write), also by absolute path in `.env`.
+- `agy` (voice notes and every Gemini leg, [ADR 0032](../../docs/decisions/0032-omp-runtime-consolidated.md) 7.11) and `codex` (self-diagnose,
+  self-write), also by absolute path in `.env` (`HOUGE_AGY_BIN`). agy signs in with its own Google login under `~/.gemini`
+  (run `agy` once by hand). `~/.gemini/GEMINI.md` must not exist and agy's settings must hold no `permissions.allow` entry
+  and no MCP server: the daemon checks before every agy call and otherwise switches every agy leg off (`agy_settings_widened`,
+  `/agy` names the reason, `/agy clear` after the fix).
 
 ## omp vault and gateway (ADR 0032 5.1 m)
 
@@ -45,17 +49,42 @@ node scripts/omp-gateway-setup.mjs                # token + clients.json + the t
 omp --profile houge-vault auth-broker login anthropic   # then kimi-code, openai-codex (Google goes through agy, not the vault)
 ```
 
-The gateway grant is three providers (`anthropic`, `openai-codex`, `kimi-code`). A host set up before Google moved to agy still
-holds `google-antigravity/*` in `clients.json` and a Google login in the vault; retire both in this order:
+The gateway grant is three providers (`anthropic`, `openai-codex`, `kimi-code`). A host set up before Google moved to agy
+(spec 2026-11-18-google-only-through-agy §3.7) still holds `google-antigravity/*` in `clients.json` and a Google login in
+the vault. Retire the grant first, after the merge and kickstart; the login last, by Paco's hand:
 
 ```bash
 node scripts/omp-gateway-setup.mjs --grant   # narrows houge.models in clients.json; polls the gateway (up to 30 s) until Google is gone; no .env, no plist
-# log google-antigravity out of the vault, unload com.houge.omp-vault, then:
-node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes   # hard-deletes the logged-out rows; counts only
 ```
 
-The drop script refuses while the vault is loaded or a process holds the store, and while an enabled row of the provider exists.
-`/status` shows `extra grant <provider>` while the gateway still lists a provider beyond the three.
+`/status` shows `extra grant <provider>` while the gateway still lists a provider beyond the three (it fails the gates but
+does not page or refuse turns). Then the vault login, in this order:
+
+```bash
+# 1. Backup (0600; ~/.omp is denied to both sandboxes). Record the per-provider row counts read-only.
+B=~/.omp/backup-$(date +%Y%m%d); mkdir -m 700 "$B" && cp -p ~/.omp/profiles/houge-vault/agent/agent.db* "$B"/ && chmod 600 "$B"/*
+sqlite3 -readonly ~/.omp/profiles/houge-vault/agent/agent.db "SELECT provider, COUNT(*) FROM auth_credentials GROUP BY provider"
+# 2. Log out: a soft delete (omp sets disabled_cause; the token stays at rest until step 4).
+omp --profile houge-vault auth-broker logout google-antigravity
+# 3. Stop the vault agent (the drop script refuses while it is loaded or a process holds the store).
+launchctl bootout gui/$(id -u)/com.houge.omp-vault
+# 4. Hard-delete the logged-out rows: VACUUM, wal_checkpoint(TRUNCATE), 0 rows left for the provider, the other
+#    providers' counts unchanged, the deleted values absent from agent.db, -wal and -shm. Prints counts only.
+node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes
+# 5. Start the vault agent again (this also drops any copy the broker held in memory).
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist
+```
+
+6. **Verify:** the other three providers' counts equal step 1's; `omp --profile houge-vault usage` lists no Google
+   account; `checkGateway` ok (`/status`: `gateway ok · 3 providers · vault ok`, no `extra grant`); one real call per
+   remaining provider (`HOUGE_ENV_FILE=<main>/.env node scripts/live-gate-credential-isolation.mjs`). Then delete the
+   backup (`rm -r "$B"`).
+7. **Restore**, if any step fails: `launchctl bootout gui/$(id -u)/com.houge.omp-vault`, copy the backup back
+   (`cp -p "$B"/agent.db* ~/.omp/profiles/houge-vault/agent/`), `launchctl bootstrap gui/$(id -u)
+   ~/Library/LaunchAgents/com.houge.omp-vault.plist`.
+
+Do not revoke the app at Google: omp's Antigravity login presents itself as the Antigravity IDE, so it very likely shares
+Google's app entry with `agy`, and revoking it would sign agy (and voice) out. The grant is left to expire.
 
 The script runs nothing under launchd. Paco runs the two lines it prints, vault first:
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist` and the same for

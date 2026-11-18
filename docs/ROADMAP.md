@@ -20,8 +20,8 @@ Houge (猴哥) is an **autonomous self-evolving agent** (NOT a chatbot) living a
 daemon on Paco's Mac mini. Zero runtime dependencies; Node + TypeScript; SQLite. Every chat turn runs
 on an **omp agent loop** ([ADR 0032](decisions/0032-omp-runtime-consolidated.md)): one supervised omp planner per
 chat with real tools, under code-owned floors, and one-shot omp seats for everything else. Every
-default LLM leg is **subscription OAuth** (omp under profile `houge`; agy-cli for voice; codex for the
-self-write writer); the metered APIs stay a capped escape hatch with no leg on any default chain
+default LLM leg is **subscription OAuth** (omp under profile `houge`; agy-cli for voice and the Gemini legs of non-planner
+seats, the only way Google models reach Houge, ADR 0032 7.11; codex for the self-write writer); the metered APIs stay a capped escape hatch with no leg on any default chain
 (ADR 0019; the ceiling is active for its one metered leg, Jev, ADR 0033 E1). Claude runs in the runtime **only** as a subscription model inside omp (planner
 and chair, ADR 0032 D7, Paco 2026-09-30; the model comes from the role lists, never a pin), never through a metered API or the Claude Code CLI;
 this replaces the 2026-07-12 exclusion. Claude Code remains the build-orchestrator seat.
@@ -218,7 +218,9 @@ and slices 2–3 wait for a review on 2026-12-12 against a weekly use number on 
 first" above. (2) The Mandate spec is held until 1b's spec starts. (3) A governance freeze to 2026-12-12: no new
 ladder entries or record-only slices; floor work (ADR 0032 D11, memory provenance, the agy `search_web` egress)
 is exempt. (4) **Provider exposure — decided later the same day: Paco keeps the Gemini legs and accepts the Antigravity login's
-terms risk (ADR 0032 D7, §10); photos get a second leg; the removal design is specified and not adopted.** As first
+terms risk (ADR 0032 D7, §10); photos get a second leg; the removal design is specified and not adopted.** *Reversed
+2026-11-18* (Google refused every omp call on that login from 2026-11-14): Gemini moves to `agy`, the login leaves the
+gateway and the vault (ADR 0032 D7, 7.11; spec 2026-11-18-google-only-through-agy). As first
 written: most model calls ride on two OAuth legs the vendors'
 terms restrict, the planner's fallback from one is the other, and a suspension would cost the subscription (the probe of 2026-11-12 found Google's terms scope it to the
 Antigravity and Gemini CLI accounts); a probe
@@ -386,8 +388,8 @@ eligibility; Jev may demote, never promote; (5) **omp organs under the policy ho
 skills, `task` subagents only after probing that children inherit the single extension; (6) **planner-owned scratch
 worktree** for Houge's own code, test-runnable, code-owned gate kept (new ADR; touches hard line a). Stays with
 Claude Code + Paco: multi-task slices, the protected surface, ADR decisions, deploy until S-3, and publishing to the
-public repo permanently. Follow-ups recorded in ADR 0032: voice on omp or local whisper (voice stays on agy-cli
-until then), a `tool_started` row so a dropped bridge call is visible, and the matcher misses listed there.
+public repo permanently. Follow-ups recorded in ADR 0032: voice on omp or local whisper (voice stays on agy-cli, under
+the `houge-media` agent since 2026-11-18, until then), a `tool_started` row so a dropped bridge call is visible, and the matcher misses listed there.
 
 ## 4. The sequenced roadmap (Paco's decisions, 2026-07-07; historical record)
 
@@ -573,10 +575,10 @@ Flip [Merge & reload] from human-tapped to autonomous (notify-after) ONLY when A
   `docs/superpowers/specs/2026-07-23-lesson-consolidation-design.md` — no ADR).
   **ADR range is now 0001–0034** (0032, 0033 and 0034 consolidate the omp runtime, Jev as System One and the decision ladder, which were 0028, 0029 and 0030, with no change of meaning; 0031 is "chat is for Paco").
 - **What the runtime depends on (since ADR 0028, now ADR 0032).** The planner and chair default to Claude on
-  Anthropic Max OAuth inside omp; if Anthropic blocks that, the planner walks its role list (Claude via
-  Antigravity, then Kimi) automatically, and an incident tells Paco. The role lists live in `src/omp/model-roles.ts`
-  and resolve against omp's catalog. Every other seat is a
-  non-Anthropic subscription (Antigravity, Kimi Code, OpenAI Codex), voice is agy-cli, the self-write
+  Anthropic Max OAuth inside omp; if Anthropic blocks that, the planner walks its role list (Kimi)
+  automatically, and an incident tells Paco. The role lists live in `src/omp/model-roles.ts` and resolve against omp's
+  catalog plus agy's Gemini ids. Every other seat leads on a non-Anthropic subscription (Kimi Code, OpenAI Codex), with
+  Gemini on agy-cli as the last leg; voice is agy-cli (no planner gear runs on agy, ADR 0032 7.11), the self-write
   writer is codex and the reviewer an omp seat. The 2026-07-12 removal of the claude-CLI writer,
   reviewer and `HOUGE_CLAUDE_BIN` stands; Claude reaches the runtime only through omp. The
   orchestrator seat (this Claude Code session) is separate from production.

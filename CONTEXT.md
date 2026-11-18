@@ -62,7 +62,7 @@ This file defines domain language for Houge architecture reviews and implementat
 
 **Lane**: A handler whose control flow is code, with at most one composing one-shot; it falls through to the planner on any doubt. Stage B has four: memory, status, answer and lookup; every other category runs the planner, which is the floor.
 
-**Role**: A named model seat (Fast, Default, Thinking, Reader, Vision, Tiny, Judges, Chair, Reviewer). Each role is a code-owned ordered list of legs; a leg names a tier, which resolves to its adopted head in omp's live catalog, with Paco's `/models` override on top. Fast, Default and Thinking are the planner's gears.
+**Role**: A named model seat (Fast, Default, Thinking, Reader, Vision, Tiny, Judges, Chair, Reviewer). Each role is a code-owned ordered list of legs; a leg names a tier, which resolves to its adopted head in the live catalog (omp's, plus agy's Gemini ids), with Paco's `/models` override on top. Fast, Default and Thinking are the planner's gears, and never take an `agy-cli` leg.
 
 **Quoted Turn**: The earlier message a Telegram reply points at, resolved to a stored chat turn (`chat_turns.quoted_turn_id`) and carried into Jev's state and the planner prompt. A quote that does not resolve is a ledger note, not a failure.
 
@@ -160,7 +160,7 @@ This file defines domain language for Houge architecture reviews and implementat
 
 **Lesson Consolidation (Preserve-All Merge)**: A daily merge tick that clusters near-duplicate ACTIVE lessons within a scope and merges each cluster into one lesson keeping every directive and every AVOID. It is **ADD-then-supersede-all**: the merged lesson is added and the originals are superseded (never deleted), reuse value carried (capped/clamped). A cluster-size cap plus gross-collapse and avoid-drop floors prevent over-collapse. It mirrors episodic consolidation and is the lesson-side analogue of reconcile-on-write, operating in bulk rather than per-write.
 
-**API-vs-Subscription Usage Split**: The `/usage` (Telegram) and `houge usage` (CLI) accounting distinction between **metered API legs**, pay-per-token providers whose real dollar cost is tracked, and **subscription legs**, reported in tokens only and labelled "sub". Since the omp cutover every default leg is a subscription leg (omp under profile `houge`, `agy-cli` for voice, `codex`), so no omp row is priced; Jev is the one metered leg, its rows are priced and the metered-$ ceiling is active for it (ADR 0019 amendment, ADR 0033 E1). The audit sink (`RunStore.llmAuditSink`) remains the one pricing seam if a metered leg returns. The SQLite ledger is the telemetry substrate (OTel deferred by design).
+**API-vs-Subscription Usage Split**: The `/usage` (Telegram) and `houge usage` (CLI) accounting distinction between **metered API legs**, pay-per-token providers whose real dollar cost is tracked, and **subscription legs**, reported in tokens only and labelled "sub". Since the omp cutover every default leg is a subscription leg (omp under profile `houge`, `agy-cli` for voice and the Gemini legs, `codex`), so no omp row is priced; Jev is the one metered leg, its rows are priced and the metered-$ ceiling is active for it (ADR 0019 amendment, ADR 0033 E1). The audit sink (`RunStore.llmAuditSink`) remains the one pricing seam if a metered leg returns. The SQLite ledger is the telemetry substrate (OTel deferred by design).
 
 ## Runtime terms (omp, ADR 0032)
 
@@ -182,7 +182,11 @@ This file defines domain language for Houge architecture reviews and implementat
 
 **Policy Hook**: The `tool_call` hook in the planner's single extension (`dist/omp/extension/houge.js`). It allowlists tool names, refuses URL-shaped reads, canonicalises paths the way omp resolves them, and asks the bridge to `gate` every built-in file call before omp runs it.
 
-**Seat**: A named LLM role with its own model chain. The planner is the conversational seat; every other seat (reader, photo, ticks, judges, chair, reviewer, grow reviewer) is a **one-shot seat**: a tool-less, sessionless, extension-less omp spawn, one per call. Voice transcription (agy-cli) and the self-write writer (codex) are seats outside omp.
+**Seat**: A named LLM role with its own model chain. The planner is the conversational seat; every other seat (reader, photo, ticks, judges, chair, reviewer, grow reviewer) is a **one-shot seat**: a tool-less, sessionless, extension-less omp spawn, one per call; a seat's Gemini leg runs on agy instead, under a pinned Houge agent file (`houge-text`, `houge-media`). Voice transcription (agy-cli) and the self-write writer (codex) are seats outside omp.
+
+**Agy leg**: A role leg whose provider is `agy-cli`: a Gemini model run on Google's own `agy` CLI, the only way Google models reach Houge (ADR 0032 7.11). It runs under a pinned Houge agent file written into a fresh cwd (`houge-text`, no tools; `houge-media`, only the one media file), with a fixed argv and a code-owned preamble; its stream is checked line by line against an allowlist, and Houge deletes its transcript after the call. Never a planner leg, never on a Gmail or `google_api` read, always behind every cross-family leg of its role.
+
+**Agy latch**: The switch that turns every agy leg off: an open `agy_containment_breach` (a forbidden step in an agy stream, or a failed self-test) or `agy_settings_widened` (a `permissions.allow` entry, an MCP server or a global `~/.gemini/GEMINI.md`). A latched leg is skipped before spawn, unaudited. Only Paco's `/agy clear` lifts it, and only when the self-test (three code-owned calls, run per agy version and daily) passes. A self-test that cannot run at all opens `agy_unavailable` instead, with no latch.
 
 **Tier**: A provider plus an anchored pattern over catalog model ids (`src/omp/model-tiers.ts`), such as `opus@anthropic` or `gemini-pro`. The newest id in the tier is its head, adopted only after a probe call passes; the previous head stays as a fallback. A different family is Paco's call (`/models`), never the tier's.
 

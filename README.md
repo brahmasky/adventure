@@ -82,7 +82,7 @@ Telegram ──long-poll──▶ houge daemon (launchd; ledger, scheduler, swee
                           │                        web_search · http_fetch · gmail_read · google_api ─▶ quarantined reader
                           │
                           ├─ one-shot omp seats: reader, photo, ticks, idea-panel judges + chair, self-write reviewer
-                          ├─ agy-cli: voice transcription (omp cannot carry audio)
+                          ├─ agy-cli: voice transcription (omp cannot carry audio) and every Gemini leg, under a Houge agent file
                           ├─ codex exec: self-write writer and the read-only self-diagnose consult
                           └─ outbox ─▶ topic router ─▶ chat (Paco must act) | change_log (read with /changes)
 ```
@@ -98,13 +98,15 @@ Telegram ──long-poll──▶ houge daemon (launchd; ledger, scheduler, swee
   server-owned: the child sends a tool name and input, never a run id. Every Houge tool, `bash`
   included, executes daemon-side through `CapabilityRunner`, so contract, budget, approval and ledger
   apply to all of them ([ADR 0013](docs/decisions/0013-llm-inner-composition.md)).
-- **One-shot seats** are tool-less, sessionless, extension-less omp spawns, one per call.
+- **One-shot seats** are tool-less, sessionless, extension-less omp spawns, one per call. A seat's Gemini leg runs on
+  `agy` instead (Google is reached only through agy, never omp: [ADR 0032](docs/decisions/0032-omp-runtime-consolidated.md) 7.11), under a
+  pinned agent file with no tools (`houge-text`) or only the one media file (`houge-media`), its stream checked on every call.
 
 ### How a turn runs
 
 1. A message passes the Telegram allowlist and becomes one `turn` run (idempotent, with its own
-   contract). A voice note is first transcribed on agy; a photo is read by the omp photo seat behind
-   the reader wall, and its digest joins the caption.
+   contract). A voice note is first transcribed on agy; a photo is read by the Vision role (Kimi on omp, then
+   Gemini on agy) behind the reader wall, and its digest joins the caption.
 2. The poll loop hands the run to the chat's `PlannerSupervisor` and goes back to polling. This
    **detached turn** is what lets `/approve`, `/kill` and a second message land while a turn runs.
 3. The supervisor makes sure a planner child is up: omp answers with a version, Seatbelt profiles
@@ -159,14 +161,15 @@ Every LLM call runs on **subscription OAuth**; no metered API sits on any defaul
 ([ADR 0019](docs/decisions/0019-metered-ceiling.md) amendment: no metered leg on any default chain; the $ ceiling is active for the one metered leg, Jev, [ADR 0033](docs/decisions/0033-jev-system-one-consolidated.md) E1). Each seat names a
 **model role** (Fast, Default and Thinking for the planner's gears; Reader, Vision, Tiny, Judges, Chair, Reviewer for the
 rest). A role is a code-owned list of tier legs (`opus@anthropic`, `gemini-flash`, `kimi`, …): each tier resolves to its newest
-model in omp's live catalog, adopted only after a probe call passes. Paco can override one from Telegram with `/models`. An
+model in the live catalog (omp's, plus agy's Gemini ids), adopted only after a probe call passes. No planner gear runs on agy. Paco can override one from Telegram with `/models`. An
 empty tier that is the only leg of a role or judge seat sends Paco a tap card, and an open actionable incident is repeated in a daily reminder until
 it is fixed. A daily model change is a `model_change` row in the change log, read with `/changes`, not a chat message. The lists, the resolution order and the
 `HOUGE_MODEL_ROLES` rollback switch live in the
 [configuration reference § Model roles](docs/reference/configuration.md#model-roles), not here.
 
 Two seats sit outside omp: **Voice** (agy-cli, Gemini Flash, voice-note transcription) and **Writer** (codex, self-write
-diffs and the read-only self-diagnose consult).
+diffs and the read-only self-diagnose consult). Every Gemini leg of the other roles (the last legs of Reader, Vision and Tiny,
+judge seat 2, a grow-review leg) also runs on agy-cli, behind every cross-family leg.
 
 Houge answers in its own voice, a projection of its Core Identity
 ([memory/core/houge.md](memory/core/houge.md)). The variables, defaults, fallback rules and what was
@@ -275,6 +278,11 @@ floors sit underneath ([ADR 0032](docs/decisions/0032-omp-runtime-consolidated.m
   tool stores, Keychains) are read- and write-denied. The policy hook allowlists tool names, refuses
   URL-shaped reads and canonicalises every path the way omp resolves it before the floor check. The
   workspace and session roots are pinned against symlink swaps.
+- **The agy fence ([ADR 0032](docs/decisions/0032-omp-runtime-consolidated.md) 7.11, 5.1 n).** A Gemini leg runs on `agy` under a
+  pinned agent file with no tools (or only the one media file), its stream checked line by line; any other step kills it
+  and switches every agy leg off until `/agy clear` passes a self-test. `~/.gemini`, `~/.agents` and the daemon temp root
+  are denied to both sandboxes, so the planner cannot plant a file agy would load; Gmail and `google_api` reads never
+  reach agy.
 - **The bridge (L3).** No tool adapter lives in the planner process. Contract, budget (40 tool calls
   per run), approvals and the ledger apply to every call.
 - **Floor B: `/approve` (L4).** A code-owned matcher sends `git push`, `gh … create`, HTTP writes,
@@ -378,14 +386,15 @@ the daemon: the restart clears the pause (so does `/mail on`), and the next succ
 contract on its own and logs `omp_contract_drift` to the change log if it changed (a daily reminder after a week), and `omp_read_format_drift` the first time a file read
 arrives in a text shape the secret mask was never tested against; `live-gate-omp.mjs --smoke` after an upgrade stays
 the deeper manual check), with its
-absolute path given to the daemon, because launchd runs on a restricted PATH; `agy` for voice notes;
-`codex` for self-diagnose and self-write. Then run the vault and gateway (`deploy/launchd/README.md`) and log omp in four times on the vault profile, never
-the `houge` or default one:
+absolute path given to the daemon, because launchd runs on a restricted PATH; `agy` for voice notes and the Gemini legs
+(signed in with its own Google login under `~/.gemini`; `~/.gemini/GEMINI.md` must not exist, and agy's settings must hold no
+`permissions.allow` entry or MCP server, or every agy leg is switched off); `codex` for self-diagnose and self-write. Then run
+the vault and gateway (`deploy/launchd/README.md`) and log omp in three times on the vault profile, never the `houge` or
+default one:
 
 ```bash
 omp --profile houge-vault auth-broker login anthropic            # Claude Max: planner and chair
-omp --profile houge-vault auth-broker login google-antigravity   # Gemini reader and photos; Claude fallback
-omp --profile houge-vault auth-broker login kimi-code            # Kimi: Tiny role, judge, reviewer, photo fallback, last planner fallback
+omp --profile houge-vault auth-broker login kimi-code            # Kimi: reader, photos and Tiny first, judge, reviewer, planner fallback
 omp --profile houge-vault auth-broker login openai-codex         # GPT judge and reader fallback
 ```
 
