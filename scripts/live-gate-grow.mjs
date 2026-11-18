@@ -135,12 +135,12 @@ function dry() {
 // ---- dist, env, store, worker ----
 const MODULES = ["config/load-env.js", "config/disarm-posture.js", "config/secret-broker.js", "run/run-store.js", "run/store-options.js", "core/core-worker.js", "domain/types.js", "gateway/gateway.js",
   "budget/global-budget-ledger.js", "triggers/telegram-trigger-adapter.js", "telegram/telegram-daemon.js", "telegram/telegram-poll-runner.js", "telegram/telegram-client.js",
-  "notifications/local-notification-adapter.js", "grow/tick.js", "grow/review.js", "grow/checks.js", "grow/service.js", "grow/flags.js", "grow/seed.js", "llm/providers/omp.js", "omp/omp-config.js",
+  "notifications/local-notification-adapter.js", "grow/tick.js", "grow/review.js", "grow/checks.js", "grow/service.js", "grow/flags.js", "grow/seed.js", "llm/providers/omp.js", "llm/providers/agy-selftest.js", "omp/omp-config.js",
   "omp/model-string.js", "omp/tool-arming.js", "omp/tool-decls.js", "omp/protected-paths.js", "omp/seatbelt.js", "decisions/egress.js", "decisions/trust.js", "run/schedule-tick.js",
   "improve/tick.js", "llm/embeddings.js", "run/db-backup.js", "run/daemon-tmp.js"];
 const NEEDED = ["loadHougeEnv", "DISARM_FLAGS", "createSecretBroker", "stripSecretsFromEnv", "resolveSecretsFirewallEnabled", "RunStore", "storeOptionsFor", "CoreWorker", "buildTypedTaskEvent", "Gateway",
   "DEFAULT_GLOBAL_BUDGET_CAPS", "normalizeTelegramUpdate", "onPlannerControl", "bootGrowZone", "runGrowRequestsSafe", "createOutboxDispatcher", "workspaceTelegramAdapter", "TelegramClient", "LocalNotificationAdapter",
-  "runGrowTick", "GROW_CLAIM_STALE_MS", "buildReviewPrompt", "contentHash", "parseSkillFile", "isSmallUpdate", "submitText", "resolveGrowDir", "resolveSkillsEnabled", "seedExemplars", "spawnOneShot",
+  "runGrowTick", "GROW_CLAIM_STALE_MS", "buildReviewPrompt", "contentHash", "parseSkillFile", "isSmallUpdate", "submitText", "resolveGrowDir", "resolveSkillsEnabled", "seedExemplars", "spawnOneShot", "agyLegDeps",
   "resolveOmpConfig", "familyOf", "isToolArmed", "loadToolDeclarations", "TOOL_DECLS_DIR", "isDeniedRead", "isDeniedWrite", "installedBinaryDirs", "renderSeatbelt", "redactForImprove", "turnTrustFinal",
   "maybeFireScheduledTasks", "runImproveTick", "embedText", "resolveEmbedConfig", "BACKUP_FILE_PATTERN", "resolveDaemonTmpDir"];
 async function loadDist() {
@@ -283,7 +283,7 @@ async function tick(now, chain) {
   const svc = G.worker.growService(); const cfg = G.D.resolveOmpConfig(process.env, G.worker.modelRoles().chains());
   return G.D.runGrowTick({ store: G.store, svc, env: process.env, now, signal: G.abort.signal,
     chain: chain ?? (() => G.worker.modelRoles().candidates("grow_review")),
-    spawn: (input) => G.D.spawnOneShot({ ...input, deadlineAt: Date.parse(now) + G.D.GROW_CLAIM_STALE_MS - 60_000 }, { cfg, audit: G.store.llmAuditSink({ correlation_id: input.correlationId, role: "grow_review" }) }),
+    spawn: (input) => G.D.spawnOneShot({ ...input, deadlineAt: Date.parse(now) + G.D.GROW_CLAIM_STALE_MS - 60_000 }, { cfg, audit: G.store.llmAuditSink({ correlation_id: input.correlationId, role: "grow_review" }), agy: G.D.agyLegDeps(G.store) }),
     exemplar: async () => (await svc.zone.readHead(EXEMPLAR)) ?? "", settled: (id) => G.D.turnTrustFinal(G.store, id) !== null });
 }
 async function promptHash(row, reasons) {

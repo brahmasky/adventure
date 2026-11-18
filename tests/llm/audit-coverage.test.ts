@@ -77,6 +77,21 @@ describe("audit chokepoint coverage (structural, not by convention)", () => {
     expect(sites).toBe(3); // registry, diff-reviewer, telegram-daemon
   });
 
+  it("every spawnOneShot( call in scripts/*.mjs passes agy: too (a live gate or eval would throw at an agy leg otherwise)", () => {
+    const dir = join(process.cwd(), "scripts");
+    const offenders: string[] = [];
+    let sites = 0;
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".mjs")).map((n) => join(dir, n))) {
+      const text = read(f);
+      for (let i = text.indexOf("spawnOneShot("); i !== -1; i = text.indexOf("spawnOneShot(", i + 1)) {
+        sites += 1;
+        if (!/\bagy:/.test(argSpan(text, i + "spawnOneShot".length))) offenders.push(`${f}@${i}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(sites).toBeGreaterThanOrEqual(4);
+  });
+
   it("every spawnOneShot( call site builds its sink inline from the store, or forwards the caller's REQUIRED sink explicitly", () => {
     const offenders: string[] = [];
     let sites = 0;

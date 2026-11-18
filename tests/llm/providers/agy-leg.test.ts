@@ -150,12 +150,13 @@ describe("runAgyLeg: gates that spawn nothing", () => {
     const r = rig(replay("text-ok"), { gate: "latched" });
     expect(await runAgyLeg(input(), r.deps)).toMatchObject({ ok: false, kind: "containment", skipped: true });
   });
-  it("self-test unavailable: transport, audited (not skipped)", async () => {
+  // Controller ruling (task 8 review): agy_unavailable already pages this outage; an audited row would also open
+  // llm_leg_failing/agy-cli (a double page). So the leg is skipped, unaudited, like "latched"; the kind stays transport.
+  it("self-test unavailable: transport, skipped (no spawn, never audited)", async () => {
     const calls: Captured[] = [];
     const r = rig(replay("text-ok", {}, calls), { gate: "unavailable", calls });
     const res = await runAgyLeg(input(), r.deps);
-    expect(res).toMatchObject({ ok: false, kind: "transport" });
-    expect(res.ok === false && res.skipped).toBeUndefined();
+    expect(res).toMatchObject({ ok: false, kind: "transport", skipped: true });
     expect(calls).toHaveLength(0);
   });
   it("an AbortError from the self-test is shutdown", async () => {

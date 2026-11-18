@@ -113,11 +113,17 @@ function judgePrompt(message, answer) {
   return `${JUDGE_RUBRIC}\n\n[user message]\n${message}\n[/user message]\n\n[assistant reply]\n${answer}\n[/assistant reply]\n\nScore:`;
 }
 
+/**
+ * Evals run without a RunStore, so there is no agy latch or self-test ledger to bind: an always-latched guard skips any
+ * agy-cli leg before a spawn (spawnOneShot requires `agy`). Evals score omp legs only and never reach agy's stores.
+ */
+const NO_AGY = { latched: () => true, latch() {}, ensureSelfTest: async () => "latched" };
+
 async function scoreOne(deps, planner, message) {
   const { spawnOneShot, cfg, audit } = deps;
-  const answered = await spawnOneShot({ seat: "planner", chain: [planner], prompt: message, correlationId: `eval:replay:${randomUUID()}` }, { cfg, audit });
+  const answered = await spawnOneShot({ seat: "planner", chain: [planner], prompt: message, correlationId: `eval:replay:${randomUUID()}` }, { cfg, audit, agy: NO_AGY });
   if (!answered.ok) return { score: null, error: "answer_failed" };
-  const judged = await spawnOneShot({ seat: "judge", chain: [deps.judge], prompt: judgePrompt(message, answered.answer), correlationId: `eval:judge:${randomUUID()}` }, { cfg, audit });
+  const judged = await spawnOneShot({ seat: "judge", chain: [deps.judge], prompt: judgePrompt(message, answered.answer), correlationId: `eval:judge:${randomUUID()}` }, { cfg, audit, agy: NO_AGY });
   if (!judged.ok) return { score: null, error: "judge_failed" };
   const digit = /\b([0-3])\b/.exec(judged.answer.trim());
   return digit ? { score: Number(digit[1]) } : { score: null, error: "judge_unparsed" };

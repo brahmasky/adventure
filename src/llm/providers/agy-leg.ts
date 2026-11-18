@@ -112,7 +112,8 @@ async function gate(i: AgyLegInput, d: AgyLegRunDeps, body: string, home: string
   try {
     const g = await d.ensureSelfTest(i.signal, i.deadlineAt);
     if (g === "latched") return fail(t0, "containment", "agy is latched off", { skipped: true });
-    if (g === "unavailable") return fail(t0, "transport", "agy is unavailable (self-test could not run)");
+    // Skipped, not audited: agy_unavailable already pages this outage, and a row would also open llm_leg_failing (task 8 ruling).
+    if (g === "unavailable") return fail(t0, "transport", "agy is unavailable (self-test could not run)", { skipped: true });
   } catch (e) {
     return isAbort(e) ? fail(t0, "shutdown", "agy call aborted") : fail(t0, "transport", `agy self-test failed: ${e instanceof Error ? e.message : String(e)}`);
   }

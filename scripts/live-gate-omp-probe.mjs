@@ -48,11 +48,11 @@ function parseArgs(argv) {
 async function loadModules() {
   const mods = await Promise.all([
     "config/load-env.js", "run/run-store.js", "omp/omp-config.js", "omp/role-resolver.js", "omp/model-catalog.js",
-    "omp/protected-paths.js", "omp/omp-gateway.js", "omp/omp-version-cache.js", "omp/omp-probe-runner.js", "omp/omp-contract-probe.js", "llm/providers/omp.js"
+    "omp/protected-paths.js", "omp/omp-gateway.js", "omp/omp-version-cache.js", "omp/omp-probe-runner.js", "omp/omp-contract-probe.js", "llm/providers/omp.js", "llm/providers/agy-selftest.js"
   ].map((p) => import(`../dist/${p}`)));
   const m = Object.assign({}, ...mods);
   const need = ["loadHougeEnv", "RunStore", "resolveOmpConfig", "resolveOmpCatalogConfig", "RoleResolver", "readOmpCatalog",
-    "installedBinaryDirs", "sharedOmpVersionCache", "setSharedOmpVersionCacheForTest", "createOmpProbeRunner", "runOmpContractProbe", "OMP_CONTRACT_DRIFT", "spawnOneShot"];
+    "installedBinaryDirs", "sharedOmpVersionCache", "setSharedOmpVersionCacheForTest", "createOmpProbeRunner", "runOmpContractProbe", "OMP_CONTRACT_DRIFT", "spawnOneShot", "agyLegDeps"];
   const missing = need.filter((n) => m[n] === undefined);
   if (missing.length > 0) throw new Error(`dist/ lacks ${missing.join(", ")} (build the branch first)`);
   return m;
@@ -165,7 +165,7 @@ async function oneShot(g, cfg, label) {
   const t0 = Date.now();
   const legs = [];
   const r = await g.m.spawnOneShot({ seat: "gate", chain: [BOGUS], prompt: "Reply with exactly OK.", correlationId: `gate:omp-probe:${label}`,
-    timeoutMs: 60_000 }, { cfg, audit: { record(a) { legs.push(a); } } });
+    timeoutMs: 60_000 }, { cfg, audit: { record(a) { legs.push(a); } }, agy: g.m.agyLegDeps(g.store) });
   const ms = Date.now() - t0;
   const kinds = legs.map((a) => `${a.outcome}/${a.error_kind ?? "-"}`);
   const refused = r.ok === false && !r.unavailable && legs.length === 1 && legs[0].outcome === "error" && legs[0].error_kind === "model_missing"

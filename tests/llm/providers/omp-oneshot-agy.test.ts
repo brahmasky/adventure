@@ -135,6 +135,49 @@ describe("one-shot walk: an agy-cli leg runs through runAgyLeg", () => {
   });
 });
 
+describe("one-shot walk: task 8 review fixes", () => {
+  it("agy deps missing at runtime (an untyped caller): the agy leg is audited transport and the walk moves on, never a TypeError", async () => {
+    const { r, audit } = await walk(`${AGY},kimi-code/k3`, undefined as unknown as OneShotDeps["agy"], { scenario: { "kimi-code/k3": { text: "k" } } });
+    expect(r).toMatchObject({ ok: true, answer: "k" });
+    expect(rows(audit)).toEqual([["agy-cli", "error", "transport"], ["kimi-code", "ok", undefined]]);
+  });
+
+  it("a self-test that reports agy unavailable skips the leg: no spawn, no row (agy_unavailable already pages)", async () => {
+    const calls: AgySpawnCall[] = [];
+    const { r, audit } = await walk(`${AGY},kimi-code/k3`, fakeAgy(replayAgy("text-ok", calls), { gate: "unavailable" }), { scenario: { "kimi-code/k3": { text: "k" } } });
+    expect(r).toMatchObject({ ok: true, answer: "k" });
+    expect(calls).toHaveLength(0);
+    expect(rows(audit)).toEqual([["kimi-code", "ok", undefined]]);
+  });
+
+  it("the walk's signal reaches the agy spawn: an abort mid-leg ends the call ABORTED, one shutdown row, no later leg", async () => {
+    const c = new AbortController();
+    const spawn = async (_f: string, _a: string[], opts: { signal?: AbortSignal }) => new Promise<{ code: number | null; ended: "abort" | "exit"; stderrExcerpt: string }>((res) => {
+      const done = setTimeout(() => res({ code: 1, ended: "exit", stderrExcerpt: "" }), 400); // no signal: the leg ends `other` and the walk goes on
+      opts.signal?.addEventListener("abort", () => { clearTimeout(done); res({ code: null, ended: "abort", stderrExcerpt: "" }); }, { once: true });
+      setTimeout(() => c.abort(), 20);
+    });
+    const { r, audit } = await walk(`${AGY},kimi-code/k3`, fakeAgy(spawn), { scenario: { "kimi-code/k3": { text: "k" } }, input: { signal: c.signal } });
+    expect(r).toMatchObject({ ok: false, aborted: true });
+    expect(rows(audit)).toEqual([["agy-cli", "error", "shutdown"]]);
+    expect(ompRan()).toBe(false);
+  });
+
+  it("manage_task is absent from an agy row when the count is 0", async () => {
+    const { audit } = await walk(`${AGY},kimi-code/k3`, fakeAgy(replayAgy("invalid-model")), { scenario: { "kimi-code/k3": { text: "k" } } });
+    const ok = await walk(AGY, fakeAgy(replayAgy("text-ok")));
+    expect("manage_task" in audit.attempts[0]!).toBe(false);
+    expect("manage_task" in ok.audit.attempts[0]!).toBe(false);
+  });
+
+  it("a latched guard is checked before the two-file refusal: no row", async () => {
+    const calls: AgySpawnCall[] = [];
+    const { r, audit } = await walk(AGY, fakeAgy(replayAgy("text-ok", calls), { latched: true }), { input: { files: ["/tmp/a.png", "/tmp/b.png"] } });
+    expect(r).toMatchObject({ ok: false, unavailable: true });
+    expect([calls.length, audit.attempts.length]).toEqual([0, 0]);
+  });
+});
+
 describe("one-shot walk: excludeProviders", () => {
   it("excluding agy-cli from an agy-only chain spawns nothing and fails (the omp check still runs: no agy leg is left)", async () => {
     const calls: AgySpawnCall[] = [];

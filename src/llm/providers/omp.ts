@@ -248,13 +248,22 @@ function agyLegInput(input: OneShotInput, leg: OneShotInput, m: ModelString, cfg
   };
 }
 
-/** An agy leg, audited like an omp leg; a skipped one (latched, widened settings) spawned nothing and is never audited. */
+/** The leg's result; deps missing at runtime (an untyped caller) or a second file fail `transport` without a spawn, the latch first. */
+async function agyResult(legIn: AgyLegInput | null, deps: OneShotDeps): Promise<AgyLegResult> {
+  const refuse = (error: string): AgyLegResult => ({ ok: false, kind: "transport", error, latencyMs: 0, manageTask: 0 });
+  if (!deps.agy) return refuse("agy deps missing"); // fail closed, never a TypeError
+  if (legIn !== null) return runAgyLeg(legIn, deps.agy);
+  let latched: boolean;
+  try { latched = deps.agy.latched(); } catch { latched = true; }
+  return latched ? { ok: false, kind: "containment", error: "agy is latched off", latencyMs: 0, manageTask: 0, skipped: true }
+    : refuse("an agy leg takes at most one media file");
+}
+
+/** An agy leg, audited like an omp leg; a skipped one (latched, widened settings, agy unavailable) spawned nothing and is never audited. */
 async function runAgyLegAudited(input: OneShotInput, leg: OneShotInput, m: ModelString, i: number, deps: OneShotDeps): Promise<Step> {
   const legIn = agyLegInput(input, leg, m, deps.cfg);
-  const r: AgyLegResult = legIn === null
-    ? { ok: false, kind: "transport", error: "an agy leg takes at most one media file", latencyMs: 0, manageTask: 0 }
-    : await runAgyLeg(legIn, deps.agy);
-  if (!r.ok && r.skipped) return { skipped: `${formatModelString(m)}: containment` };
+  const r = await agyResult(legIn, deps);
+  if (!r.ok && r.skipped) return { skipped: `${formatModelString(m)}: ${r.kind}` };
   const base = { ...auditBase(input, m, i, r.latencyMs), ...(r.manageTask > 0 ? { manage_task: r.manageTask } : {}) };
   if (r.ok && !accepted(input, r.answer)) {
     deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "invalid_output" });
@@ -269,7 +278,7 @@ async function runAgyLegAudited(input: OneShotInput, leg: OneShotInput, m: Model
     return { result: ABORTED };
   }
   deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: r.kind });
-  return { entry: `${formatModelString(m)}: ${r.kind}`, walkOn: true, attempted: legIn !== null }; // every agy failure but shutdown walks on
+  return { entry: `${formatModelString(m)}: ${r.kind}`, walkOn: true, attempted: legIn !== null && Boolean(deps.agy) }; // every agy failure but shutdown walks on
 }
 
 interface Walk { errors: string[]; attempted: boolean; skipped: number; gate?: OmpGate }
