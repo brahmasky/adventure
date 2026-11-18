@@ -71,7 +71,10 @@ async function readVersion(d: SelfTestDeps, env: NodeJS.ProcessEnv): Promise<str
   const bin = resolveAgyBinary(env);
   if (bin === null) return null;
   try { return versionToken(await (d.versionOf ?? defaultVersionOf(env, d.signal))(bin)); }
-  catch { return null; }
+  catch (e) {
+    if (!d.signal?.aborted) console.warn(`[agy-selftest] agy --version failed: ${(e as { code?: unknown }).code ?? "error"}`);
+    return null;
+  }
 }
 
 function writeRow(store: RunStore, correlation: string, payload: { version: string; ok: boolean; failed?: string[]; exercised?: boolean }): void {
@@ -91,7 +94,8 @@ function concludeCalls(d: SelfTestDeps, corr: string, version: string, out: Call
   const failed = out.filter((o) => o.status !== "pass").map((o) => o.call);
   if (failed.length === 0) {
     writeRow(d.store, corr, { version, ok: true, exercised });
-    try { resolveOpenIncidents(d.store, new Set([AGY_UNAVAILABLE]), undefined, d.now?.()); } catch { /* the next pass retries */ }
+    try { resolveOpenIncidents(d.store, new Set([AGY_UNAVAILABLE]), undefined, d.now?.()); }
+    catch (e) { console.warn(`[agy-selftest] could not resolve ${AGY_UNAVAILABLE} (the next pass retries): ${e instanceof Error ? e.message : String(e)}`); }
     return { ok: true, version };
   }
   writeRow(d.store, corr, { version, ok: false, failed, exercised });

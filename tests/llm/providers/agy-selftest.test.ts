@@ -199,6 +199,24 @@ describe("runAgySelfTest: settings, version, unavailable", () => {
     expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: false, failed: ["a", "b", "c"] });
   });
 
+  it("a tool step and then no result is a fail (latches), not unavailable", async () => {
+    const r = rig({ scripts: { b: DEFAULT.b.split("\n").filter((l) => !l.includes("\"event\":\"result\"")).join("\n") } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["b"], reason: "failed" });
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("no tool step and no result is unavailable: agy_unavailable, no latch", async () => {
+    const r = rig({ scripts: { a: DEFAULT.a.split("\n").filter((l) => !l.includes("\"event\":\"result\"")).join("\n") } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["a"], reason: "unavailable" });
+    expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
+  });
+
+  it("one call unavailable and another violating: latch that agent only, no agy_unavailable", async () => {
+    const r = rig({ scripts: { a: fx("no-login"), b: fx("synthetic/run-command-step") } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["a", "b"], reason: "failed" });
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
   it("a version string is bounded to a version token", async () => {
     const r = rig({ version: "agy 1.5.11\nsomething else" });
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.11" });
@@ -316,6 +334,19 @@ describe("ensureAgySelfTest", () => {
     expect(await ensureAgySelfTest(f.deps, far())).toBe("latched");
     const u = rig({ version: null });
     expect(await ensureAgySelfTest(u.deps, far())).toBe("unavailable");
+  });
+
+  it("a joiner with a live signal gets unavailable when the owner's run is aborted", async () => {
+    const ac = new AbortController();
+    const r = rig({ hang: true, signal: ac.signal });
+    const owner = ensureAgySelfTest(r.deps, far());
+    while (r.log.length < 3) await new Promise((res) => setImmediate(res));
+    const { signal: _s, ...joinerDeps } = r.deps;
+    const joiner = ensureAgySelfTest(joinerDeps, far());
+    ac.abort();
+    await expect(owner).rejects.toMatchObject({ name: "AbortError" });
+    expect(await joiner).toBe("unavailable");
+    expect(r.log).toHaveLength(3);
   });
 
   it("an aborted run throws an AbortError (the leg maps it to shutdown)", async () => {
