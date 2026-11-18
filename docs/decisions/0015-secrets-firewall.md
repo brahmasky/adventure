@@ -1,6 +1,6 @@
 # ADR 0015: Secrets firewall — the main process holds no ambient credentials
 
-- **Status:** accepted (design; flag-gated build to follow as its own `/goal`); **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (planner child env allowlist; new secret location — see end); amended 2026-11-09 (spec 2026-11-09-sp2-mail-triage: `HOUGE_PACO_GMAIL_REFRESH_TOKEN` joins the broker; the count reads `SECRET_ENV_NAMES`, ten, no change of meaning — see end) — awaiting Paco's signature
+- **Status:** accepted (design; flag-gated build to follow as its own `/goal`); **amended 2026-09-30 by [ADR 0028](0028-omp-runtime.md)** (planner child env allowlist; new secret location — see end); amended 2026-11-09 (spec 2026-11-09-sp2-mail-triage: `HOUGE_PACO_GMAIL_REFRESH_TOKEN` joins the broker; the count reads `SECRET_ENV_NAMES`, ten, no change of meaning — see end) — awaiting Paco's signature; amended 2026-11-18 (three omp grants in the vault; agy holds its own Google login — see end)
 - **Date:** 2026-07-05
 - **Deciders:** Paco
 - **Relates to:** implements the charter's **secrets firewall** (the load-bearing safety-net
@@ -143,7 +143,7 @@ these secrets because **the ambient target is empty**.
   secret enters a child env (layer L0), and no exception remains (amended 2026-11-17, ADR 0032 5.1 m): the scoped omp
   gateway client token is in no child env either. omp reads it itself from a 0600 file in the planner profile
   (`apiKey: "!cat '<file>'"`), a path the model's gated `read` and `shell.sb` deny; the daemon alone writes the file.
-- **New secret location (changed 2026-11-13):** the four subscription OAuth grants live in the vault profile
+- **New secret location (changed 2026-11-13):** the subscription OAuth grants (three since 2026-11-18, see the amendment below) live in the vault profile
   `~/.omp/profiles/houge-vault`, not `houge`. `~/.omp` is in `SECRET_PATHS`, so the Seatbelt profiles deny it to `bash`
   and the policy hook denies omp's `read` of it; `planner.sb` re-allows only the planner's own profile.
 - **D11 (closed 2026-11-13 for the model logins):** the planner's profile holds no login; see
@@ -167,3 +167,9 @@ Spec `2026-11-09-sp2-mail-triage-design.md` (SP2 slice 1), approved by Paco 2026
   `HOUGE_GMAIL_REFRESH_TOKEN`, `HOUGE_PACO_GMAIL_REFRESH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `TYPESAFE_API_KEY`. The
   property this ADR yields (after boot a secret exists only inside the broker closure and the objects it hands it to;
   `process.env` is credential-free; every outbound string is redacted) is unchanged by the size of the set.
+
+## Amendment (2026-11-18): three grants in the vault; agy holds its own login (ADR 0032 7.11)
+
+Spec [2026-11-18-google-only-through-agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md). The vault holds
+three subscription OAuth grants (Anthropic, Kimi Code, OpenAI Codex); Google's left omp. agy keeps its own Google login
+under `~/.gemini`, a `HOME_SECRETS` path both Seatbelt profiles and the policy hook deny; no agy child env carries a secret.

@@ -359,7 +359,8 @@ behind every cross-family leg of its role. It runs under a Houge agent file writ
 at least 600 characters opening every prompt. Houge self-tests that agent per agy version (three code-owned calls;
 `agy_selftest` ledger row) and daily; checks every call's stream against an allowlist and kills the process group on
 anything else (`containment`); and on a breach (`agy_containment_breach`) or widened agy settings
-(`agy_settings_widened`: a `permissions.allow` entry, an MCP server, or a global `~/.gemini/GEMINI.md`, checked before
+(`agy_settings_widened`: a `permissions.allow` entry, an MCP server, a global `~/.gemini/GEMINI.md`, or a `houge-*.md` in the
+global `~/.agents/agents` that would shadow the per-call agent, checked before
 every spawn) latches agy legs off until Paco's `/agy clear` passes the self-test. A functional failure of the self-test
 opens `agy_unavailable` (no latch); a latched or unavailable agy leg is skipped before spawn, unaudited. Gmail and
 `google_api` reads never take an agy leg (the quarantine and the wiki verifier exclude `agy-cli`); Houge deletes each
