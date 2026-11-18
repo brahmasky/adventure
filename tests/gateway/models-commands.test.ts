@@ -8,6 +8,7 @@ import { RunStore } from "../../src/run/run-store.js";
 import { isHandledIntakeDenial } from "../../src/telegram/telegram-poll-runner.js";
 import { parseTelegramCommand } from "../../src/triggers/telegram-command-parser.js";
 import { normalizeTelegramUpdate } from "../../src/triggers/telegram-trigger-adapter.js";
+import { overrideCandidates } from "../../src/omp/model-roles.js";
 import { drainOutbox } from "../helpers/omp-worker.js";
 
 // Spec §4.2: /models is Paco's only lever over which model answers, with no restart and no settings table. Each override is
@@ -116,6 +117,16 @@ describe("/models set", () => {
     gateway().intake(command("/models set reader gpt-6.1"));
     expect(store.latestModelRoleOverrides().get("judges:1")).toBe("gemini-3.1-pro");
     expect(store.latestModelRoleOverrides().get("reader")).toBe("gpt-6.1");
+  });
+
+  it("/models set fast gemini is refused with the planner-never-agy line; /models set reader gemini saves and resolves the agy id", () => {
+    gateway().intake(command("/models set fast gemini"));
+    expect(replies()[0]).toContain("planner roles never use agy-cli");
+    expect(overrides()).toHaveLength(0);
+    expect(gateway().intake(command("/models set reader gemini"))).toMatchObject({ ok: true });
+    expect(store.latestModelRoleOverrides().get("reader")).toBe("gemini");
+    // the saved pattern resolves to the agy catalog id for the reader role (the stub's resolveAll is static, so ask the matcher)
+    expect(overrideCandidates("reader", undefined, "gemini", CATALOG).map((m) => `${m.provider}/${m.model}`)).toContain("agy-cli/gemini-3.1-pro");
   });
 
   it("the planner refusal says why: planner roles never use agy-cli", () => {

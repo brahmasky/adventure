@@ -5,7 +5,7 @@ import { agyLegDeps } from "./providers/agy-selftest.js";
 import type { OmpCheckResult } from "../omp/omp-version.js";
 import { resolveOmpConfig, type OmpConfig } from "../omp/omp-config.js";
 import type { ModelFamily, ModelString } from "../omp/model-string.js";
-import { staticRoleChains, type RoleChains } from "../omp/model-roles.js";
+import { plannerSafe, staticRoleChains, type RoleChains } from "../omp/model-roles.js";
 import type { LlmAuditScope, LlmCallRole, RunStore } from "../run/run-store.js";
 import type { LlmMediaAttachment, LlmProvider, LlmRequest, LlmResult } from "./types.js";
 import type { ToolAdapterResult } from "../tools/tool-registry.js";
@@ -211,7 +211,9 @@ export function oneShotAdapter(
   return {
     answer: async (req) => {
       if (req.media?.mime.startsWith("audio/")) return { ok: false, provider: "omp", error: OMP_AUDIO_REFUSED };
-      const chain = req.media ? cfg.media : (opts.chain ?? seatChain(cfg, scope.role));
+      const picked = req.media ? cfg.media : (opts.chain ?? seatChain(cfg, scope.role));
+      // answer/compose answer Paco like a planner turn: never agy-cli, even from a hand-set chain (spec 2026-11-18 §3.3)
+      const chain = scope.role === "answer" || scope.role === "compose" ? picked.filter(plannerSafe) : picked;
       const r = await spawnOneShot(
         {
           seat: scope.role, chain, prompt: req.system ? `${req.system}\n\n${req.question}` : req.question,

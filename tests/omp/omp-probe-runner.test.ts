@@ -200,3 +200,14 @@ describe("omp probe runner", () => {
     expect(probeRows()).toBe(0);
   });
 });
+
+describe("pickProbeModel never picks agy-cli", () => {
+  const AGY: ModelString = { provider: "agy-cli", model: "gemini-3.1-pro", effort: "low" };
+  it("skips an agy head on tiny for the next candidate", () => {
+    expect(pickProbeModel(roles([AGY, TINY]))).toEqual(TINY);
+  });
+  it("falls to fast when tiny is agy-only, and to none when both are", () => {
+    expect(pickProbeModel(roles([AGY], [FAST]))).toEqual(FAST);
+    expect(pickProbeModel(roles([AGY], [AGY]))).toBeNull();
+  });
+});

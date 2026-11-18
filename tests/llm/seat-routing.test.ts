@@ -105,6 +105,22 @@ describe("oneShotAdapter — the audited one-shot call every seat makes", () => 
     const rows = store.getLedgerEventsByCorrelation("cli:lane").filter((e) => e.event_type === "llm_attempt").map((e) => e.payload);
     expect(rows.map((p) => [p.role, p.model, p.outcome, p.routed_by])).toEqual([["lane", "claude-sonnet-5-5", "error", "jv_1"], ["lane", "gemini-3.8-flash", "ok", "jv_1"]]);
   });
+  // Spec 2026-11-18 §3.3: answer/compose answer Paco directly like a planner turn; a hand-set chain must never reach agy-cli.
+  it("answer with an explicit agy-only chain spawns nothing and fails", async () => {
+    const cfg = fakeCfg({ "*": { text: "never" } });
+    const chain = parseModelChain("agy-cli/gemini-3.1-pro:low");
+    const r = await oneShotAdapter(store, cfg, { correlation_id: "cli:ans", role: "answer" }, undefined, { chain, agy: INERT_AGY }).answer({ question: "Q" });
+    expect(r.ok).toBe(false);
+    expect(existsSync(join(dir, "argv.log"))).toBe(false);
+    expect(store.getLedgerEventsByCorrelation("cli:ans").filter((e) => e.event_type === "llm_attempt")).toEqual([]);
+  });
+  it("compose drops the agy leg from a mixed chain and runs the rest", async () => {
+    const cfg = fakeCfg({ "*": { text: "fine" } });
+    const chain = parseModelChain("agy-cli/gemini-3.1-pro:low,kimi-code/k3:low");
+    const r = await oneShotAdapter(store, cfg, { correlation_id: "cli:cmp", role: "compose" }, undefined, { chain, agy: INERT_AGY }).answer({ question: "Q" });
+    expect(r).toMatchObject({ ok: true, answer: "fine" });
+    expect(argv()[0]?.argv).toContain("kimi-code/k3");
+  });
   it("a lane call with no chain option rejects before any leg runs", async () => {
     const cfg = fakeCfg({ "*": { text: "never" } });
     await expect(oneShotAdapter(store, cfg, { correlation_id: "cli:lane2", role: "lane" }).answer({ question: "Q" })).rejects.toThrow(/lane seat/);

@@ -1690,6 +1690,39 @@ describe("PlannerSupervisor — the turn-owned chain (Jev tree spec §4-5)", () 
     expect(roles.refreshes).toBe(1);
   });
 
+  // Spec 2026-11-18 §3.3: a hand-edited Default list with an agy selector (static mode) must never spawn or pin it.
+  it("an agy selector in Default is never spawned or pinned and leaves no llm_attempt row", async () => {
+    const session = fakeSession();
+    const roles = fakeRoles({ default: ["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low"] });
+    const { store, sup } = harness(session, {}, { roles });
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(session.models.every((m) => !m.startsWith("agy-cli/"))).toBe(true);
+    expect(session.models).toContain("kimi-code/k3");
+    expect(store.getLedgerEvents(run_id).filter((e) => e.event_type === "llm_attempt").map((e) => e.payload as { provider: string }).filter((p) => p.provider === "agy-cli")).toEqual([]);
+  });
+  it("a Default list of only agy selectors is an empty role: no_planner_leg, nothing spawned", async () => {
+    const session = fakeSession();
+    const { store, sup, outcome } = harness(session, {}, { roles: fakeRoles({ default: ["agy-cli/gemini-3.1-pro:low"] }) });
+    const run_id = createQueuedTurnRun(store);
+    sup.submit(req(run_id)); await sup.whenIdle();
+    expect(failedOf(outcome, run_id)).toMatchObject({ error_type: "no_planner_leg" });
+    expect(session.models).toEqual([]);
+  });
+  it("pin itself refuses an agy target before setModel: no audit row, refused set grows, one console line", async () => {
+    const session = fakeSession();
+    const { store, sup } = harness(session, {}, { roles: fakeRoles() });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const run_id = createQueuedTurnRun(store);
+    const r = await (sup as unknown as { pin(t: unknown, s: unknown, m: unknown): Promise<unknown> })
+      .pin({ req: { run_id }, legsTried: 0 }, session, { provider: "agy-cli", model: "gemini-3.1-pro", effort: "low" });
+    expect(r).toBe("refused");
+    expect(session.models).toEqual([]);
+    expect(store.getLedgerEvents(run_id).filter((e) => e.event_type === "llm_attempt")).toEqual([]);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
   it("a pin omp refuses (`Model not found`) is one model_missing row and walks on: never pin_failed, no incident, never pinned again", async () => {
     // a Default[0] refused at spawn or pin must not become a per-turn failure; the refused set lasts the child's life
     const session = fakeSession({ setModel: async (n) => { if (n === 1) throw new PlannerRpcError("command_failed:set_model", "Model not found: anthropic/claude-sonnet-5-5"); } });

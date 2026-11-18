@@ -31,7 +31,7 @@ import { drainJudges, JUDGE_DRAIN_MS } from "./bridge-read-judge.js";
 import type { SettleReason } from "../decisions/entries/turn-settle.js";
 import type { TodoSnapshot } from "../decisions/settle-state.js";
 import type { JevRequest, JevResult } from "../jev/jev-client.js";
-import { selectorKey, STEP_UP } from "./model-roles.js";
+import { plannerSafe, selectorKey, STEP_UP } from "./model-roles.js";
 import { familyOf, type ModelFamily, type ModelString } from "./model-string.js";
 import { PLANNER_HEARTBEAT_MS, type OmpConfig } from "./omp-config.js";
 import { isGatewayFailure, ompProfileDir, ompRoot, OmpGatewayTokenMissing, writePlannerRouting } from "./omp-gateway.js";
@@ -528,10 +528,10 @@ export class PlannerSupervisor {
   }
 
   /** The spawn axis (spec §5): the Default role's candidates, minus what this child sequence refused. */
-  private spawnChain(): ModelString[] { return this.d.roles.candidates("default", { refused: this.refused }); }
+  private spawnChain(): ModelString[] { return this.d.roles.candidates("default", { refused: this.refused }).filter(plannerSafe); }
   /** The turn axis (spec §5): the routed role's candidates at the routed effort, minus what this child refused. */
   private turnChain(role: TurnRole, effort: Effort | null): ModelString[] {
-    return this.d.roles.candidates(role, { refused: this.refused, effort });
+    return this.d.roles.candidates(role, { refused: this.refused, effort }).filter(plannerSafe);
   }
   private workspace(): string { return chatWorkspace(this.d.ctx.data, this.d.chatId); }
   private incident(kind: string, detail: Record<string, unknown>): void {
@@ -854,6 +854,11 @@ export class PlannerSupervisor {
 
   /** set_model then set_thinking_level (planner-session.ts setModel); `model` moves only when both succeeded. */
   private async pin(turn: Turn, s: PlannerSessionLike, target: ModelString): Promise<PinResult> {
+    if (!plannerSafe(target)) { // belt and braces behind spawnChain/turnChain: agy-cli is no omp model, and no audit row (nothing was attempted)
+      this.refused.add(selectorKey(target));
+      console.error(`[planner] refused to pin ${selectorKey(target)}: planner roles never use agy-cli`);
+      return "refused";
+    }
     this.modelUnknown = true; // until set_model AND set_thinking_level both succeeded
     try {
       if ((await this.step(turn, s.setModel(target))) === ENDED) return ENDED;

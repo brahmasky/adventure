@@ -1,6 +1,7 @@
 import { errorCode } from "../domain/error-code.js";
 import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
+import { plannerSafe } from "./model-roles.js";
 import type { ModelString } from "./model-string.js";
 import { runOmpContractProbe, type ProbeCheckOutcome, type ProbeInput, type ProbeResult } from "./omp-contract-probe.js";
 import type { OmpConfig } from "./omp-config.js";
@@ -16,9 +17,9 @@ import type { RoleResolver } from "./role-resolver.js";
 export const OMP_CONTRACT_DRIFT = "omp_contract_drift";
 const DRIFT_KINDS: ReadonlySet<string> = new Set([OMP_CONTRACT_DRIFT]);
 
-/** The probe model: Tiny's head at low effort, else Fast's, else none (the probe then runs its model-free checks only). */
+/** The probe model: Tiny's first omp candidate at low effort, else Fast's, else none (the probe then runs its model-free checks only). agy-cli is no omp model (spec 2026-11-18 §3.3). */
 export function pickProbeModel(roles: Pick<RoleResolver, "candidates">): ModelString | null {
-  return roles.candidates("tiny", { effort: "low" })[0] ?? roles.candidates("fast", { effort: "low" })[0] ?? null;
+  return roles.candidates("tiny", { effort: "low" }).find(plannerSafe) ?? roles.candidates("fast", { effort: "low" }).find(plannerSafe) ?? null;
 }
 
 /** Record the row and sync the drift incident in one transaction: a page is never sent without its row, nor a row lost after it. */
