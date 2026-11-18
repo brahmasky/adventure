@@ -81,6 +81,7 @@ export const INCIDENT_ROUTE = {
   grow_publish_failed: page("I could not publish a skill I had finished; that one was dropped and I will write it again if it matters."),
   agy_containment_breach: page("My Google model reader did something it should not; I switched it off.", "check `/agy`, then `/agy clear`"),
   agy_settings_widened: page("The Google model reader's settings were widened; I switched it off.", "fix the file named in `/agy`, then `/agy clear`"),
+  agy_unavailable: page("My Google model reader (agy) can't run; Gemini legs fall back."),
   grow_seed_failed: log("An exemplar or an old skill could not be brought into the grow zone at start-up."),
   grow_backup_failed: log("The grow zone backup failed this round.")
 } as const satisfies Record<string, IncidentRule>;

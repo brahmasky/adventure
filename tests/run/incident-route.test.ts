@@ -16,7 +16,7 @@ const LOG_KINDS = ["heartbeat_gap", "core_overflow", "trust_tap_budget", "decisi
 describe("every opened kind has a rule", () => {
   const opened = [...SWEEP_INCIDENT_KINDS, ...SUPERVISOR_ALERT_KINDS, ...JEV_ANSWERED_RESOLVES, ...JEV_MODEL_INCIDENT_KINDS, "jev_model_check_stalled",
     ...ANCHOR_KINDS, OMP_READ_FORMAT_DRIFT, OMP_CONTRACT_DRIFT, "hostile_schedule_turn", "trust_card_failed",
-    "grow_zone_unavailable", "grow_publish_failed", "grow_seed_failed", "grow_backup_failed"];
+    "grow_zone_unavailable", "grow_publish_failed", "grow_seed_failed", "grow_backup_failed", "agy_unavailable"];
   for (const k of opened) it(`${k} is in the table`, () => expect(isRoutedKind(k)).toBe(true));
 });
 
@@ -41,11 +41,11 @@ describe("routes", () => {
   });
   it("every other table row pages, and the table size is pinned (a flipped, added or removed row fails)", () => {
     const keys = Object.keys(INCIDENT_ROUTE);
-    // 71 rows, 46 pages: the two agy guard kinds (google-via-agy task 5) are the newest pages
-    expect(keys).toHaveLength(71);
+    // 72 rows, 47 pages: agy_unavailable (google-via-agy task 7) is the newest page
+    expect(keys).toHaveLength(72);
     const notPage = new Set([...CARD_KINDS, ...LOG_KINDS]);
     const pages = keys.filter((k) => !notPage.has(k));
-    expect(pages).toHaveLength(46);
+    expect(pages).toHaveLength(47);
     for (const k of pages) { expect(routeOf(k)).toBe("page"); expect(incidentNotice(k, "x")?.topic).toBe("incident_page"); }
   });
   it("the unknown-kind stderr line prints once per kind per process", () => {
@@ -116,6 +116,10 @@ describe("operatorChat (P4)", () => {
 });
 
 describe("agy guard kinds", () => {
+  it("agy_unavailable pages (opened directly by the self-test, so not a sweep kind the sweep would close)", () => {
+    expect(routeOf("agy_unavailable")).toBe("page");
+    expect(SWEEP_INCIDENT_KINDS as readonly string[]).not.toContain("agy_unavailable");
+  });
   for (const k of ["agy_containment_breach", "agy_settings_widened"]) {
     it(`${k} is a routed page with an act pointing at /agy`, () => {
       expect(isRoutedKind(k)).toBe(true);

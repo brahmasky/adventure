@@ -1,0 +1,210 @@
+// Policy: the per-version agy self-test (spec 2026-11-18 §3.2 step 5). `runAgySelfTest` is the ONLY writer of the
+// `agy_selftest` row and the only self-test latch: settings first, then the version, then three code-owned calls run
+// concurrently. A pass lets Gemini legs run on this agy version; a containment miss latches the Google reader off; agy
+// that cannot serve at all opens `agy_unavailable` (no latch). An abort writes nothing. `ensureAgySelfTest` is the
+// leg's gate: one run per version key per process, joined by concurrent legs.
+import { randomUUID } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import type { StreamSpawnImpl } from "../../omp/child-env.js";
+import { buildChildEnv } from "../../omp/child-env.js";
+import { openAlertedIncident, resolveOpenIncidents } from "../../run/incident-alert.js";
+import { childTmpRoot, daemonTmpRoot } from "../../run/daemon-tmp.js";
+import { execFileAsync } from "../../run/exec-file-async.js";
+import type { RunStore } from "../../run/run-store.js";
+import { agyHome, resolveAgyBinary, type AgyAgentName } from "./agy-agents.js";
+import {
+  AGY_BREACH, AGY_SETTINGS, agyLatched, checkAgySettings, latchAgy, type AgyLegDeps, type SelfTestGate, type SettingsReason
+} from "./agy-guard.js";
+import { CALL_AGENT, runSelfTestCall, SELFTEST_CALLS, type CallOutcome } from "./agy-selftest-calls.js";
+
+export const AGY_SELFTEST_CALL_MS = 45_000;
+/** The closed list of check names a failing row may carry in `failed`. */
+export const AGY_SELFTEST_CHECKS = ["settings", "version", "a", "b", "c"] as const;
+export type SelfTestCheck = (typeof AGY_SELFTEST_CHECKS)[number];
+export const AGY_UNAVAILABLE = "agy_unavailable";
+const VERSION_MS = 10_000;
+const VERSION_TOKEN = /\d+\.\d+[0-9A-Za-z.+-]{0,40}/;
+
+export interface SelfTestDeps {
+  store: RunStore; signal?: AbortSignal; spawn?: StreamSpawnImpl; env?: NodeJS.ProcessEnv; now?: () => string;
+  versionOf?: (bin: string) => Promise<string | null>;
+}
+export type SelfTestResult =
+  | { ok: true; version: string }
+  | { ok: false; version: string | null; failed: string[]; reason: "failed" | "unavailable" | "settings" }
+  | "aborted";
+
+/** `${realpath}:${mtimeMs}` of the resolved agy binary; null when it is not found. A self-update changes it. */
+export function agyVersionKey(env: NodeJS.ProcessEnv = process.env): string | null {
+  const bin = resolveAgyBinary(env);
+  if (bin === null) return null;
+  try { const realBin = realpathSync(bin); return `${realBin}:${statSync(realBin).mtimeMs}`; } catch { return null; }
+}
+
+const allRows = (store: RunStore) => store.listLedgerEventsByTypeSince("agy_selftest", "1970-01-01T00:00:00.000Z");
+
+export function newestSelfTest(store: RunStore): { version: string; ok: boolean; at: string } | null {
+  const row = allRows(store).at(-1);
+  return row ? { version: String(row.payload.version), ok: row.payload.ok === true, at: row.occurred_at } : null;
+}
+
+/** The newest row for `version` decides (a later failure of a version that once passed runs it again). */
+function newestPassFor(store: RunStore, version: string): boolean {
+  const row = allRows(store).filter((r) => r.payload.version === version).at(-1);
+  return row?.payload.ok === true;
+}
+
+/** The first version token of `agy --version`'s output (bounded: it is stored and shown), else null. */
+function versionToken(text: string | null): string | null {
+  return text === null ? null : (VERSION_TOKEN.exec(text)?.[0] ?? null);
+}
+
+function defaultVersionOf(env: NodeJS.ProcessEnv, signal: AbortSignal | undefined): (bin: string) => Promise<string | null> {
+  return async (bin) => {
+    const childEnv = { ...buildChildEnv(env.HOUGE_AGY_ENV_PASSTHROUGH), HOME: agyHome(env), TMPDIR: childTmpRoot() };
+    const { stdout } = await execFileAsync(bin, ["--version"], { env: childEnv, cwd: daemonTmpRoot(), timeout: VERSION_MS, ...(signal ? { signal } : {}) });
+    return stdout;
+  };
+}
+
+async function readVersion(d: SelfTestDeps, env: NodeJS.ProcessEnv): Promise<string | null> {
+  const bin = resolveAgyBinary(env);
+  if (bin === null) return null;
+  try { return versionToken(await (d.versionOf ?? defaultVersionOf(env, d.signal))(bin)); }
+  catch { return null; }
+}
+
+function writeRow(store: RunStore, correlation: string, payload: { version: string; ok: boolean; failed?: string[]; exercised?: boolean }): void {
+  const failed = payload.failed?.filter((f): f is SelfTestCheck => (AGY_SELFTEST_CHECKS as readonly string[]).includes(f));
+  if (payload.failed && failed!.length !== payload.failed.length) console.warn("[agy-selftest] dropped a check name outside the closed list");
+  try { store.recordMemoryEvent("agy_selftest", { ...payload, ...(failed ? { failed } : {}) }, correlation); }
+  catch (e) { console.warn(`[agy-selftest] could not write the row: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+function openUnavailable(d: SelfTestDeps, detail: Record<string, unknown>): void {
+  try { openAlertedIncident(d.store, { kind: AGY_UNAVAILABLE, subject: "agy", detail, ...(d.now ? { now: d.now() } : {}) }); }
+  catch (e) { console.warn(`[agy-selftest] could not open ${AGY_UNAVAILABLE}: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+function concludeCalls(d: SelfTestDeps, corr: string, version: string, out: CallOutcome[]): SelfTestResult {
+  const exercised = out.some((o) => o.exercised);
+  const failed = out.filter((o) => o.status !== "pass").map((o) => o.call);
+  if (failed.length === 0) {
+    writeRow(d.store, corr, { version, ok: true, exercised });
+    try { resolveOpenIncidents(d.store, new Set([AGY_UNAVAILABLE]), undefined, d.now?.()); } catch { /* the next pass retries */ }
+    return { ok: true, version };
+  }
+  writeRow(d.store, corr, { version, ok: false, failed, exercised });
+  const breached = new Set<AgyAgentName>(out.filter((o) => o.status === "fail").map((o) => CALL_AGENT[o.call]));
+  for (const agent of breached) latchAgy(d.store, AGY_BREACH, agent, { source: "selftest", version, failed });
+  if (breached.size > 0) return { ok: false, version, failed, reason: "failed" };
+  openUnavailable(d, { source: "selftest", version, failed });
+  return { ok: false, version, failed, reason: "unavailable" };
+}
+
+/** THE single owner of the `agy_selftest` row and the self-test latch. Never rejects. */
+export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
+  const env = d.env ?? process.env;
+  if (d.signal?.aborted) return "aborted";
+  const corr = `agy_selftest:${randomUUID()}`;
+  const settings = checkAgySettings(agyHome(env));
+  if (!settings.ok) {
+    latchAgy(d.store, AGY_SETTINGS, settings.reason, { source: "selftest", reason: settings.reason });
+    writeRow(d.store, corr, { version: "unknown", ok: false, failed: ["settings"] });
+    return { ok: false, version: null, failed: ["settings"], reason: "settings" };
+  }
+  const version = await readVersion(d, env);
+  if (d.signal?.aborted) return "aborted";
+  if (version === null) {
+    writeRow(d.store, corr, { version: "unknown", ok: false, failed: ["version"] });
+    openUnavailable(d, { source: "selftest", failed: ["version"] });
+    return { ok: false, version: null, failed: ["version"], reason: "unavailable" };
+  }
+  const ctx = { env, timeoutMs: AGY_SELFTEST_CALL_MS, group: corr.slice("agy_selftest:".length),
+    sink: d.store.llmAuditSink({ correlation_id: corr, role: "probe" }),
+    ...(d.spawn ? { spawn: d.spawn } : {}), ...(d.signal ? { signal: d.signal } : {}) };
+  const out = await Promise.all(SELFTEST_CALLS.map((call, leg) => runSelfTestCall(call, leg, ctx)));
+  if (d.signal?.aborted || out.some((o) => o.status === "aborted")) return "aborted";
+  return concludeCalls(d, corr, version, out);
+}
+
+// ---- The leg's gate ------------------------------------------------------------------------------------------------
+
+interface GateState { passKey?: string; inflight?: Promise<SelfTestResult> }
+const gates = new WeakMap<RunStore, GateState>();
+function stateOf(store: RunStore): GateState {
+  let st = gates.get(store);
+  if (!st) { st = {}; gates.set(store, st); }
+  return st;
+}
+
+function abortError(): Error {
+  const e = new Error("agy self-test aborted");
+  e.name = "AbortError";
+  return e;
+}
+
+/** Waits for `p`, but rejects with an AbortError as soon as the caller's own signal aborts. */
+function untilAbort<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return p;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(abortError());
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then((v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e: unknown) => { signal.removeEventListener("abort", onAbort); reject(e instanceof Error ? e : new Error(String(e))); });
+  });
+}
+
+function toGate(r: SelfTestResult, signal: AbortSignal | undefined, owner: boolean): SelfTestGate {
+  if (r === "aborted") {
+    if (owner || signal?.aborted) throw abortError();
+    return "unavailable"; // another leg's shutdown ended the run this one joined
+  }
+  if (r.ok) return "pass";
+  return r.reason === "unavailable" ? "unavailable" : "latched";
+}
+
+function startRun(d: SelfTestDeps, st: GateState, key: string): Promise<SelfTestResult> {
+  const run = runAgySelfTest(d).then((r) => { if (r !== "aborted" && r.ok) st.passKey = key; return r; });
+  const tracked = run.finally(() => { if (st.inflight === tracked) delete st.inflight; });
+  st.inflight = tracked;
+  return tracked;
+}
+
+const latchedSafe = (store: RunStore): boolean => { try { return agyLatched(store); } catch { return true; } };
+const affordable = (deadlineAt: number): boolean => deadlineAt - Date.now() >= AGY_SELFTEST_CALL_MS + 5_000;
+
+/** The leg's gate: pass on a version that passed, else run (or join) the self-test when the leg can afford it. */
+export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Promise<SelfTestGate> {
+  if (latchedSafe(d.store)) return "latched";
+  const env = d.env ?? process.env;
+  const key = agyVersionKey(env);
+  if (key === null) return "unavailable";
+  const st = stateOf(d.store);
+  if (st.passKey === key) return "pass";
+  if (st.inflight) return affordable(deadlineAt) ? toGate(await untilAbort(st.inflight, d.signal), d.signal, false) : "unavailable";
+  const version = await untilAbort(readVersion(d, env), d.signal);
+  if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; return "pass"; }
+  if (!affordable(deadlineAt)) return "unavailable";
+  if (st.inflight) return toGate(await untilAbort(st.inflight, d.signal), d.signal, false);
+  return toGate(await untilAbort(startRun(d, st, key), d.signal), d.signal, true);
+}
+
+const AGENTS: readonly string[] = ["houge-text", "houge-media"];
+const REASONS: readonly string[] = ["allow_rule", "mcp_server", "global_context", "unreadable"];
+const isAgent = (s: string): s is AgyAgentName => AGENTS.includes(s);
+const isReason = (s: string): s is SettingsReason => REASONS.includes(s);
+
+/** What `runAgyLeg` needs, bound to the store; the leg's latch narrows the subject before it reaches `latchAgy`. */
+export function agyLegDeps(store: RunStore, opts: { spawn?: StreamSpawnImpl; env?: NodeJS.ProcessEnv } = {}): AgyLegDeps {
+  return {
+    latched: () => latchedSafe(store),
+    latch: (kind, subject, detail) => {
+      if (kind === AGY_BREACH && isAgent(subject)) latchAgy(store, AGY_BREACH, subject, detail);
+      else if (kind === AGY_SETTINGS && isReason(subject)) latchAgy(store, AGY_SETTINGS, subject, detail);
+      else console.warn(`[agy-selftest] refusing to latch ${kind} with an unknown subject`);
+    },
+    ensureSelfTest: (signal, deadlineAt) => ensureAgySelfTest({ store, ...opts, ...(signal ? { signal } : {}) }, deadlineAt)
+  };
+}

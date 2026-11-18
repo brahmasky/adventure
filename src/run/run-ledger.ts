@@ -357,7 +357,7 @@ const requiredPayloadFields = {
   // Spec 2026-11-02 §4.2: one probe before a tier adopts a model. Codes only (plan P17): purpose head|previous|tap,
   // result pass|model_missing|inconclusive, kind a closed failure code — never the model's reply or omp's text.
   model_probe: ["tier", "selector", "purpose", "result", "kind"],
-  // The agy containment self-test verdict per agy version (version, ok; optional failed[] / exercised[] of closed check names; never agy text).
+  // The agy containment self-test verdict per agy version (version, ok; optional failed[] of closed check names, exercised boolean; never agy text).
   agy_selftest: ["version", "ok"],
   improve_signal_skipped: ["signal", "code"],
   improve_tick: ["phase", "local_date"],
