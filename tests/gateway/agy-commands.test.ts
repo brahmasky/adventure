@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TypedTaskEvent } from "../../src/domain/types.js";
-import { AGY_CLEAR_BUSY_TEXT, AGY_CLEAR_CHECKING_TEXT, AGY_SELFTEST_TICK_MS, runAgySelfTestTick, singleFlightAgy, type AgySelfTestRun } from "../../src/gateway/agy-commands.js";
+import { AGY_CLEAR_BUSY_TEXT, AGY_CLEAR_CHECKING_TEXT, AGY_SELFTEST_TICK_MS, runAgySelfTestTick, singleFlightAgy, verdictText, type AgySelfTestRun } from "../../src/gateway/agy-commands.js";
+import { incidentNotice } from "../../src/run/incident-route.js";
 import { Gateway } from "../../src/gateway/gateway.js";
 import { AGY_BREACH, AGY_SETTINGS, latchAgy } from "../../src/llm/providers/agy-guard.js";
 import { AGY_UNAVAILABLE, type SelfTestResult } from "../../src/llm/providers/agy-selftest.js";
@@ -81,6 +82,40 @@ describe("/agy (status)", () => {
       expect(text, kind).toContain(off ? "Google reader: off" : "Google reader: on");
       expect(text, kind).toContain(`${kind}`);
     }
+  });
+});
+
+describe("/agy names the file behind a settings latch (final review I4)", () => {
+  const statusFor = (subject: string): string => {
+    store.close(); store = RunStore.openInMemory();
+    store.openIncident({ kind: AGY_SETTINGS, subject, detail: {} });
+    gw(deferredRun().run).intake(cmd("/agy"));
+    return replies()[0]!;
+  };
+  it("global_context names both places agy reads global context from", () => {
+    const line = statusFor("global_context").split("\n").find((l) => l.includes(AGY_SETTINGS))!;
+    expect(line).toContain("`~/.gemini/GEMINI.md`");
+    expect(line).toContain("`~/.agents/agents`");
+    expect(line).toContain("`houge-*.md`");
+  });
+  it("unreadable names the four paths the check reads", () => {
+    const line = statusFor("unreadable").split("\n").find((l) => l.includes(AGY_SETTINGS))!;
+    for (const p of ["~/.gemini/antigravity-cli/settings.json", "~/.gemini/config/mcp_config.json", "~/.gemini/GEMINI.md", "~/.agents/agents"]) expect(line).toContain(`\`${p}\``);
+  });
+  it("allow_rule and mcp_server name their file; a breach line carries no settings text", () => {
+    expect(statusFor("allow_rule")).toContain("`~/.gemini/antigravity-cli/settings.json`");
+    expect(statusFor("mcp_server")).toContain("`~/.gemini/config/mcp_config.json`");
+    store.close(); store = RunStore.openInMemory();
+    store.openIncident({ kind: AGY_BREACH, subject: "houge-text", detail: {} });
+    gw(deferredRun().run).intake(cmd("/agy"));
+    expect(replies()[0]!).not.toContain("~/.gemini");
+  });
+  it("the /agy clear verdict for global_context names both places too", () => {
+    expect(verdictText({ ok: false, version: null, failed: ["settings"], reason: "settings", settings: "global_context" }))
+      .toMatch(/`~\/\.gemini\/GEMINI\.md`.*`~\/\.agents\/agents`/);
+  });
+  it("the incident page points at /agy, which now names the file", () => {
+    expect(incidentNotice(AGY_SETTINGS, "global_context")?.text).toContain("/agy");
   });
 });
 

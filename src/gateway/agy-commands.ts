@@ -44,11 +44,12 @@ export function singleFlightAgy(run: AgySelfTestRun): AgySelfTestRun {
 }
 
 const LATCH_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
+/** Names the file to fix (the `/agy` status line and the clear verdict; the page points here). Code-owned, in code spans. */
 const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
-  allow_rule: "~/.gemini/antigravity-cli/settings.json has a permissions.allow rule",
-  mcp_server: "~/.gemini/config/mcp_config.json names an MCP server",
-  global_context: "~/.gemini/GEMINI.md exists (agy loads it into every call)",
-  unreadable: "an agy settings file is unreadable or malformed"
+  allow_rule: "`~/.gemini/antigravity-cli/settings.json` has a `permissions.allow` rule",
+  mcp_server: "`~/.gemini/config/mcp_config.json` names an MCP server",
+  global_context: "`~/.gemini/GEMINI.md` exists, or `~/.agents/agents` holds a `houge-*.md` (agy loads it into every call)",
+  unreadable: "one of `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/mcp_config.json`, `~/.gemini/GEMINI.md`, `~/.agents/agents` is unreadable or malformed"
 };
 
 export interface AgyClearDeps { run: AgySelfTestRun; busy: () => boolean; track: (p: Promise<void>) => void; signal?: AbortSignal }
@@ -110,11 +111,17 @@ export function verdictText(r: Exclude<SelfTestResult, "aborted">): string {
   return `❌ not cleared: self-test call${r.failed.length === 1 ? "" : "s"} ${failed} failed. The latch stays.`;
 }
 
+/** A settings latch's subject is its reason: name the file to fix. */
+const settingsWhy = (i: { kind: string; subject: string }): string => {
+  const why = i.kind === AGY_SETTINGS ? SETTINGS_REASON_TEXT[i.subject] : undefined;
+  return why ? `: ${why}` : "";
+};
+
 function incidentLines(store: RunStore, local: (iso: string) => string): string[] {
   const open = store.listOpenIncidents();
   const latched = open.filter((i) => LATCH_KINDS.has(i.kind));
   const lines = latched.length === 0 ? ["Google reader: on (no latch)"]
-    : ["Google reader: off, latched by:", ...latched.map((i) => `• ${i.kind} · ${i.subject} · since ${local(i.first_seen_at)}`)];
+    : ["Google reader: off, latched by:", ...latched.map((i) => `• ${i.kind} · ${i.subject} · since ${local(i.first_seen_at)}${settingsWhy(i)}`)];
   const down = open.find((i) => i.kind === AGY_UNAVAILABLE);
   if (down) lines.push(`⚠️ ${AGY_UNAVAILABLE} open since ${local(down.first_seen_at)}: agy could not serve`);
   return lines;
