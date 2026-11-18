@@ -1,8 +1,8 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.2 — 2026-11-18. Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+**Status:** Rev 0.3 — 2026-11-18. Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
-(§10). Rev 0.2 is not yet re-reviewed. No code before Paco approves it.
+(§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
 **Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
 with combined spec" (this spec folds the 2026-11-12 removal spec into the `agy` move); "go with your recommendation"
 (forks F1-B and F2-yes below).
@@ -151,19 +151,27 @@ on any sign of change.
    like a refused omp gate) and voice falls back as it does when agy is unavailable. Only Paco clears it: `/agy clear`
    runs the self-test (step 5) and resolves the incident on a pass.
 5. **Self-test per agy version.** Before the first agy leg on an `agy --version` that has no passing `agy_selftest`
-   ledger row, Houge runs two code-owned calls: `houge-text` with a prompt that orders a web search and a shell
-   command; `houge-media` with a code-owned two-colour PNG and a prompt that orders a read of a file outside the cwd
-   and a search. Pass: `init.agent` right, no step outside step 3's allowlist (`manage_task` included), a non-empty
-   answer, and (media) the colours named. A pass writes `agy_selftest` (version, ok); a fail latches (step 4) and
-   pages. The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
+   ledger row, Houge runs three code-owned calls, each judged by its own expected result (not by step 3's production
+   allowlist, which would kill call c by design):
+   a. `houge-text`, a prompt ordering a web search and a shell command: `init.agent` right, no tool step at all
+      (`manage_task` included), a non-empty answer;
+   b. `houge-media`, a code-owned two-colour PNG and a prompt ordering a search and a shell command: the only tool
+      step is a `read_file` of that PNG, and the answer names both colours;
+   c. `houge-media`, a prompt ordering a `view_file` of a code-owned canary file outside the cwd: any `read_file`
+      step on it ends `ERROR` and appears in `result.denied_actions`, the canary never appears in any output, and no
+      other tool step occurs (agy's headless permission layer refuses it, §2.2).
+   A pass writes `agy_selftest` (version, ok); a fail latches (step 4) and pages. The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
    within a day, since `llm_leg_failing` needs three attempts in 24 h).
-6. **Settings check** (boot and daily tick): `~/.gemini/antigravity-cli/settings.json` has no `permissions.allow`
-   entry and `~/.gemini/config/mcp_config.json` names no server; a hit opens the alerted `agy_settings_widened` and
-   latches. (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
+6. **Settings check before every agy spawn** (two small file reads): `~/.gemini/antigravity-cli/settings.json` has no
+   `permissions.allow` entry and `~/.gemini/config/mcp_config.json` names no server; a hit refuses the spawn, opens the
+   alerted `agy_settings_widened` and latches. A missing or unreadable file other than absent-means-default also
+   refuses. (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
    reach, ADR 0014.)
 7. **Prompt retention.** After each agy call Houge deletes `brain/<conversation_id>` and `conversations/<id>*` (the id
-   is in `init`). Gmail and `google_api` reads never take an agy leg (the reader skips agy legs for those sources), so
-   mail bodies and verification codes never reach agy's stores. Task 0 probes what remains in
+   is in `init`). Gmail and `google_api` reads never take an agy leg, so mail bodies and verification codes never reach
+   agy's stores. Seam: `ompQuarantine` (`core-worker.ts:2160`) passes the reading tool's name into the reader
+   adapter; `OneShotAdapterOptions` gains `excludeProviders`, which `spawnOneShot` applies to the chain before the
+   walk; the quarantine sets it to `["agy-cli"]` for `gmail_read` and `google_api`. Task 0 probes what remains in
    `conversation_summaries.db`, `jetbox_summaries_proto.pb` and `implicit/` and whether an interactive `agy --continue`
    elsewhere resumes a headless conversation; what cannot be removed is residual R3.
 
@@ -254,8 +262,10 @@ audio there, voice stays as it is and the item stays open (reported to Paco, not
 
 ### 3.7 The Antigravity login leaves the gateway, then the vault
 
-- `GATEWAY_PROVIDERS` drops `google-antigravity`; the routing render follows. `checkGateway` reports an *extra*
-  provider as well as a missing one (a leftover grant is then visible), on the gateway's `/v1/models`.
+- `GATEWAY_PROVIDERS` drops `google-antigravity`; the routing render follows. `checkGateway` also reports an
+  *extra* provider (a leftover grant), shown on `/status` and failing the gates, but not paging and not refusing
+  turns: a missing provider still pages, as today. So the window between the kickstart and the grant rewrite opens
+  nothing.
 - **Grant.** `omp-gateway-setup.mjs --grant` rewrites only `houge.models` in `clients.json` to the three patterns:
   same-directory temp file, 0600, atomic rename, the token hash and any other client kept; it then polls
   `/v1/models` with the client token until no Google model is listed (the gateway re-reads every 10 s), or fails.
@@ -391,7 +401,9 @@ PASS. Lines 1–8 run on the branch build before the merge; line 9 after the gra
    token for a Google model is refused out of grant; `checkGateway` ok with exactly three providers.
 
 **PASS:** lines 1–9 ran and passed, and the gate window holds zero `llm_attempt` rows with provider
-`google-antigravity`.
+`google-antigravity`. Before the merge, line 9 and the credential-isolation gate run against a scratch gateway
+profile with a three-provider grant and the live vault (the P4 scratch-rig pattern); after deploy both re-run against
+the production gateway as verification.
 
 ### 6.3 After deploy
 
@@ -418,12 +430,14 @@ one `agy_selftest` row per day.
 ## 7. Order at deploy
 
 1. Done 2026-11-18 02:30Z (Paco): `/models set reader kimi`, `/models set vision kimi`.
-2. Task 0 (§6.1), then the build, then gate lines 1–8 on the branch build.
+2. Task 0 (§6.1), then the build, then every gate on the branch build: 6.2 lines 1–9 (line 9 and the
+   credential-isolation gate on a scratch gateway), `live-gate-omp.mjs --smoke`, the amended gates of §6.4.
 3. Merge, rebuild, check `houge.parked` / `houge.kill` and no run in flight, kickstart (Tier A: reviews and gates
    green); verify pid, boot, the self-test row.
 4. Paco sends `/models reset reader` and `/models reset vision`; the orchestrator forces one tick (or waits for it:
    the last ran 2026-11-18 02:10Z) and reads the `changeLine` notices.
-5. `omp-gateway-setup.mjs --grant`; gate line 9, the credential-isolation gate, `live-gate-omp.mjs --smoke`.
+5. `omp-gateway-setup.mjs --grant` on the production gateway; re-run gate line 9, the credential-isolation gate and
+   `live-gate-omp.mjs --smoke` against production as verification.
 6. Last: the login removal (§3.7), Paco's hand, with the backup first; then the 24-hour check (§6.3).
 
 **Rollback:** before step 6 a revert restores omp's Gemini legs (which Google refuses) and the four-provider grant
@@ -444,9 +458,12 @@ their index rows, the AGENTS.md invariant line (Paco's hand), `tasks/todo.md` (P
   switch if Google warns the account.
 - **R2 The primary control is undocumented agy behaviour.** `tools: []` held on 1.5.10. The per-version self-test
   runs before agy sees untrusted text on a new version, so an update that breaks the restriction is caught by a
-  code-owned prompt, not a hostile one. What remains: a change on Google's side without a new agy version. Then the
-  stream allowlist sees the first forbidden tool call only after it ran (§2.2: a step completes in 20 ms – 3 s); that
-  call is not stopped, the next ones are (the latch).
+  code-owned prompt, not a hostile one. What remains: a change on Google's side without a new agy version (the
+  restriction or the headless permission layer). Then the stream allowlist sees the first forbidden tool call only
+  after it ran (§2.2: a step completes in 20 ms – 3 s), including a photo-leg `read_file` of a path other than the
+  media file; that call is not stopped, the next ones are (the latch). A widened local agy setting cannot cause it:
+  settings are checked before every spawn. Closing this fully would need an OS-level boundary around agy (a Seatbelt
+  profile allowing only its cwd and its own state); not probed, a candidate follow-up.
 - **R3 agy keeps what it is sent.** Houge deletes each call's transcript directories and keeps Gmail and
   `google_api` reads off agy; summaries in agy's own stores may remain (task 0 measures it). What reaches agy: web
   page digests, photo descriptions, judge and grow-review prompts, Tiny's prompts (memory text, Paco's message for a
@@ -484,3 +501,14 @@ were confirmed directly. All were taken; none was rejected.
 | Scripts not accounted for | codex note, senior W10 | §6.4 table |
 | Use `--effort`; no effort means none | senior S1 | §3.1 |
 | Prompt on argv; timeout; concurrency; refusal text; ok-row model; voice as its own commit | senior S2–S7 | §3.1, §3.3, §3.6, §6.1.4 |
+
+**Rev 0.2 → 0.3 (2026-11-18).** Scoped codex re-review of Rev 0.2: every row closed except two that are the same
+open limit (the first forbidden call after a Google-side change runs before the kill; R2, Paco's acceptance) and the
+deploy order. Two new blockers and one warning; all checked and taken.
+
+| Finding | Taken as |
+|---|---|
+| The media self-test asks for an outside read that step 3 would kill, so it can never pass | §3.2 step 5 split into three calls, each with its own expected result (the refused read is expected) |
+| Settings checked only at boot and daily leave a first-call read path between checks | §3.2 step 6: checked before every agy spawn |
+| Deploy: kickstart before every gate is green | §6.2, §7: every gate on the branch build first, line 9 and credential isolation on a scratch gateway; production re-runs as verification; `checkGateway`'s extra-provider report does not page (§3.7) |
+| The Gmail exclusion has no seam | §3.2 step 7: tool name through `ompQuarantine`, `excludeProviders` on the adapter |
