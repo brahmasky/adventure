@@ -2,7 +2,8 @@
 // `agy_selftest` row and the only self-test latch: settings first, then the version, then three code-owned calls run
 // concurrently. A pass lets Gemini legs run on this agy version; a containment miss latches the Google reader off; agy
 // that cannot serve at all opens `agy_unavailable` (no latch). An abort writes nothing. `ensureAgySelfTest` is the
-// leg's gate: one run per version key per process, joined by concurrent legs.
+// leg's gate: one run per version key per process, joined by concurrent legs; while `agy_unavailable` is open only a
+// fresh run passes (and resolves it).
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import type { StreamSpawnImpl } from "../../omp/child-env.js";
@@ -150,7 +151,7 @@ function abortedRun(d: SelfTestDeps, version: string, out: CallOutcome[]): "abor
   return "aborted";
 }
 
-/** THE single owner of the `agy_selftest` row and the self-test latch. Never rejects. */
+/** THE single owner of the `agy_selftest` row and the self-test latch. Rejects only if the store cannot give an audit sink. */
 export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
   const env = d.env ?? process.env;
   if (d.signal?.aborted) return "aborted";
