@@ -15,7 +15,8 @@ export interface StreamOutcome {
   errorText?: string; usage?: unknown; manageTask: number; toolSteps: number; breach?: Breach; sawResult: boolean;
 }
 export interface StreamJudge { onLine(line: string): LineVerdict; outcome(): StreamOutcome }
-export interface StreamJudgeOpts { agent: AgyAgentName; mediaRealpath?: string; realpath?: (p: string) => string | null }
+/** `mediaPath` is the path the leg was given (lexical); `mediaRealpath` is what it resolved to before the spawn. */
+export interface StreamJudgeOpts { agent: AgyAgentName; mediaRealpath?: string; mediaPath?: string; realpath?: (p: string) => string | null }
 
 const READ_TOOLS = new Set(["read_file", "view_file"]);
 const ERROR_TEXT_MAX = 200;
@@ -83,9 +84,17 @@ function judgeRead(st: State, o: StreamJudgeOpts, step: Obj): LineVerdict {
   // A relative path would resolve against the daemon cwd, never against agy's: not judged, refused.
   if (p === undefined || !path.isAbsolute(p) || o.mediaRealpath === undefined) return breach(st, "path");
   const resolved = (o.realpath ?? defaultRealpath)(p);
+  // The media file itself, gone (the stage deadline removed its dir): containment, never an escape, so no latch.
+  if (resolved === null && isMediaPath(p, o)) return breach(st, "path", false);
   // Every accepted read equals the one media realpath, so a second distinct path is a mismatch here.
   if (resolved === null || resolved !== o.mediaRealpath) return breach(st, "path");
   return "continue";
+}
+
+/** Lexically the media path: the one the leg was given, or its realpath (agy may report either). */
+function isMediaPath(p: string, o: StreamJudgeOpts): boolean {
+  const lexical = path.resolve(p);
+  return lexical === o.mediaRealpath || (o.mediaPath !== undefined && lexical === path.resolve(o.mediaPath));
 }
 
 function judgeTool(st: State, o: StreamJudgeOpts, step: Obj): LineVerdict {

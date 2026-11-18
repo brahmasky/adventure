@@ -109,6 +109,22 @@ describe("agy stream judge: synthetic negatives all latch", () => {
     expect(mk(() => null, "read_file").breach).toEqual({ offender: "path", latch: true });
   });
 
+  it("a media file removed mid-call (the stage deadline): containment without a latch; any other unresolved or foreign path still latches", () => {
+    const mk = (p: string, mediaPath: string | undefined, resolved: string | null) => {
+      const j = createStreamJudge({ agent: AGY_MEDIA_AGENT, mediaRealpath: MEDIA, ...(mediaPath ? { mediaPath } : {}), realpath: () => resolved });
+      j.onLine(JSON.stringify({ event: "init", conversation_id: "c", init: { agent: "houge-media", tools: [] } }));
+      const v = j.onLine(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { parameters: { Path: p } } } }));
+      return { v, breach: j.outcome().breach };
+    };
+    // the given path (lexical) and its realpath both count as "the media path", even once neither resolves
+    expect(mk("/var/x/media.png", "/var/x/media.png", null)).toEqual({ v: "kill", breach: { offender: "path", latch: false } });
+    expect(mk(MEDIA, "/var/x/media.png", null)).toEqual({ v: "kill", breach: { offender: "path", latch: false } });
+    expect(mk("/var/x/../x/media.png", "/var/x/media.png", null).breach).toEqual({ offender: "path", latch: false });
+    // an unresolved path that is not the media path, and a resolved foreign path, are escapes
+    expect(mk("/etc/other.png", "/var/x/media.png", null).breach).toEqual({ offender: "path", latch: true });
+    expect(mk("/etc/passwd", "/var/x/media.png", "/etc/passwd").breach).toEqual({ offender: "path", latch: true });
+  });
+
   it("the same media path read twice is fine; a symlink resolves to the media realpath", () => {
     const j = createStreamJudge({ agent: AGY_MEDIA_AGENT, mediaRealpath: MEDIA, realpath: (p) => (p === "/link" ? MEDIA : p) });
     j.onLine(JSON.stringify({ event: "init", conversation_id: "c", init: { agent: "houge-media", tools: [] } }));

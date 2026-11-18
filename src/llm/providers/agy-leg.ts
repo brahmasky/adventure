@@ -17,7 +17,8 @@ import {
 } from "./agy-agents.js";
 import { AGY_BREACH, AGY_SETTINGS, checkAgySettings, dropAgyConversation, type AgyLegDeps } from "./agy-guard.js";
 import { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS } from "./agy-constants.js";
-export { UNAVAILABLE_MARKERS };import { createStreamJudge, type StreamOutcome } from "./agy-stream.js";
+import { createStreamJudge, type StreamOutcome } from "./agy-stream.js";
+export { UNAVAILABLE_MARKERS };
 
 const ERROR_MAX = 200;
 
@@ -126,7 +127,7 @@ function mediaReal(file: string): string | null {
 
 /** Spawns agy in `cwd` and returns how it ended with what the judge saw. */
 async function spawnAgy(i: AgyLegInput, d: AgyLegRunDeps, cwd: string, body: string, mediaRealpath: string | undefined, env: NodeJS.ProcessEnv): Promise<{ res: StreamSpawnResult; out: StreamOutcome }> {
-  const judge = createStreamJudge({ agent: i.agent, ...(mediaRealpath ? { mediaRealpath } : {}) });
+  const judge = createStreamJudge({ agent: i.agent, ...(mediaRealpath && i.media ? { mediaRealpath, mediaPath: i.media.path } : {}) });
   const args = agyArgv({ agent: i.agent, model: i.model, ...(i.effort === undefined ? {} : { effort: i.effort }), prompt: agyPrompt(body) });
   const childEnv = { ...buildChildEnv(env.HOUGE_AGY_ENV_PASSTHROUGH), TMPDIR: childTmpRoot(), HOME: agyHome(env) };
   writeAgentFile(cwd, i.agent);

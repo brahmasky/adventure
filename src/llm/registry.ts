@@ -277,7 +277,7 @@ function parseMediaInput(raw: unknown): LlmMediaAttachment | undefined | "invali
 
 /**
  * The `(input) => ToolAdapterResult` shape the CapabilityRunner, the quarantine wall and the media
- * ingest step call: `{question, system?, media?}` in, `{question, answer, model, provider}` out.
+ * ingest step call: `{question, system?, media?, signal?}` in, `{question, answer, model, provider}` out.
  * The attachment is validated HERE, before any leg runs. System prompt precedence: `input.system`,
  * then `HOUGE_ASK_SYSTEM_PROMPT`, then {@link DEFAULT_ASK_SYSTEM_PROMPT}.
  */
@@ -291,7 +291,9 @@ export function llmToolAdapter(
     const media = parseMediaInput(input.media);
     if (media === "invalid") return { ok: false, error: "media rejected" };
     const system = typeof input.system === "string" && input.system.length > 0 ? input.system : defaultSystem();
-    const r = await seat.answer({ question, system, ...(media ? { media } : {}) });
+    // The caller's stop (the media stage deadline): aborting it kills the leg's process group.
+    const signal = input.signal instanceof AbortSignal ? input.signal : undefined;
+    const r = await seat.answer({ question, system, ...(media ? { media } : {}), ...(signal ? { signal } : {}) });
     if (!r.ok) return { ok: false, error: r.error };
     return { ok: true, output: { question, answer: r.answer, model: r.model, provider: r.provider,
       ...(typeof r.family_collapse === "boolean" ? { family_collapse: r.family_collapse } : {}) } };

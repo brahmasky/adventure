@@ -95,7 +95,7 @@ export async function ingestMedia(deps: MediaIngestDeps, ref: TelegramMediaRef, 
   void pending.finally(cleanup);
   const outcome = await withDeadline(pending, deps.stageDeadlineMs ?? MEDIA_STAGE_DEADLINE_MS);
   if (outcome === DEADLINE) {
-    stage.abort(); // cancels an in-flight download; a CLI leg settles on its own 45 s timeout and is discarded
+    stage.abort(); // cancels an in-flight download or kills the media leg's process group, before the dir goes
     await cleanup();
     return fail(ref.kind, "timeout", { ...base, latency_ms: now() - t0, detail: "stage_deadline" });
   }
@@ -110,8 +110,8 @@ export async function ingestMedia(deps: MediaIngestDeps, ref: TelegramMediaRef, 
     const media = { path: filePath, mime: MEDIA_MIME[ref.kind] };
     const withBytes = { ...base, bytes: downloaded.bytes.byteLength };
     return ref.kind === "voice"
-      ? transcribe(deps, media, caption, withBytes, t0, now)
-      : describePhoto(deps, media, caption, withBytes, t0, now);
+      ? transcribe(deps, media, caption, withBytes, t0, now, signal)
+      : describePhoto(deps, media, caption, withBytes, t0, now, signal);
   }
 }
 
@@ -183,9 +183,10 @@ async function transcribe(
   caption: string,
   ledger: MediaIngestedPayload,
   t0: number,
-  now: () => number
+  now: () => number,
+  signal: AbortSignal
 ): Promise<MediaIngestResult> {
-  const r = await deps.mediaCall({ question: VOICE_TRANSCRIBE_QUESTION, system: VOICE_TRANSCRIBE_SYSTEM, media });
+  const r = await deps.mediaCall({ question: VOICE_TRANSCRIBE_QUESTION, system: VOICE_TRANSCRIBE_SYSTEM, media, signal });
   const stamped = { ...ledger, latency_ms: now() - t0, ...legTags(r) };
   if (!r.ok) return fail("voice", "leg_failed", { ...stamped, detail: legDetail(r.error) });
   const transcript = typeof r.output.answer === "string" ? r.output.answer.trim() : "";
@@ -201,13 +202,14 @@ async function describePhoto(
   caption: string,
   ledger: MediaIngestedPayload,
   t0: number,
-  now: () => number
+  now: () => number,
+  signal: AbortSignal
 ): Promise<MediaIngestResult> {
   const objective = caption.length > 0 ? caption : PHOTO_BARE_OBJECTIVE;
   const question = buildReaderQuestion(objective, IMAGE_SOURCE_NOTE);
   let stamped = ledger;
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const r = await deps.mediaCall({ question, system: deps.readerSystem, media });
+    const r = await deps.mediaCall({ question, system: deps.readerSystem, media, signal });
     stamped = { ...ledger, latency_ms: now() - t0, ...legTags(r) };
     if (!r.ok) return fail("photo", "leg_failed", { ...stamped, detail: legDetail(r.error) });
     const extraction = parseReaderExtraction(typeof r.output.answer === "string" ? r.output.answer : "");

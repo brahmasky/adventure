@@ -76,3 +76,18 @@ describe("llmToolAdapter — result mapping", () => {
     expect(await llmToolAdapter(fakeSeat())({ question: "q" })).toEqual({ ok: true, output: { question: "q", answer: "A", model: "m", provider: "p" } });
   });
 });
+
+describe("llmToolAdapter — the caller's stop signal (final review I1)", () => {
+  it("forwards an AbortSignal in input.signal as req.signal, so the media stage deadline kills the leg", async () => {
+    const seat = fakeSeat();
+    const stop = new AbortController();
+    await llmToolAdapter(seat)({ question: "q", signal: stop.signal });
+    expect(seat.seen[0]?.signal).toBe(stop.signal);
+  });
+
+  it("anything else in input.signal is ignored, never passed on", async () => {
+    const seat = fakeSeat();
+    await llmToolAdapter(seat)({ question: "q", signal: "abort" });
+    expect(seat.seen[0]).not.toHaveProperty("signal");
+  });
+});

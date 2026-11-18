@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -240,6 +240,16 @@ describe("runAgyLeg: kind mapping (first match wins)", () => {
     expect(res).toMatchObject({ ok: false, kind: "containment" });
     expect(r.latches).toHaveLength(1);
     expect(r.latches[0]!.slice(0, 2)).toEqual([AGY_BREACH, "houge-media"]);
+  });
+  it("3 the media dir removed mid-call (stage deadline cleanup): the read of the vanished media file is containment, no latch", async () => {
+    const file = mediaFile();
+    const inner = replay("media-ok", { media: file });
+    // agy reads the media file only after the stage removed its dir: the judged path no longer resolves.
+    const spawn: StreamSpawnImpl = async (f, a, opts) => { rmSync(path.dirname(file), { recursive: true, force: true }); return inner(f, a, opts); };
+    const r = rig(spawn);
+    const res = await runAgyLeg(input({ agent: "houge-media", media: { path: file } }), r.deps);
+    expect(res).toMatchObject({ ok: false, kind: "containment" });
+    expect(r.latches).toHaveLength(0);
   });
   it("7 media: an allowed read, then an empty SUCCESS with denied actions: containment, no latch", async () => {
     const file = mediaFile();

@@ -186,6 +186,21 @@ describe("ingestMedia — failure statuses (never throws)", () => {
     expect(mediaDirs().length).toBe(before);
   });
 
+  it.each([["voice", voice], ["photo", photo]] as const)("the stage deadline aborts the %s media call's signal while its file still exists (the leg dies before the dir goes)", async (_k, ref) => {
+    let fileAtAbort: boolean | undefined;
+    let signal: AbortSignal | undefined;
+    const mediaCall = (input: Record<string, unknown>) => new Promise<ToolAdapterResult>((resolve) => {
+      signal = input.signal as AbortSignal;
+      const file = (input.media as { path: string }).path;
+      signal.addEventListener("abort", () => { fileAtAbort = existsSync(file); resolve({ ok: false, error: "aborted" }); });
+    });
+    const r = await ingestMedia(deps({ mediaCall, stageDeadlineMs: 50 }), ref, "");
+    expect(r).toMatchObject({ ok: false, status: "timeout" });
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal!.aborted).toBe(true);
+    expect(fileAtAbort).toBe(true);
+  });
+
   it("a deadline DURING the download aborts it via the signal; a late settlement afterwards is harmless and the dir stays removed", async () => {
     const before = mediaDirs().length;
     let settle!: () => void;
