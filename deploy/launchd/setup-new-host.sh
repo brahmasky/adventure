@@ -48,7 +48,7 @@ check_tool npm    1 "build"
 check_tool bun    1 "omp's launcher is #!/usr/bin/env bun"
 check_tool omp    1 "the LLM runtime (planner and every one-shot seat)"
 check_tool codex  1 "self-diagnose and self-write"
-check_tool agy    0 "voice notes; without it a voice message fails loudly"
+check_tool agy    0 "voice notes and every Gemini leg; without it a voice message fails loudly and the Gemini legs are skipped"
 check_tool ollama 0 "episodic embeddings; without it retrieval degrades to keyword (BM25) search"
 
 OMP_PATH="$(tool_path omp)"

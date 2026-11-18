@@ -69,7 +69,7 @@ reach a real omp. The defaults below are copied from `src/omp/omp-config.ts`.
 | `HOUGE_OMP_BIN` | `omp` | The omp binary. Give the daemon an absolute path, because launchd runs it on a restricted PATH. | yes |
 | `HOUGE_OMP_PROFILE` | `houge` | `--profile` for every spawn; never the default profile. The planner's own store at `~/.omp/profiles/houge` holds no model login since 2026-11-13 (D11 closed, [ADR 0032](../decisions/0032-omp-runtime-consolidated.md) 5.1 m): the logins live in the vault profile, and all of `~/.omp` is a secret path ([ADR 0015 amendment](../decisions/0015-secrets-firewall.md)). | yes |
 | `HOUGE_OMP_SANDBOX` | `1` | `0` runs the planner without `sandbox-exec` (tests only). With `1`, a missing `sandbox-exec` or a profile that fails to render stops the planner and opens incident `sandbox_unavailable`. | yes |
-| `HOUGE_MODEL_ROLES` | `resolved` | `resolved` \| `static`. `resolved` resolves each role's code list against omp's live catalog, applies `/models` overrides and clamps effort. `static` is the **model-list rollback**: the re-pinned `STATIC_ROLE_LISTS` as written (the seeded tier heads; judge seat 2 is **empty** until Paco's tap and a code re-pin), with no catalog check, no override, no probe, no daily tick and no clamp. Resolved mode checks each static selector against the catalog daily and opens `static_list_stale` for a missing one. Read per call from `process.env`; `.env` is parsed once at boot, so a change needs a kickstart. Pinned in tests: yes. |
+| `HOUGE_MODEL_ROLES` | `resolved` | `resolved` \| `static`. `resolved` resolves each role's code list against the live catalog (omp's, plus agy's Gemini ids), applies `/models` overrides and clamps effort. `static` is the **model-list rollback**: the re-pinned `STATIC_ROLE_LISTS` as written (the seeded tier heads; judge seat 2 is **empty** until Paco's tap and a code re-pin), with no catalog check, no override, no probe, no daily tick and no clamp. Resolved mode checks each static selector against the catalog daily and opens `static_list_stale` for a missing one. Read per call from `process.env`; `.env` is parsed once at boot, so a change needs a kickstart. Pinned in tests: yes. |
 | `HOUGE_OMP_ENV_PASSTHROUGH` | — (empty since 2026-11-13) | Extra env var **names** passed to every omp child, on top of `PATH HOME TERM LANG USER`. The old default `KIMI_CODE_OAUTH_HOST,KIMI_CODE_BASE_URL` is dropped: the Kimi overrides are needed only where tokens refresh, which is the vault's launchd env; a rollback to `local` (Tier C) must set them back here. Never list a secret here. `PI_CONFIG_DIR` and `HOUGE_OMP_GATEWAY_TOKEN` are never passed, even if listed. | yes |
 | `HOUGE_OMP_LOGINS` | `gateway` | Where the omp model logins live (ADR 0032 D11, 5.1 m). `gateway`: the three providers (`anthropic`, `openai-codex`, `kimi-code`) route to the auth gateway with the scoped client token; the store check refuses a spawn when the `houge` profile holds any credential row. `staged`: routing and token on, the store check reports without refusing (cutover only; standing incident `omp_logins_not_gateway`, shown in `/status`). `local`: no routing, the planner uses its own logins (the Tier C rollback, Paco's decision; same standing incident). Any other value reads as `gateway`. | yes |
 | `HOUGE_OMP_GATEWAY_URL` | `http://127.0.0.1:18766` | The omp auth gateway every omp child's routing file (`agent/models.yml`, written by the daemon) points at. A health check runs at boot and re-checks every 60 s while down (incidents `omp_gateway_down`, `omp_gateway_version_skew`). | yes |
@@ -233,8 +233,8 @@ file into a fresh cwd under the daemon temp root, runs `agy --agent <name> --mod
 --disable-slash-commands --output-format stream-json --print <prompt>` with a code-owned preamble, checks every stream
 line against an allowlist (anything else kills the process group: error kind `containment`), and deletes the call's
 transcript. Before every spawn agy's own settings are checked: a `permissions.allow` entry in
-`~/.gemini/antigravity-cli/settings.json`, a server in `~/.gemini/config/mcp_config.json`, or any `~/.gemini/GEMINI.md`
-refuses the spawn. Gmail and `google_api` reads never take an agy leg. The media chain and its timeout are in
+`~/.gemini/antigravity-cli/settings.json`, a server in `~/.gemini/config/mcp_config.json`, any `~/.gemini/GEMINI.md`, or a
+`houge-*.md` in the global `~/.agents/agents` (it would shadow the per-call agent) refuses the spawn. Gmail and `google_api` reads never take an agy leg. The media chain and its timeout are in
 [Multimodal ingest](#multimodal-ingest--voice-notes-and-photos-spec-2026-09-29).
 
 **The latch and the self-test.** A forbidden stream step opens the alerted `agy_containment_breach` (subject: the agent),
@@ -817,7 +817,7 @@ A weekly flag-gated tick judges the top 12 active idea cards through three pinne
 omp chair seat (the `chair` model role) synthesizes a shortlist of 3 (chair absent/broken → deterministic mean-score
 fallback). Writes: per-card `scores_json`, `shortlisted`/`tracked` status transitions, a frozen
 weekly snapshot (`/idea` + `/idea pick <n>` resolve against it), a `memory/briefs/<week>-ideas.md`
-projection, and ONE Sunday digest push. Cost: 4 subscription omp one-shots per week. Seat names are
+projection, and ONE Sunday digest push. Cost: 4 flat-rate one-shots per week (three on omp; judge seat 2, Gemini, on agy since 2026-11-18). Seat names are
 model families, not provider names; panel diversity (Gemini · Kimi · OpenAI · Claude) is unchanged. Pre-arm gate: `houge radar-panel --dry-run` — real seats, zero writes, no push, no
 brief, bypasses flag and latch by design.
 
@@ -826,12 +826,12 @@ brief, bypasses flag and latch by design.
 | `HOUGE_RADAR_PANEL_ENABLED` | off | Arms the weekly panel tick. Accepts 1/true/yes/on. In `DISARM_FLAGS`. Off = no seat calls, no writes, no push; `/idea` still renders the last snapshot. |
 | `HOUGE_RADAR_PANEL_AT` | `sun 09:00` | Weekly slot, grammar exactly `"<day> HH:MM"` (day ∈ sun…sat, zero-padded 24h — `sun 9:00` is malformed). `off` disables tick AND push (no interval fallback). Malformed → default; `/status` renders the RESOLVED slot so a swallowed typo is visible. First arm (no prior run) fires immediately. Tz: `HOUGE_RADAR_TZ`. |
 
-> **Since 2026-10:** the seats are omp one-shots (see [LLM runtime](#llm-runtime--omp-adr-0032)).
+> **Since 2026-10:** the seats are omp one-shots (see [LLM runtime](#llm-runtime--omp-adr-0032)); since 2026-11-18 judge seat 2 runs on agy (see [agy-cli](#agy-cli--voice-and-the-gemini-legs)).
 > `HOUGE_RADAR_CHAIR_TIMEOUT_MS` and `HOUGE_CLAUDE_BIN` are no longer read, and `CLAUDE_CODE_OAUTH_TOKEN`
 > has no consumer. The chair uses `HOUGE_OMP_ONESHOT_TIMEOUT_MS`.
 
-Reuses: `HOUGE_RADAR_TZ` (slot + week-key zone). All four seats, the GPT judge included, are omp
-one-shots; the panel no longer spawns `codex`.
+Reuses: `HOUGE_RADAR_TZ` (slot + week-key zone). Three seats, the GPT judge included, are omp
+one-shots and judge seat 2 is one agy call under `houge-text`; the panel no longer spawns `codex`.
 
 ## Introspection — the invariant sweep (slice A, ADR 0024)
 
