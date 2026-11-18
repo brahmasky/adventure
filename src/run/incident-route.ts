@@ -79,6 +79,8 @@ export const INCIDENT_ROUTE = {
   mail_judge_failing: page("I couldn't check some of your new mail for over an hour; it is listed in /inbox as not checked.", "`/inbox`"),
   grow_zone_unavailable: page("My grow zone (the skills I write myself) cannot be written; I can still read the skills I have.", "run `npm run houge -- grow list` and check the grow directory"),
   grow_publish_failed: page("I could not publish a skill I had finished; that one was dropped and I will write it again if it matters."),
+  agy_containment_breach: page("My Google model reader did something it should not; I switched it off.", "check `/agy`, then `/agy clear`"),
+  agy_settings_widened: page("The Google model reader's settings were widened; I switched it off.", "fix the file named in `/agy`, then `/agy clear`"),
   grow_seed_failed: log("An exemplar or an old skill could not be brought into the grow zone at start-up."),
   grow_backup_failed: log("The grow zone backup failed this round.")
 } as const satisfies Record<string, IncidentRule>;

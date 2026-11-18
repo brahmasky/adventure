@@ -18,7 +18,7 @@ export interface ProbeOutcome { result: ModelProbeResult; kind: string }
 export type ProbeFn = (selector: string, signal?: AbortSignal) => Promise<ProbeOutcome | "aborted">;
 
 const KINDS: ReadonlySet<string> = new Set<LlmErrorKind>(["auth", "model_missing", "timeout", "spawn", "transport", "parse", "other", "quota",
-  "model_refusal", "aborted", "wall_collapse", "shutdown", "rate_limited", "overloaded", "malformed_question"]);
+  "model_refusal", "aborted", "wall_collapse", "shutdown", "rate_limited", "overloaded", "malformed_question", "containment"]);
 
 /** Plan P6: spawnOneShot ends its failure text with `<provider/id>: <kind>` (omp.ts:164,167); else classify the text. */
 export function probeKindOf(error: string): string {

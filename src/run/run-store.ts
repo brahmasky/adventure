@@ -2555,6 +2555,7 @@ export class RunStore {
           if (attempt.request_key !== undefined) payload.request_key = attempt.request_key;
           if (attempt.routed_by !== undefined) payload.routed_by = attempt.routed_by;
           if (attempt.effort !== undefined) payload.effort = attempt.effort;
+          if (attempt.manage_task !== undefined && attempt.manage_task > 0) payload.manage_task = attempt.manage_task;
           if ("run_id" in scope) {
             this.appendRunLedgerEvent(scope.run_id, "llm_attempt", "capability_runner", payload);
           } else {

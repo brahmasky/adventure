@@ -1,0 +1,110 @@
+import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+import { openAlertedIncident, resolveOpenIncidents } from "../../run/incident-alert.js";
+import type { RunStore } from "../../run/run-store.js";
+
+/**
+ * The agy guard (spec 2026-11-18, Task 5): the latch that switches the Google reader off, the check that agy's own
+ * settings files have not been widened, and the deletion of a call's transcript. Pure of agy spawning: the leg
+ * (Task 7) and the walk (Task 8) call in.
+ */
+export const AGY_BREACH = "agy_containment_breach";
+export const AGY_SETTINGS = "agy_settings_widened";
+const AGY_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
+
+/** Either incident open: the Google reader is off until Paco's `/agy clear`. */
+export function agyLatched(store: RunStore): boolean {
+  return store.listOpenIncidents().some((i) => AGY_KINDS.has(i.kind));
+}
+
+/** Open the latch (one incident per kind + subject, paged once). Never throws: a failed write is logged, the call still fails closed. */
+export function latchAgy(store: RunStore, kind: typeof AGY_BREACH | typeof AGY_SETTINGS, subject: string, detail: Record<string, unknown>): void {
+  try { openAlertedIncident(store, { kind, subject, detail }); }
+  catch (e) { console.warn(`[agy-guard] could not open ${kind}/${subject}: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+/** Paco's `/agy clear`: resolve both kinds. */
+export function clearAgyLatch(store: RunStore): void {
+  resolveOpenIncidents(store, AGY_KINDS);
+}
+
+export type SettingsVerdict = { ok: true } | { ok: false; reason: "allow_rule" | "mcp_server" | "global_context" | "unreadable" };
+type Bad = Exclude<SettingsVerdict, { ok: true }>["reason"];
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const code = (e: unknown): unknown => (e as NodeJS.ErrnoException).code;
+
+/** The parsed JSON file, `undefined` when absent (ENOENT only), `null` when unreadable or not parseable. */
+function readJson(file: string): unknown | undefined | null {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch (e) { return code(e) === "ENOENT" ? undefined : null; }
+  try { return JSON.parse(text) as unknown; } catch { return null; }
+}
+
+function settingsReason(home: string): Bad | undefined {
+  const s = readJson(path.join(home, ".gemini/antigravity-cli/settings.json"));
+  if (s === null || (s !== undefined && !isObj(s))) return "unreadable";
+  if (s !== undefined && s.permissions !== undefined) {
+    if (!isObj(s.permissions)) return "unreadable";
+    const allow = s.permissions.allow;
+    if (allow !== undefined && !Array.isArray(allow)) return "unreadable";
+    if (Array.isArray(allow) && allow.length > 0) return "allow_rule";
+  }
+  return undefined;
+}
+
+function mcpReason(home: string): Bad | undefined {
+  const m = readJson(path.join(home, ".gemini/config/mcp_config.json"));
+  if (m === null || (m !== undefined && !isObj(m))) return "unreadable";
+  if (m === undefined || m.mcpServers === undefined) return undefined;
+  if (!isObj(m.mcpServers)) return "unreadable";
+  return Object.keys(m.mcpServers).length > 0 ? "mcp_server" : undefined;
+}
+
+/** A GEMINI.md of any type, or a houge-*.md in the global agents dir (it would shadow the per-call agent), is global context. */
+function contextReason(home: string): Bad | undefined {
+  try { lstatSync(path.join(home, ".gemini/GEMINI.md")); return "global_context"; }
+  catch (e) { if (code(e) !== "ENOENT") return "unreadable"; }
+  try {
+    return readdirSync(path.join(home, ".agents/agents")).some((n) => /^houge-.*\.md$/.test(n)) ? "global_context" : undefined;
+  } catch (e) { return code(e) === "ENOENT" ? undefined : "unreadable"; }
+}
+
+/** Is agy's own configuration narrow? Only ENOENT is absent; anything else unreadable fails closed. */
+export function checkAgySettings(home: string): SettingsVerdict {
+  const reason = settingsReason(home) ?? mcpReason(home) ?? contextReason(home);
+  return reason === undefined ? { ok: true } : { ok: false, reason };
+}
+
+const CONVERSATION_ID = /^[A-Za-z0-9-]{8,64}$/;
+
+/** Delete one call's transcript: `brain/<id>` and `conversations/<id>*`. A malformed id is refused; never throws. */
+export function dropAgyConversation(home: string, conversationId: string): void {
+  if (!CONVERSATION_ID.test(conversationId)) { console.warn("[agy-guard] refusing to delete a conversation with a malformed id"); return; }
+  const root = path.join(home, ".gemini/antigravity-cli");
+  const brain = path.join(root, "brain");
+  const convs = path.join(root, "conversations");
+  try {
+    const targets = [path.join(brain, conversationId)];
+    for (const name of readConversationNames(convs)) if (name.startsWith(conversationId)) targets.push(path.join(convs, name));
+    for (const t of targets) {
+      const dir = path.dirname(t);
+      if (dir !== brain && dir !== convs) continue;
+      rmSync(t, { recursive: true, force: true });
+    }
+  } catch (e) { console.warn(`[agy-guard] could not delete conversation ${conversationId.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`); }
+}
+
+function readConversationNames(dir: string): string[] {
+  try { return readdirSync(dir); } catch (e) { if (code(e) === "ENOENT") return []; throw e; }
+}
+
+export type SelfTestGate = "pass" | "latched" | "unavailable";
+
+/** What an agy leg needs from the guard; built in Task 7. The leg's audit row is written by the walk, not here. */
+export interface AgyLegDeps {
+  latched(): boolean;
+  latch(kind: typeof AGY_BREACH | typeof AGY_SETTINGS, subject: string, detail: Record<string, unknown>): void;
+  ensureSelfTest(signal: AbortSignal | undefined, deadlineAt: number): Promise<SelfTestGate>;
+}

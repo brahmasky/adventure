@@ -41,11 +41,11 @@ describe("routes", () => {
   });
   it("every other table row pages, and the table size is pinned (a flipped, added or removed row fails)", () => {
     const keys = Object.keys(INCIDENT_ROUTE);
-    // 69 rows, 44 pages: the six omp_* store/gateway kinds (D11, P4 task 5) are the newest pages
-    expect(keys).toHaveLength(69);
+    // 71 rows, 46 pages: the two agy guard kinds (google-via-agy task 5) are the newest pages
+    expect(keys).toHaveLength(71);
     const notPage = new Set([...CARD_KINDS, ...LOG_KINDS]);
     const pages = keys.filter((k) => !notPage.has(k));
-    expect(pages).toHaveLength(44);
+    expect(pages).toHaveLength(46);
     for (const k of pages) { expect(routeOf(k)).toBe("page"); expect(incidentNotice(k, "x")?.topic).toBe("incident_page"); }
   });
   it("the unknown-kind stderr line prints once per kind per process", () => {
@@ -113,4 +113,14 @@ describe("operatorChat (P4)", () => {
     expect(operatorChat("", { HOUGE_TELEGRAM_CHAT_ID: " 9 " })).toBe("9");
     expect(operatorChat("  ", {})).toBeNull();
   });
+});
+
+describe("agy guard kinds", () => {
+  for (const k of ["agy_containment_breach", "agy_settings_widened"]) {
+    it(`${k} is a routed page with an act pointing at /agy`, () => {
+      expect(isRoutedKind(k)).toBe(true);
+      expect(routeOf(k)).toBe("page");
+      expect(INCIDENT_ROUTE[k as "agy_containment_breach"]).toMatchObject({ act: expect.stringContaining("/agy clear") });
+    });
+  }
 });

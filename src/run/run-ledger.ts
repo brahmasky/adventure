@@ -26,6 +26,7 @@ export type LedgerEventType =
   | "model_roles_fallback"
   | "omp_contract_probe"
   | "model_probe"
+  | "agy_selftest"
   | "trigger_received"
   | "idempotency_conflict"
   | "schedule_fired"
@@ -356,6 +357,8 @@ const requiredPayloadFields = {
   // Spec 2026-11-02 §4.2: one probe before a tier adopts a model. Codes only (plan P17): purpose head|previous|tap,
   // result pass|model_missing|inconclusive, kind a closed failure code — never the model's reply or omp's text.
   model_probe: ["tier", "selector", "purpose", "result", "kind"],
+  // The agy containment self-test verdict per agy version (version, ok; optional failed[] / exercised[] of closed check names; never agy text).
+  agy_selftest: ["version", "ok"],
   improve_signal_skipped: ["signal", "code"],
   improve_tick: ["phase", "local_date"],
   // Historical (ADR 0035): the skill job is gone; old rows keep this kind.
@@ -384,7 +387,7 @@ export const MODEL_PROBE_PURPOSES = ["head", "previous", "tap"] as const;
 export const MODEL_PROBE_RESULTS = ["pass", "model_missing", "inconclusive"] as const;
 export const MODEL_PROBE_KINDS = [
   "ok", "auth", "model_missing", "timeout", "spawn", "transport", "parse", "other", "quota", "model_refusal", "aborted",
-  "wall_collapse", "shutdown", "rate_limited", "overloaded", "malformed_question"
+  "wall_collapse", "shutdown", "rate_limited", "overloaded", "malformed_question", "containment"
 ] as const;
 
 function modelProbeError(p: Record<string, unknown>): string | null {

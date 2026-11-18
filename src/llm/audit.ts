@@ -30,7 +30,9 @@ export type LlmErrorKind =
   // Jev (ADR 0029 §3.3): outages are told apart so each opens its own incident; 422 is a question bug, never retried.
   | "rate_limited" | "overloaded" | "malformed_question"
   // A leg answered, but its answer failed the caller's accept check (spec 2026-11-25 §3.2): the chain walks on.
-  | "invalid_output";
+  | "invalid_output"
+  /** agy: the Google reader did something outside its fence (a tool call, a write, a widened setting); the leg is latched off. */
+  | "containment";
 
 /**
  * `unavailable` (review S1, codex #11) means the provider was NOT constructively callable: binary
@@ -67,6 +69,8 @@ export interface LlmAttempt {
   routed_by?: string;
   /** Planner compose rows: the thinking level of the selector the attempt ran on, after the clamp (plan F15). */
   effort?: import("../omp/model-string.js").OmpEffort;
+  /** agy: the number of the manage_task call the attempt hit (> 0 only); written to the row only when positive. */
+  manage_task?: number;
 }
 
 export interface LlmAuditSink {
