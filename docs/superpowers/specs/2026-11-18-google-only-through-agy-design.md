@@ -1,6 +1,6 @@
 # Google models only through `agy`, with code-owned containment
 
-**Status:** Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
+**Status:** Rev 0.5 (§3.2 step 3: agy's own error `result` before any tool step is not a breach; found by the plan review against the probes) — Rev 0.4 (task 0 results folded in: §2.4, §3.2 steps 6–7, §3.7) — Rev 0.3 **APPROVED by Paco 2026-11-18 ("approved, go ahead with task 0"), residuals R1–R6 accepted.** Rev 0.1 was reviewed by a senior reviewer (Fable 5.2: 3 blockers, 11 warnings, 7
 suggestions) and codex (8 blockers, 3 warnings); both said not ready. Every finding was checked first-hand and taken
 (§10). A scoped codex re-review of Rev 0.2 closed all but three rows and raised two new blockers and a warning, taken in Rev 0.3 (§10); Rev 0.3 is not re-reviewed. No code before Paco approves it.
 **Asked by Paco in chat 2026-11-17/18:** "2" (run the Google steps through the official `agy` CLI); "let's go ahead
@@ -162,6 +162,11 @@ on any sign of change.
    `realpath(tool_info.parameters.Path)` equals the one media file Houge placed. Anything else (an unknown event or
    step type, an unparseable stdout line, a missing `step_type` or `Path`, a second distinct path, any other tool)
    kills the process group at once and fails the leg `containment`.
+   **Exception (Rev 0.5, from the probes):** a `result` event with `status` other than `SUCCESS`, arriving before any
+   `tool` step (with or without `init`), is agy's own refusal to run (unknown agent, invalid model, no login, quota:
+   `agyprobe/malformed.jsonl`, `missing.jsonl`, `nofm.jsonl` carry no `init`). It ends the leg with the kind of §3.5
+   classified from its error text, not `containment`, and does not latch: no tool step ran, so nothing was contained.
+   A `result` after a tool step is judged by the tool step.
 4. **What a kill does.** A `manage_task` step (offered under `tools: []`, local to agy) fails the leg `containment`
    and is counted on the audit row, with no incident and no latch. Every other kill **latches**: it opens the alerted
    incident `agy_containment_breach` (subject: the agent name only; the offending value, mapped to a name from

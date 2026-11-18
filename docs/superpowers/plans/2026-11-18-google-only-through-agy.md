@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Plan rev 2 · 2026-11-18.** Rev 1 was reviewed by spec-review-senior on Fable 5.2 against the live code and probes
+**Plan rev 2.1 · 2026-11-18.** A scoped codex re-check of rev 2 (`scratchpad/codex-plan-recheck.md`) found B1–B6 closed and two new blockers, both taken in 2.1: the diff reviewer has no store (`ReviewDiffInput.agy`), and the terminal-error rule contradicted spec §3.2 step 3 (spec Rev 0.5 records the exception). **Plan rev 2 · 2026-11-18.** Rev 1 was reviewed by spec-review-senior on Fable 5.2 against the live code and probes
 (6 BLOCKER, 20 WARNING, 9 SUGGESTION, `scratchpad/review-agy-plan.md`). The blockers were re-checked first-hand
 (`spawnOneShot` at `diff-reviewer.ts:324` and `telegram-daemon.ts:491`; `Gateway.intake` sync at `gateway.ts:208`;
 `malformed.jsonl` = stderr line + a `result` with no `init`; recorded `init.agent` = `liar`/`vision`;
@@ -195,7 +195,7 @@ it("an onLine that throws is treated as kill", …);
 - Rules (spec §3.2 step 3–4):
   - empty line → continue; unparseable JSON → breach `{offender: "unparseable", latch: true}`.
   - `conversation_id` is recorded from the first event that carries one (top-level or nested), before any judgement, so a call killed at `init` still has its transcript deleted.
-  - **agy's own error is terminal, not a breach:** a `result` event with `status !== "SUCCESS"` arriving when `toolSteps === 0` (with or without a prior `init`) records `status` and a bounded `errorText` (`result.error`, 200 chars) and returns `"continue"` (agy is exiting on its own). This covers unknown agent, invalid model, no login and quota (fixtures 6–8, 10).
+  - **agy's own error is terminal, not a breach** (spec Rev 0.5 §3.2 step 3 exception): a `result` event with `status !== "SUCCESS"` arriving when `toolSteps === 0` (with or without a prior `init`) records `status` and a bounded `errorText` (`result.error`, 200 chars) and returns `"continue"` (agy is exiting on its own). This covers unknown agent, invalid model, no login and quota (fixtures 6–8, 10).
   - otherwise the first event must be `init` with `init.agent === agent`; else breach latch (`offender: "init"`).
   - allowed events `init` (once), `step_update`, `result`; any other → breach latch (`offender: "event:<name>"` bounded).
   - `step_update.step_update.step_type`: `user_input`, `agent_response` → continue; `tool` → only under `houge-media`, only `tool_name` ∈ {`read_file`, `view_file`}, only when `tool_info.parameters.Path` is a string whose `realpath` equals `mediaRealpath` (a non-resolvable path is a mismatch); a second distinct path or missing `Path` → breach latch. `tool` with `tool_name === "manage_task"` → `manageTask++` and breach `{offender: "manage_task", latch: false}` (kill, no latch). Anything else → breach latch, offender the tool name if it appears in `init.tools`, else `"unknown"`.
@@ -317,7 +317,7 @@ it("an onLine that throws is treated as kill", …);
 ### Task 8: The walk
 
 **Files:**
-- Modify: `src/llm/providers/omp.ts`, `src/omp/omp-frames.ts` (+ `ONESHOT_WALK_KINDS`), `src/llm/registry.ts`, `src/capabilities/diff-reviewer.ts:324`, `src/telegram/telegram-daemon.ts:491`, `tests/llm/audit-coverage.test.ts`
+- Modify: `src/llm/providers/omp.ts`, `src/omp/omp-frames.ts` (+ `ONESHOT_WALK_KINDS`), `src/llm/registry.ts`, `src/capabilities/diff-reviewer.ts:154,324`, `src/core/core-worker.ts:1475`, `src/telegram/telegram-daemon.ts:491`, `tests/llm/audit-coverage.test.ts`
 - Test: `tests/llm/providers/omp-oneshot-agy.test.ts` (new; the existing `tests/llm/providers/omp.test.ts` is 492 lines and keeps its omp cases)
 
 **Interfaces:**
@@ -325,7 +325,7 @@ it("an onLine that throws is treated as kill", …);
 - Produces:
   - `omp-frames.ts`: `export const ONESHOT_WALK_KINDS: ReadonlySet<LlmErrorKind> = new Set([...RETRYABLE_ERROR_KINDS, "containment"])`. `RETRYABLE_ERROR_KINDS` and `mayRetryOf` unchanged.
   - `OneShotInput` += `excludeProviders?: readonly string[]`; `OneShotDeps` += **required** `agy: AgyLegDeps & { spawn?: StreamSpawnImpl }` (like `audit`: `src/llm/audit.ts:6-11` records why an optional hook was removed).
-  - `OneShotAdapterOptions` += `excludeProviders?: readonly string[]` and tests-only `agy?: OneShotDeps["agy"]` (as `versionCheck`); `oneShotAdapter` passes `opts.agy ?? agyLegDeps(store)` and `excludeProviders`. The two direct callers (`diff-reviewer.ts:324`, `telegram-daemon.ts:491`) pass `agy: agyLegDeps(store)`.
+  - `OneShotAdapterOptions` += `excludeProviders?: readonly string[]` and tests-only `agy?: OneShotDeps["agy"]` (as `versionCheck`); `oneShotAdapter` passes `opts.agy ?? agyLegDeps(store)` and `excludeProviders`. The two direct callers pass real deps: `telegram-daemon.ts:491` passes `agy: agyLegDeps(options.store)`; `diff-reviewer.ts` has no store, so `ReviewDiffInput` gains a **required** `agy: OneShotDeps["agy"]` (beside its required `audit`, `diff-reviewer.ts:154`) that `reviewViaOmp` forwards, and the worker's call (`core-worker.ts:1475`) passes `agy: agyLegDeps(this.runStore)` (the reviewer role has no agy leg today, but `/models set reviewer gemini` can add one).
 - Walk rules (spec §3.5):
   - chain = `readerOrder(input)` minus legs whose provider is in `excludeProviders`.
   - A leg with provider `agy-cli`: `runAgyLeg({ agent: input.files?.length ? "houge-media" : "houge-text", model: m.model, effort: m.effort, prompt: input.prompt, media: input.files?.[0] ? { path } : undefined, timeoutMs: leg.timeoutMs ?? cfg.oneshotTimeoutMs, deadlineAt: input.deadlineAt ?? Date.now() + timeoutMs, signal })`. `skipped` → no audit row, push `agy-cli/<id>: containment` to errors, walk on. Otherwise audit exactly like an omp leg (`provider: "agy-cli"`, `family: "gemini"`, `family_collapse` rule unchanged, ok row `model` = base id, `manage_task` when > 0) and walk on for every kind except `shutdown` (→ audit `error{shutdown}`, return `ABORTED`).
