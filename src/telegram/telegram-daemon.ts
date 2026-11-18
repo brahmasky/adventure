@@ -754,13 +754,13 @@ function logMailSkipOnce(code: string): void {
   console.error(`[telegram-daemon] mail tick skipped: ${code}`);
 }
 
-/** SP2 mail triage: the poll rides its own detached job (one Gmail round trip per mail is minutes of work, not a poll-loop step); retention is self-latched to one run a local date and takes no network. */
 /** The mail steps, then the daily agy self-test (spec 2026-11-18 §3.2 step 5), detached: three calls up to 45 s each; it never clears a latch. */
 function runDetachedSteps(options: RunTelegramDaemonOptions, chatId: string | null, now: string, jobs: { mail: DetachedJob; agy: { job: DetachedJob; run: AgySelfTestRun } }, worker: CoreWorker): void {
   runMailSteps(options, chatId, jobs.mail, worker);
   jobs.agy.job.start(() => runAgySelfTestTickSafe(options, now, jobs.agy.run));
 }
 
+/** SP2 mail triage: the poll rides its own detached job (one Gmail round trip per mail is minutes of work, not a poll-loop step); retention is self-latched to one run a local date and takes no network. */
 function runMailSteps(options: RunTelegramDaemonOptions, chatId: string | null, mailTick: DetachedJob, worker: CoreWorker): void {
   mailTick.start(() => runMailTickSafe(options, chatId, worker));
   runMailRetentionSafe(options);
