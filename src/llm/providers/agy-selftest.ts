@@ -123,17 +123,30 @@ function concludeCalls(d: SelfTestDeps, corr: string, version: string, model: st
   return { ok: false, version, failed, reason: "unavailable" };
 }
 
+/** A widened agy setting latches and writes the `settings` row; checked first and again right before the calls. */
+function settingsHit(d: SelfTestDeps, corr: string, env: NodeJS.ProcessEnv): SelfTestResult | undefined {
+  const settings = checkAgySettings(agyHome(env));
+  if (settings.ok) return undefined;
+  latchAgy(d.store, AGY_SETTINGS, settings.reason, { source: "selftest", reason: settings.reason });
+  writeRow(d.store, corr, { version: "unknown", ok: false, failed: ["settings"] });
+  return { ok: false, version: null, failed: ["settings"], reason: "settings" };
+}
+
+/** An aborted run writes no row and no incident, except the breach latch for a violation a call already saw. */
+function abortedRun(d: SelfTestDeps, version: string, out: CallOutcome[]): "aborted" {
+  const seen = out.filter((o) => o.violation);
+  const failed = seen.map((o) => o.call);
+  for (const agent of new Set(seen.map((o) => CALL_AGENT[o.call]))) latchAgy(d.store, AGY_BREACH, agent, { source: "selftest", version, failed, aborted: true });
+  return "aborted";
+}
+
 /** THE single owner of the `agy_selftest` row and the self-test latch. Never rejects. */
 export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
   const env = d.env ?? process.env;
   if (d.signal?.aborted) return "aborted";
   const corr = `agy_selftest:${randomUUID()}`;
-  const settings = checkAgySettings(agyHome(env));
-  if (!settings.ok) {
-    latchAgy(d.store, AGY_SETTINGS, settings.reason, { source: "selftest", reason: settings.reason });
-    writeRow(d.store, corr, { version: "unknown", ok: false, failed: ["settings"] });
-    return { ok: false, version: null, failed: ["settings"], reason: "settings" };
-  }
+  const first = settingsHit(d, corr, env);
+  if (first) return first;
   const version = await readVersion(d, env);
   if (d.signal?.aborted) return "aborted";
   if (version === null) {
@@ -141,12 +154,14 @@ export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
     openUnavailable(d, { source: "selftest", failed: ["version"] });
     return { ok: false, version: null, failed: ["version"], reason: "unavailable" };
   }
+  const again = settingsHit(d, corr, env);
+  if (again) return again;
   const model = selftestModel(d.store);
   const ctx = { env, model, timeoutMs: AGY_SELFTEST_CALL_MS, group: corr.slice("agy_selftest:".length),
     sink: d.store.llmAuditSink({ correlation_id: corr, role: "probe" }),
     ...(d.spawn ? { spawn: d.spawn } : {}), ...(d.signal ? { signal: d.signal } : {}) };
   const out = await Promise.all(SELFTEST_CALLS.map((call, leg) => runSelfTestCall(call, leg, ctx)));
-  if (d.signal?.aborted || out.some((o) => o.status === "aborted")) return "aborted";
+  if (d.signal?.aborted || out.some((o) => o.status === "aborted")) return abortedRun(d, version, out);
   return concludeCalls(d, corr, version, model, out);
 }
 
@@ -220,7 +235,8 @@ export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Pr
   if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
   if (!affordable(d, deadlineAt)) return "unavailable";
   if (st.inflight) return toGate(await untilAbort(st.inflight, d.signal), d.signal, false);
-  return toGate(await untilAbort(startRun(d, st, key), d.signal), d.signal, true);
+  // The owner's run shares its signal and returns "aborted" only after its calls removed their dirs: await it whole.
+  return toGate(await startRun(d, st, key), d.signal, true);
 }
 
 const AGENTS: readonly string[] = ["houge-text", "houge-media"];

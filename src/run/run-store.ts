@@ -6577,7 +6577,8 @@ export class RunStore {
    * differs by model is the residual this grouping does not catch.
    *
    * Replay roles (`classify_replay*`) are operator CLI runs, not daemon health, and are excluded. So are
-   * `error_kind: "shutdown"` rows: the daemon's own stop cut the request, not the provider. `aborted` rows count:
+   * `error_kind: "shutdown"` rows: the daemon's own stop cut the request, not the provider. So are the agy self-test's
+   * own calls (correlation `agy_selftest:*`): that outage pages once, as `agy_unavailable`. `aborted` rows count:
    * that label also covers a hung planner turn (frame_idle, turn_timeout) and a provider's own "aborted" error.
    */
   findFailingLlmLegs(now: string, windowMs: number, minAttempts: number): Array<{ subject: string; attempts: number; ok: number; last_error_kind: string | null }> {
@@ -6598,6 +6599,8 @@ export class RunStore {
             AND COALESCE(json_extract(e2.payload_json, '$.role'), '') NOT LIKE 'classify_replay%'
             -- Jev has its own incidents (jev_*); never double-page through llm_leg_failing (ADR 0029 §3.3)
             AND json_extract(e2.payload_json, '$.provider') <> 'jev'
+            -- the agy self-test's calls page once, through agy_unavailable (google-via-agy task 7 ruling)
+            AND e2.correlation_id NOT LIKE 'agy_selftest:%'
           ORDER BY e2.occurred_at DESC, e2.sequence DESC
           LIMIT 1
         ) AS last_error_kind
@@ -6607,6 +6610,8 @@ export class RunStore {
         AND COALESCE(json_extract(payload_json, '$.role'), '') NOT LIKE 'classify_replay%'
         -- Jev has its own incidents (jev_*); never double-page through llm_leg_failing (ADR 0029 §3.3)
         AND json_extract(payload_json, '$.provider') <> 'jev'
+        -- the agy self-test's calls page once, through agy_unavailable (google-via-agy task 7 ruling)
+        AND correlation_id NOT LIKE 'agy_selftest:%'
       GROUP BY subject
       HAVING ok = 0 AND (attempts >= ? OR last_error_kind = 'auth')
       ORDER BY subject

@@ -198,3 +198,19 @@ describe("llm_leg_failing: jev exclusion", () => {
     }
   });
 });
+
+describe("llm_leg_failing: agy self-test exclusion", () => {
+  it("ignores agy_selftest:* rows: one agy outage pages once, through agy_unavailable", () => {
+    const store = RunStore.openInMemory();
+    try {
+      const sink = store.llmAuditSink({ correlation_id: "agy_selftest:00000000-0000-0000-0000-000000000000", role: "probe" });
+      for (let i = 0; i < 4; i++) sink.record({ provider: "agy-cli", role: "", outcome: "unavailable", error_kind: "auth", latency_ms: 1 });
+      expect(store.findFailingLlmLegs(new Date().toISOString(), 24 * 3600_000, 3).map((l) => l.subject)).not.toContain("agy-cli");
+      const leg = store.llmAuditSink({ correlation_id: "tick:x", role: "distill" });
+      for (let i = 0; i < 3; i++) leg.record({ provider: "agy-cli", role: "", outcome: "error", error_kind: "transport", latency_ms: 1 });
+      expect(store.findFailingLlmLegs(new Date().toISOString(), 24 * 3600_000, 3)).toEqual([{ subject: "agy-cli", attempts: 3, ok: 0, last_error_kind: "transport" }]);
+    } finally {
+      store.close();
+    }
+  });
+});
