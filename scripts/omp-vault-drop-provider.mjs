@@ -80,23 +80,26 @@ function checkSchema(db) {
   for (const need of ["provider", "disabled_cause", "data"]) if (!cols.has(need)) throw new Refusal(`auth_credentials has no ${need} column: this omp version's schema is not the one this script was written for`);
 }
 
-/** Secret strings of the rows about to be deleted (a non-JSON row: the data itself). In memory only, never printed. */
+/** Byte markers of the rows about to be deleted: each row's whole raw `data` (so a renamed key or a short value cannot slip past)
+ *  plus every secret-keyed string in it. UTF-8 bytes, in memory only, never printed. */
 function collectSecrets(db, provider) {
-  const found = new Set();
+  const found = new Map();
+  const add = (v) => { const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v), "utf8"); if (b.length > 0) found.set(b.toString("hex"), b); };
   const walk = (v, secret) => {
-    if (typeof v === "string") { if (secret && v.length >= 12) found.add(v); } else if (Array.isArray(v)) v.forEach((x) => walk(x, secret));
+    if (typeof v === "string") { if (secret && v.length >= 12) add(v); } else if (Array.isArray(v)) v.forEach((x) => walk(x, secret));
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, secret || SECRET_KEY.test(k));
   };
   for (const row of db.prepare("SELECT data FROM auth_credentials WHERE provider = ? AND disabled_cause IS NOT NULL").all(provider)) {
-    const raw = typeof row.data === "string" ? row.data : Buffer.from(row.data ?? "").toString("latin1");
-    try { walk(JSON.parse(raw), false); } catch { walk(raw, true); }
+    const raw = typeof row.data === "string" ? row.data : Buffer.from(row.data ?? "");
+    add(raw);
+    try { walk(JSON.parse(Buffer.isBuffer(raw) ? raw.toString("utf8") : raw), false); } catch { /* the raw data is already a marker */ }
   }
-  return [...found];
+  return [...found.values()];
 }
 
-/** Files containing any marker. Not scanForTokenBytes: its token patterns would flag the OTHER providers' live tokens that rightly remain. */
+/** Files containing any marker, compared as bytes. Not scanForTokenBytes: its token patterns would flag the OTHER providers' live tokens that rightly remain. */
 function scanForMarkers(paths, markers) {
-  return paths.filter((p) => { try { const t = readFileSync(p, "latin1"); return markers.some((m) => t.includes(m)); } catch (e) { return e.code !== "ENOENT"; } });
+  return paths.filter((p) => { try { const t = readFileSync(p); return markers.some((m) => t.indexOf(m) !== -1); } catch (e) { return e.code !== "ENOENT"; } });
 }
 
 function drop(path, provider, hooks) {
@@ -120,6 +123,7 @@ function drop(path, provider, hooks) {
 
 function verify(path, provider, before, secrets, checkpointBusy) {
   const left = [];
+  if (before[provider] > 0 && secrets.length === 0) left.push("no secret marker collected; refusing to call the delete verified");
   if (checkpointBusy) left.push("the WAL checkpoint was blocked by another connection");
   const hits = scanForMarkers(storeFiles(path), secrets);
   if (hits.length) left.push(`deleted secret bytes still in: ${hits.join(", ")}`);

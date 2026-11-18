@@ -37,7 +37,7 @@ export function parseArgs(argv) {
     else if (argv[i] === "--allow-worktree") o.allowWorktree = true;
     else if (argv[i] === "--grant") o.grant = true;
     else if (argv[i] === "--gateway-url") o.gatewayUrl = val(i++);
-    else if (argv[i] === "--poll-timeout-ms") o.pollTimeoutMs = Number(val(i++));
+    else if (argv[i] === "--poll-timeout-ms") { o.pollTimeoutMs = Number(val(i++)); if (!Number.isFinite(o.pollTimeoutMs) || o.pollTimeoutMs <= 0) throw new Error("--poll-timeout-ms must be a positive number"); }
     else if (argv[i] === "--omp-bin") o.omp = val(i++);
     else if (argv[i] === "--bun-bin") o.bun = val(i++);
     else throw new Error(`unknown argument ${argv[i]}`);
@@ -193,7 +193,7 @@ export async function pollGrant(url, token, fetchImpl = fetch, clock = realClock
     try {
       const res = await fetchImpl(`${url}/v1/models`, { method: "GET", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) });
       const data = res.ok ? (await res.json())?.data : null;
-      if (Array.isArray(data) && !data.some((m) => m?.owned_by === "google-antigravity")) return true;
+      if (Array.isArray(data) && data.length > 0 && !data.some((m) => m?.owned_by === "google-antigravity")) return true;
     } catch { /* not yet */ }
     if (clock.now() - start >= timeoutMs) return false;
     await clock.sleep(POLL_EVERY_MS);

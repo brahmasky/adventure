@@ -90,6 +90,10 @@ describe("pollGrant", () => {
     const g = (async () => new Response("x", { status: 500 })) as unknown as typeof fetch;
     expect(await pollGrant("http://gw.test", "t", g, fakeClock().clock)).toBe(false);
   });
+  it("an empty model list is not success (an unconfigured gateway must not read as Google gone)", async () => {
+    const f = (async () => listing()) as unknown as typeof fetch;
+    expect(await pollGrant("http://gw.test", "t", f, fakeClock().clock)).toBe(false);
+  });
   it("a body that is not the models list is not success", async () => {
     const f = (async () => new Response("<html>", { status: 200 })) as unknown as typeof fetch;
     expect(await pollGrant("http://gw.test", "t", f, fakeClock().clock)).toBe(false);
@@ -100,6 +104,13 @@ describe("parseArgs --grant", () => {
   it("accepts --grant and --gateway-url; the default url is the code constant", () => {
     expect(parseArgs(["--grant"])).toMatchObject({ grant: true, gatewayUrl: "http://127.0.0.1:18766" });
     expect(parseArgs(["--grant", "--gateway-url", "http://127.0.0.1:1"]).gatewayUrl).toBe("http://127.0.0.1:1");
+  });
+});
+
+describe("parseArgs --poll-timeout-ms", () => {
+  it("refuses a non-numeric or non-positive value", () => {
+    for (const bad of ["abc", "0", "-5", "", "NaN", "Infinity"]) expect(() => parseArgs(["--grant", "--poll-timeout-ms", bad]), bad).toThrow(/poll-timeout-ms/);
+    expect(parseArgs(["--poll-timeout-ms", "500"]).pollTimeoutMs).toBe(500);
   });
 });
 

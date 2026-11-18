@@ -104,6 +104,30 @@ describe("omp-vault-drop-provider", () => {
     d.close();
     expect(runDrop(args(f), {}, idle()).code).toBe(0);
   });
+  it("a secret under a key off the allowlist (access_token) is still proven absent through the raw-data marker", () => {
+    const f = fixture();
+    const d = new DatabaseSync(f.db);
+    d.prepare("UPDATE auth_credentials SET data = ? WHERE provider = 'google-antigravity'").run(JSON.stringify({ access_token: GOOGLE_ACCESS }));
+    d.close();
+    const ok = fixture();
+    const d2 = new DatabaseSync(ok.db);
+    d2.prepare("UPDATE auth_credentials SET data = ? WHERE provider = 'google-antigravity'").run(JSON.stringify({ access_token: GOOGLE_ACCESS }));
+    d2.close();
+    expect(runDrop(args(f), {}, idle()).code).toBe(0);
+    const r = runDrop(args(ok), {}, idle(), { afterDelete: () => appendFileSync(`${ok.db}-wal`, JSON.stringify({ access_token: GOOGLE_ACCESS })) });
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/LEFTOVER/);
+    quiet(r.out);
+  });
+  it("rows deleted but no marker collected: exit 1, the delete is not called verified", () => {
+    const f = fixture();
+    const d = new DatabaseSync(f.db);
+    d.prepare("UPDATE auth_credentials SET data = '' WHERE provider = 'google-antigravity'").run();
+    d.close();
+    const r = runDrop(args(f), {}, idle());
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/no secret marker collected/);
+  });
   it("rejects a provider name that is not a plain provider id", () => {
     const f = fixture();
     expect(runDrop(["--provider", "x' OR '1'='1", "--root", f.root, "--yes"], {}, idle()).code).toBe(2);

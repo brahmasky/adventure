@@ -75,6 +75,7 @@ reach a real omp. The defaults below are copied from `src/omp/omp-config.ts`.
 | `HOUGE_OMP_GATEWAY_PROFILE` | `houge-gateway` | The gateway's omp profile; its dir holds the `houge-client.token` file (0600). | yes |
 | `HOUGE_OMP_VAULT_URL` | `http://127.0.0.1:18765` | The vault's address (the broker the gateway uses; health-checked with the gateway). | yes |
 | `HOUGE_OMP_VAULT_PROFILE` | `houge-vault` | The vault's omp profile: where `omp --profile houge-vault auth-broker login <provider>` stores the four logins. | yes |
+| `HOUGE_DROP_SKIP_SERVICE_CHECK` | unset | Tests only. `1` makes `scripts/omp-vault-drop-provider.mjs` skip its launchctl and lsof refusals; refused unless `--root` is under the OS temp dir. | yes |
 | `HOUGE_OMP_GATEWAY_TOKEN` | — | Not configuration, and in no child env: since 2026-11-17 omp reads the client token itself from `<root>/profiles/<planner profile>/agent/houge-gateway.token` (0600, written by the daemon with the routing, removed in `local`) through the routing's `apiKey: "!cat '<path>'"`. Never set it in `.env`. It is in `CHILD_ENV_NEVER`, so no passthrough hands it to `bash` or another CLI; the secret broker redacts the value. | no |
 | `HOUGE_OMP_ROOT` | `~/.omp` | Tests only: relocates omp's config root. Production never sets it. | no |
 | `HOUGE_OMP_TURN_TIMEOUT_MS` | `600000` | The turn deadline, paused while a card awaits `/approve`. Expiry writes `loop_halted{turn_timeout}` and sends the partial answer. | yes |
