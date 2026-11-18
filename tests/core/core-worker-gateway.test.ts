@@ -108,7 +108,7 @@ describe("CoreWorker gateway monitor wiring (ADR 0032 D11)", () => {
     worker.bootOmpLogins();
     await worker.checkGatewayAtBoot();
     expect(kinds()).toEqual([]);
-    const line = "🔐 Logins: gateway ok · 4 providers · vault ok";
+    const line = "🔐 Logins: gateway ok · 3 providers · vault ok";
     expect(logins(renderHougeStatus(collectHougeStatus({ store, env: process.env, dataDir: tmp.dir, chatId: "555", pid: 1 })))).toBe(line);
     const intake = new Gateway(store, undefined, tmp.dir, undefined, { dataDir: tmp.dir }).intake(buildTypedTaskEvent({ source: "telegram", type: "status", requested_by: { kind: "user", id: "paco" },
       notify: { kind: "telegram", chat_id: "222" }, idempotency_key: "telegram:gw", source_reference: "telegram:update:gw" }), "2026-11-16T10:00:00.000Z");

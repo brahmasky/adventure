@@ -4,13 +4,16 @@
 // It prints the two `launchctl bootstrap` lines for Paco and runs nothing. It never prints a token, and from the repo
 // .env it reads only KIMI_CODE_OAUTH_HOST / KIMI_CODE_BASE_URL.
 //   node scripts/omp-gateway-setup.mjs [--check-only] [--launch-agents-dir DIR] [--env-file FILE] [--omp-bin P] [--bun-bin P] [--allow-worktree]
+//   node scripts/omp-gateway-setup.mjs --grant [--gateway-url URL] [--poll-timeout-ms N]
+// --grant is its own mode: it narrows houge.models in clients.json to the three providers (every other key untouched), then polls the
+// gateway (re-reads the file every 10 s) until no google-antigravity model is listed. No tool lookup, no plist, no .env read.
 // The gateway holds no vault token in its env (any same-user process can read another's env): it reads
 // <gateway profile>/auth-broker.token, which this script links to the vault's token file. Paths here are the ~/.omp layout
 // the agents and omp use; HOUGE_OMP_ROOT redirects only this script (tests), and it says so loudly.
 // Paths are recomputed here, identically to src/omp/omp-gateway.ts (ompRoot / gatewayTokenPath), so the script needs no dist/.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,16 +22,22 @@ import { parseEnv } from "node:util";
 const PROJECT_DIR = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), "..");
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const KIMI_KEYS = ["KIMI_CODE_OAUTH_HOST", "KIMI_CODE_BASE_URL"];
-const MODELS = ["anthropic/*", "openai-codex/*", "google-antigravity/*", "kimi-code/*"];
+export const GRANT_MODELS = ["anthropic/*", "openai-codex/*", "kimi-code/*"];
+const MODELS = GRANT_MODELS;
+const GATEWAY_URL = "http://127.0.0.1:18766";
+const POLL_EVERY_MS = 2_000, POLL_TIMEOUT_MS = 30_000;
 
 export function parseArgs(argv) {
-  const o = { checkOnly: false, agentsDir: join(homedir(), "Library", "LaunchAgents"), envFile: process.env.HOUGE_ENV_FILE || join(PROJECT_DIR, ".env"), omp: null, bun: null, allowWorktree: false };
+  const o = { checkOnly: false, agentsDir: join(homedir(), "Library", "LaunchAgents"), envFile: process.env.HOUGE_ENV_FILE || join(PROJECT_DIR, ".env"), omp: null, bun: null, allowWorktree: false, grant: false, gatewayUrl: GATEWAY_URL, pollTimeoutMs: POLL_TIMEOUT_MS };
   const val = (i) => { if (i + 1 >= argv.length) throw new Error(`${argv[i]} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--check-only") o.checkOnly = true;
     else if (argv[i] === "--launch-agents-dir") o.agentsDir = val(i++);
     else if (argv[i] === "--env-file") o.envFile = val(i++);
     else if (argv[i] === "--allow-worktree") o.allowWorktree = true;
+    else if (argv[i] === "--grant") o.grant = true;
+    else if (argv[i] === "--gateway-url") o.gatewayUrl = val(i++);
+    else if (argv[i] === "--poll-timeout-ms") o.pollTimeoutMs = Number(val(i++));
     else if (argv[i] === "--omp-bin") o.omp = val(i++);
     else if (argv[i] === "--bun-bin") o.bun = val(i++);
     else throw new Error(`unknown argument ${argv[i]}`);
@@ -159,8 +168,52 @@ function installAgents(o, v, dirs) {
   return installed;
 }
 
-function main() {
+/** Replace only `houge.models` in clients.json: same-directory 0600 temp, then rename. Refuses a missing file, bad JSON, or no houge entry. */
+export function rewriteGrant(path, models) {
+  if (!Array.isArray(models) || !models.every((m) => typeof m === "string" && /^[a-z][a-z0-9-]*\/\*$/.test(m))) throw new Error("models must be provider/* patterns");
+  if (!existsSync(path)) throw new Error(`${path} does not exist (run the setup first)`);
+  let c;
+  try { c = JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`${path} is not valid JSON`); }
+  if (!c || typeof c !== "object" || !c.houge || typeof c.houge !== "object") throw new Error(`${path} has no "houge" entry`);
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify({ ...c, houge: { ...c.houge, models } }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, path);
+  } catch (e) { rmSync(tmp, { force: true }); throw e; }
+}
+
+const realClock = { now: () => Date.now(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+
+/** Poll GET <url>/v1/models with the client token until no google-antigravity model is listed (true) or the timeout passes (false).
+ *  A transport error, a non-2xx or a body that is not the models list is "not yet". The token is only ever sent, never printed. */
+export async function pollGrant(url, token, fetchImpl = fetch, clock = realClock, timeoutMs = POLL_TIMEOUT_MS) {
+  const start = clock.now();
+  for (;;) {
+    try {
+      const res = await fetchImpl(`${url}/v1/models`, { method: "GET", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000) });
+      const data = res.ok ? (await res.json())?.data : null;
+      if (Array.isArray(data) && !data.some((m) => m?.owned_by === "google-antigravity")) return true;
+    } catch { /* not yet */ }
+    if (clock.now() - start >= timeoutMs) return false;
+    await clock.sleep(POLL_EVERY_MS);
+  }
+}
+
+async function grantMain(o) {
+  const root = process.env.HOUGE_OMP_ROOT || join(homedir(), ".omp");
+  const gw = join(root, "profiles", "houge-gateway");
+  rewriteGrant(join(gw, "clients.json"), GRANT_MODELS);
+  console.log(`clients.json: houge.models = ${GRANT_MODELS.join(", ")}`);
+  const token = readFileSync(join(gw, "houge-client.token"), "utf8").trim();
+  const ok = await pollGrant(o.gatewayUrl, token, fetch, realClock, o.pollTimeoutMs);
+  console.log(ok ? "gateway no longer lists google-antigravity" : `gateway still lists google-antigravity (or is unreachable) after ${o.pollTimeoutMs / 1000} s`);
+  if (!ok) process.exit(1);
+}
+
+async function main() {
   const o = parseArgs(process.argv.slice(2));
+  if (o.grant) return grantMain(o);
   guardWorktree(o);
   checkBin("--omp-bin", o.omp);
   checkBin("--bun-bin", o.bun);
@@ -180,10 +233,10 @@ function main() {
   if (!create) { console.log("check only: nothing written"); return; }
   const binPath = [...new Set([dirname(bun), dirname(omp), ...SYSTEM_PATH])].join(":");
   const installed = installAgents(o, { omp, binPath, kimi }, dirs);
-  console.log("\nStart them yourself (vault first; log in four times under houge-vault before the daemon uses the gateway):");
+  console.log("\nStart them yourself (vault first; log in three times under houge-vault before the daemon uses the gateway):");
   for (const p of installed) console.log(`  launchctl bootstrap gui/$(id -u) ${p}`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  try { main(); } catch (e) { console.error(`omp-gateway-setup: ${e.message}`); process.exit(1); }
+  try { await main(); } catch (e) { console.error(`omp-gateway-setup: ${e.message}`); process.exit(1); }
 }

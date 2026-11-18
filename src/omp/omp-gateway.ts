@@ -8,7 +8,7 @@ import { HOUGE_CONFIG_YML } from "./omp-config-overlay.js";
 
 /** The env name no child ever carries (CHILD_ENV_NEVER): the token reaches omp from a profile file (`!cat`), never an env (ADR 0032 5.1 m, task 14). Kept to recognise a pre-task-14 routing file. */
 export const OMP_GATEWAY_TOKEN_ENV = "HOUGE_OMP_GATEWAY_TOKEN";
-export const GATEWAY_PROVIDERS = ["anthropic", "openai-codex", "google-antigravity", "kimi-code"] as const;
+export const GATEWAY_PROVIDERS = ["anthropic", "openai-codex", "kimi-code"] as const;
 
 /** omp's config root. Production never sets HOUGE_OMP_ROOT (PI_CONFIG_DIR never reaches omp, 5.1 l), so it is `~/.omp`; tests point it at a temp dir. */
 export const ompRoot = (env: NodeJS.ProcessEnv = process.env): string => env.HOUGE_OMP_ROOT || join(homedir(), ".omp");

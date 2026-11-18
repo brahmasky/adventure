@@ -71,7 +71,7 @@ const CHECK_TIMEOUT_MS = 5_000;
 export const GATEWAY_HEALTH_TTL_MS = 5 * 60_000;
 
 export interface GatewayHealth {
-  reachable: boolean; tokenAccepted: boolean; providers: string[]; vaultOk: boolean; version?: string; reason?: string; checkedAt: number;
+  reachable: boolean; tokenAccepted: boolean; providers: string[]; /** Providers listed beyond GATEWAY_PROVIDERS (e.g. a leftover grant): shown, never a reason. */ extra?: string[]; vaultOk: boolean; version?: string; reason?: string; checkedAt: number;
 }
 
 type HealthCfg = Pick<OmpConfig, "gatewayUrl" | "vaultUrl">;
@@ -117,9 +117,10 @@ export async function checkGateway(cfg: HealthCfg, token: string, fetchImpl: typ
   const v = modelsVerdict(models);
   const vaultOk = isOk(vault);
   const missing = GATEWAY_PROVIDERS.filter((p) => !v.providers.includes(p));
+  const extra = v.providers.filter((p) => !(GATEWAY_PROVIDERS as readonly string[]).includes(p));
   const reason = v.reason ?? (missing.length > 0 ? `missing ${missing.join(", ")}` : !vaultOk ? "vault down" : undefined);
   const version = okVersion(gw); // the gateway's own /healthz: the vault's version never stands in
-  return { reachable: v.reachable, tokenAccepted: v.tokenAccepted, providers: v.providers, vaultOk, ...(version !== undefined ? { version } : {}),
+  return { reachable: v.reachable, tokenAccepted: v.tokenAccepted, providers: v.providers, extra, vaultOk, ...(version !== undefined ? { version } : {}),
     ...(reason !== undefined ? { reason } : {}), checkedAt: now() };
 }
 
@@ -256,5 +257,6 @@ export function gatewayLoginsLine(mode: OmpConfig["logins"], h: GatewayHealth | 
   if (mode === "staged") return "🔐 Logins: STAGED (store check not enforced)";
   if (h === null) return "🔐 Logins: gateway not checked yet";
   if (!h.reachable || !h.tokenAccepted) return `🔐 Logins: gateway DOWN (${h.reason ?? "unreachable"})`;
-  return `🔐 Logins: gateway ok · ${h.providers.length} providers · vault ${h.vaultOk ? "ok" : "DOWN"}`;
+  const extra = h.extra && h.extra.length > 0 ? ` · extra grant ${h.extra.join(", ")}` : "";
+  return `🔐 Logins: gateway ok · ${h.providers.length} providers · vault ${h.vaultOk ? "ok" : "DOWN"}${extra}`;
 }

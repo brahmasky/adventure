@@ -81,7 +81,7 @@ describe("ADR 0032 5.1 (m): token rules", () => {
     const cfg = resolveOmpConfig({});
     const y = renderRoutingYml(cfg, "/Users/p/.omp");
     expect(plannerTokenPath("/Users/p/.omp", cfg)).toBe("/Users/p/.omp/profiles/houge/agent/houge-gateway.token");
-    expect(y.match(/apiKey: "!cat '\/Users\/p\/\.omp\/profiles\/houge\/agent\/houge-gateway\.token'"/g)).toHaveLength(4);
+    expect(y.match(/apiKey: "!cat '\/Users\/p\/\.omp\/profiles\/houge\/agent\/houge-gateway\.token'"/g)).toHaveLength(3);
     expect(y).not.toContain(OMP_GATEWAY_TOKEN_ENV);
   });
   it("planner.sb gives the planner no write to the token file: no write allow matches it, and the shell profile has no .omp allow", () => {

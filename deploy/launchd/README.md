@@ -16,9 +16,9 @@ steps work on any macOS machine (e.g. this laptop, for verification).
   [docs/reference/configuration.md](../../docs/reference/configuration.md)).
 - Node + npm installed. Find the bin dir: `dirname "$(which node)"`
   (e.g. `/opt/homebrew/bin` on Apple Silicon, `/usr/local/bin` on Intel).
-- **omp** (`@oh-my-pi/pi-coding-agent`, any current version; there is no pin) installed, and logged in four times on the
+- **omp** (`@oh-my-pi/pi-coding-agent`, any current version; there is no pin) installed, and logged in three times on the
   vault profile (not `houge`, not the default one; see [omp vault and gateway](#omp-vault-and-gateway-adr-0032-51-m)):
-  `omp --profile houge-vault auth-broker login anthropic`, `… google-antigravity`, `… kimi-code`,
+  `omp --profile houge-vault auth-broker login anthropic`, `… kimi-code`,
   `… openai-codex`. launchd runs the daemon on the restricted PATH below, which usually
   does not include omp's bin dir (`~/.bun/bin`, for a bun install), so give the daemon
   omp's absolute path in `.env` ([LLM runtime — omp](../../docs/reference/configuration.md#llm-runtime--omp-adr-0032)).
@@ -42,8 +42,20 @@ bearer from a file link; any same-user process can read another's env).
 ```bash
 node scripts/omp-gateway-setup.mjs --check-only   # what it would do; changes nothing
 node scripts/omp-gateway-setup.mjs                # token + clients.json + the two agents; idempotent; prints two launchctl lines
-omp --profile houge-vault auth-broker login anthropic   # then google-antigravity, kimi-code, openai-codex
+omp --profile houge-vault auth-broker login anthropic   # then kimi-code, openai-codex (Google goes through agy, not the vault)
 ```
+
+The gateway grant is three providers (`anthropic`, `openai-codex`, `kimi-code`). A host set up before Google moved to agy still
+holds `google-antigravity/*` in `clients.json` and a Google login in the vault; retire both in this order:
+
+```bash
+node scripts/omp-gateway-setup.mjs --grant   # narrows houge.models in clients.json; polls the gateway (up to 30 s) until Google is gone; no .env, no plist
+# log google-antigravity out of the vault, unload com.houge.omp-vault, then:
+node scripts/omp-vault-drop-provider.mjs --provider google-antigravity --yes   # hard-deletes the logged-out rows; counts only
+```
+
+The drop script refuses while the vault is loaded or a process holds the store, and while an enabled row of the provider exists.
+`/status` shows `extra grant <provider>` while the gateway still lists a provider beyond the three.
 
 The script runs nothing under launchd. Paco runs the two lines it prints, vault first:
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.houge.omp-vault.plist` and the same for

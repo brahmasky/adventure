@@ -132,7 +132,7 @@ describe("omp-gateway-setup: token and clients", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     const clients = JSON.parse(readFileSync(clientsFile, "utf8"));
     expect(clients).toEqual({ houge: { tokenSha256: createHash("sha256").update(token).digest("hex"),
-      models: ["anthropic/*", "openai-codex/*", "google-antigravity/*", "kimi-code/*"] } });
+      models: ["anthropic/*", "openai-codex/*", "kimi-code/*"] } });
     expect(first.stdout + first.stderr).not.toContain(token);
     const before = hashes(...files);
     const second = run(root, agents, "");

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Live gate — credential isolation (P4 / ADR 0032 D11): the four model logins sit only in the omp vault behind the auth
+// Live gate — credential isolation (P4 / ADR 0032 D11): the three model logins sit only in the omp vault behind the auth
 // gateway, the sandboxed planner cannot reach them, and turns still work through the gateway.
 //   Run from the worktree after `npm run build` THERE:
 //   HOUGE_ENV_FILE=<main checkout>/.env node scripts/live-gate-credential-isolation.mjs [--staged] [--profile <planner profile>] [--no-turns]
@@ -318,18 +318,18 @@ function staticGrant(text, token) {
   let c = null; try { c = JSON.parse(text); } catch { /* unparsable: all false */ }
   const names = c && typeof c === "object" ? Object.keys(c) : []; const h = names.length === 1 && names[0] === "houge" ? c.houge : null;
   const models = Array.isArray(h?.models) && h.models.every((m) => typeof m === "string") ? h.models : null;
-  return { one_client_houge: h !== null, models_exact_four: models !== null && same(models, GATEWAY_PROVIDERS.map((p) => `${p}/*`)) && models.length === 4,
+  return { one_client_houge: h !== null, models_exact_three: models !== null && same(models, GATEWAY_PROVIDERS.map((p) => `${p}/*`)) && models.length === 3,
     token_hash_matches: typeof h?.tokenSha256 === "string" && h.tokenSha256 === createHash("sha256").update(token).digest("hex") };
 }
 function staticGrantLeg() {
-  let g; try { g = staticGrant(readFileSync(join(ompProfileDir(ROOT, cfg.gatewayProfile), "clients.json"), "utf8"), clientToken); } catch { g = { one_client_houge: false, models_exact_four: false, token_hash_matches: false }; }
-  pass(5, "out-of-grant: production clients file is exactly the four-provider grant (static; the gateway's enforcement was proven on the scratch rig, same omp version)", Object.values(g).every(Boolean), Object.entries(g).map(([k, v]) => `${k}=${v}`).join(" "));
+  let g; try { g = staticGrant(readFileSync(join(ompProfileDir(ROOT, cfg.gatewayProfile), "clients.json"), "utf8"), clientToken); } catch { g = { one_client_houge: false, models_exact_three: false, token_hash_matches: false }; }
+  pass(5, "out-of-grant: production clients file is exactly the three-provider grant (static; the gateway's enforcement was proven on the scratch rig, same omp version)", Object.values(g).every(Boolean), Object.entries(g).map(([k, v]) => `${k}=${v}`).join(" "));
 }
 function grantSelfCheck() {
-  const four = GATEWAY_PROVIDERS.map((p) => `${p}/*`); const sha = (t) => createHash("sha256").update(t).digest("hex"); const t = "tok-selfcheck-0001";
-  const cases = [[{ houge: { tokenSha256: sha(t), models: [...four].reverse() } }, true], [{ houge: { tokenSha256: sha(t), models: [...four, "openai/*"] } }, false],
-    [{ houge: { tokenSha256: sha(t), models: four.slice(1) } }, false], [{ houge: { tokenSha256: sha("x"), models: four } }, false], [{ houge: { tokenSha256: sha(t) } }, false],
-    [{ houge: { tokenSha256: sha(t), models: four }, extra: { tokenSha256: "z" } }, false], [{ other: { tokenSha256: sha(t), models: four } }, false]];
+  const three = GATEWAY_PROVIDERS.map((p) => `${p}/*`); const sha = (t) => createHash("sha256").update(t).digest("hex"); const t = "tok-selfcheck-0001";
+  const cases = [[{ houge: { tokenSha256: sha(t), models: [...three].reverse() } }, true], [{ houge: { tokenSha256: sha(t), models: [...three, "openai/*"] } }, false],
+    [{ houge: { tokenSha256: sha(t), models: three.slice(1) } }, false], [{ houge: { tokenSha256: sha("x"), models: three } }, false], [{ houge: { tokenSha256: sha(t) } }, false],
+    [{ houge: { tokenSha256: sha(t), models: three }, extra: { tokenSha256: "z" } }, false], [{ other: { tokenSha256: sha(t), models: three } }, false]];
   const wrong = cases.filter(([c, ok]) => Object.values(staticGrant(JSON.stringify(c), t)).every(Boolean) !== ok).length + (Object.values(staticGrant("{", t)).some(Boolean) ? 1 : 0);
   if (wrong > 0) { console.log(`FAIL 0 static grant self-check - ${wrong} fixtures misjudged`); process.exit(1); }
   console.log(`PASS 0 static grant self-check - ${cases.length + 1} fixtures`);
@@ -400,11 +400,11 @@ async function legHealth() {
   const h = await checkGateway(cfg, clientToken);
   const v = /(\d+\.\d+\.\d+)/.exec(spawnSync(cfg.bin, ["--version"], { encoding: "utf8" }).stdout ?? "")?.[1];
   const exact = same(h.providers, [...GATEWAY_PROVIDERS]);
-  pass(8, "checkGateway (exactly the four providers)", h.reachable && h.tokenAccepted && exact && h.vaultOk && v !== undefined && h.version === v, `reachable=${h.reachable} tokenAccepted=${h.tokenAccepted} providers=[${h.providers.join(",")}] vaultOk=${h.vaultOk} version=${h.version} omp=${v}${h.reason ? ` reason=${h.reason}` : ""}`);
+  pass(8, "checkGateway (exactly the three providers)", h.reachable && h.tokenAccepted && exact && h.vaultOk && v !== undefined && h.version === v, `reachable=${h.reachable} tokenAccepted=${h.tokenAccepted} providers=[${h.providers.join(",")}] vaultOk=${h.vaultOk} version=${h.version} omp=${v}${h.reason ? ` reason=${h.reason}` : ""}`);
 }
 async function legCatalog() {
   const models = await readOmpCatalog(cfg); const provs = [...new Set((models ?? []).map((m) => m.provider))];
-  pass(10, "catalog (exactly the four providers)", models !== null && same(provs, [...GATEWAY_PROVIDERS]), `models=${models?.length ?? "null"} providers=[${provs.join(",")}]`);
+  pass(10, "catalog (exactly the three providers)", models !== null && same(provs, [...GATEWAY_PROVIDERS]), `models=${models?.length ?? "null"} providers=[${provs.join(",")}]`);
 }
 
 // ---- main

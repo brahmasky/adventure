@@ -38,12 +38,13 @@ describe("gateway client token (ADR 0032 5.1 m)", () => {
 });
 
 describe("routing file", () => {
-  it("routes exactly the four providers through the gateway, the key read by omp from the profile token file (!cat), never an env name", () => {
+  it("routes exactly the three providers through the gateway, the key read by omp from the profile token file (!cat), never an env name", () => {
     const r = "/x/omp-root";
     const y = renderRoutingYml(cfg, r);
     const key = `!cat '${r}/profiles/houge/agent/houge-gateway.token'`;
-    for (const p of ["anthropic", "openai-codex", "google-antigravity", "kimi-code"]) expect(y).toContain(`  ${p}:\n    transport: pi-native\n    baseUrl: http://127.0.0.1:18766\n    apiKey: "${key}"\n`);
+    for (const p of ["anthropic", "openai-codex", "kimi-code"]) expect(y).toContain(`  ${p}:\n    transport: pi-native\n    baseUrl: http://127.0.0.1:18766\n    apiKey: "${key}"\n`);
     expect(y).not.toContain("HOUGE_OMP_GATEWAY_TOKEN");
+    expect(y).not.toContain("google-antigravity");
   });
   it("refuses a token path a shell would read differently: a quote, a newline, $, backtick, ;", () => {
     for (const bad of ["/a'b", "/a\nb", "/a$b", "/a`b", "/a;b", "/a\"b", "/a&b"]) expect(() => renderRoutingYml(cfg, bad), bad).toThrow(/token path/);

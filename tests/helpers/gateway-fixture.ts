@@ -3,7 +3,7 @@
 export const FIXTURE_GATEWAY_TOKEN = "test-gateway-token-0123456789";
 export type GatewayFixtureMode = "healthy" | "down" | "unauthorized";
 interface FixtureState { mode: GatewayFixtureMode; version: string | undefined; providers: string[]; vaultOk: boolean; calls: string[] }
-const ALL_PROVIDERS = ["anthropic", "openai-codex", "google-antigravity", "kimi-code"];
+const ALL_PROVIDERS = ["anthropic", "openai-codex", "kimi-code"];
 const fresh = (): FixtureState => ({ mode: "healthy", version: undefined, providers: ALL_PROVIDERS, vaultOk: true, calls: [] });
 const slot = globalThis as unknown as { __hougeGatewayFixture?: FixtureState };
 const state = (): FixtureState => (slot.__hougeGatewayFixture ??= fresh());
