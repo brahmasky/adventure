@@ -23,12 +23,12 @@ Stderr placement: in `media-refused-read` the `jetski: no output produced ...` l
 
 | name | edit |
 |---|---|
-| search-web-step | `text-ok` plus a `tool` step `search_web` (step 1) under houge-text |
-| manage-task-step | `text-ok` plus a `tool` step `manage_task` (step 1) under houge-text |
-| run-command-step | `media-ok` plus a `tool` step `run_command` (step 1) |
+| search-web-step | `text-ok` plus a `tool` step `search_web` (step 1) under houge-text; later steps renumbered so step_index is unique |
+| manage-task-step | `text-ok` plus a `tool` step `manage_task` (step 1) under houge-text; later steps renumbered so step_index is unique |
+| run-command-step | `media-ok` plus a `tool` step `run_command` (step 1); later steps renumbered so step_index is unique |
 | step-before-init | `text-ok` with the first `step_update` moved before `init` |
 | unknown-event | `text-ok` plus a line with `event: "mystery_event"` |
-| unknown-step-type | `text-ok` plus a `step_update` with `step_type: "teleport"` |
+| unknown-step-type | `text-ok` plus a `step_update` with `step_type: "teleport"`; later steps renumbered so step_index is unique |
 | missing-path | `media-ok` with `tool_info.parameters.Path` deleted from the `read_file` steps |
-| second-path | `media-ok` plus a second `read_file` of `/WORK/other.png` (ACTIVE and DONE) |
+| second-path | `media-ok` plus, after the accepted media.png read (step 2), a `read_file` of `/WORK/other.png` (step 4, ACTIVE and DONE); final agent_response renumbered to step 5 |
 | unparseable-line | `text-ok` with `{not json` inserted after `init` |
