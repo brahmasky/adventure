@@ -33,6 +33,8 @@ export interface SelfTestDeps {
   versionOf?: (bin: string) => Promise<string | null>;
   /** Epoch ms for the leg's deadline and the unavailable cooldown; default Date.now. */
   clock?: () => number;
+  /** A long-lived signal (the daemon's stop) for a self-test a leg starts in the background; never the leg's own. */
+  backgroundSignal?: AbortSignal;
 }
 export type SelfTestResult =
   | { ok: true; version: string }
@@ -229,6 +231,11 @@ const affordable = (d: SelfTestDeps, deadlineAt: number): boolean => deadlineAt 
 const coolingDown = (d: SelfTestDeps, st: GateState, key: string): boolean =>
   st.cooldown?.key === key && clockOf(d) < st.cooldown.until && newestSelfTest(d.store)?.ok !== true;
 
+function backgroundDeps(d: SelfTestDeps): SelfTestDeps {
+  const { signal: _leg, backgroundSignal, ...rest } = d;
+  return backgroundSignal ? { ...rest, signal: backgroundSignal } : rest;
+}
+
 /** The leg's gate: pass on a version that passed, else run (or join) the self-test when the leg can afford it. */
 export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Promise<SelfTestGate> {
   if (latchedSafe(d.store)) return "latched";
@@ -241,7 +248,11 @@ export async function ensureAgySelfTest(d: SelfTestDeps, deadlineAt: number): Pr
   if (st.inflight) return affordable(d, deadlineAt) ? toGate(await untilAbort(st.inflight, d.signal), d.signal, false) : "unavailable";
   const version = await untilAbort(readVersion(d, env), d.signal);
   if (version !== null && newestPassFor(d.store, version)) { st.passKey = key; delete st.cooldown; return "pass"; }
-  if (!affordable(d, deadlineAt)) return "unavailable";
+  if (!affordable(d, deadlineAt)) {
+    // Too little time for this leg: start the run for the next one (its own budget; the leg's signal never reaches it).
+    if (!st.inflight) void startRun(backgroundDeps(d), st, key);
+    return "unavailable";
+  }
   if (st.inflight) return toGate(await untilAbort(st.inflight, d.signal), d.signal, false);
   // The owner's run shares its signal and returns "aborted" only after its calls removed their dirs: await it whole.
   return toGate(await startRun(d, st, key), d.signal, true);

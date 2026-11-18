@@ -8,12 +8,15 @@
 import type { LlmProvider, LlmRequest, LlmResult } from "../types.js";
 import { defaultSpawnImpl, type SpawnImpl } from "../../omp/child-env.js";
 import { agyBinary } from "./agy-agents.js";
-import { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS } from "./agy-constants.js";
+import { AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS } from "./agy-constants.js";
 import { runAgyLeg, type AgyLegResult, type AgyLegRunDeps } from "./agy-leg.js";
+import { AGY_SELFTEST_CALL_MS } from "./agy-selftest.js";
 import { invalidateAgyVoiceModel, resolveAgyVoiceModel } from "./agy-models.js";
 
 export const AGY_DEFAULT_TIMEOUT_MS = 60_000;
-export { AGY_DEFAULT_MAX_BYTES, AGY_GIT_CWD_REFUSED, AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS };
+export { AGY_OWN_DEFAULT, UNAVAILABLE_MARKERS };
+/** Added to the voice deadline: a first note after an agy update runs the self-test inline (45 s call plus its 5 s affordability margin and slack). */
+export const AGY_VOICE_DEADLINE_MARGIN_MS = AGY_SELFTEST_CALL_MS + 15_000;
 
 /** What the Gemini leg reads via its `view_file` tool (spike 2026-09-28). */
 const AGY_MEDIA_MIMES: ReadonlySet<string> = new Set(["audio/ogg", "image/jpeg", "image/png"]);
@@ -31,7 +34,12 @@ export interface AgyCliProviderConfig {
 function toLlmResult(r: AgyLegResult, model: string | null): LlmResult {
   if (r.ok) return { ok: true, provider: "agy-cli", model: model ?? AGY_OWN_DEFAULT, answer: r.answer, ...(r.usage ? { usage: r.usage } : {}) };
   const unavailable = r.skipped === true || r.kind === "transport" || r.kind === "auth";
-  return { ok: false, provider: "agy-cli", error: r.error, error_kind: r.kind, ...(unavailable ? { unavailable: true } : {}) };
+  return { ok: false, provider: "agy-cli", error: r.error, error_kind: r.kind, ...(unavailable ? { unavailable: true } : {}), ...(r.skipped ? { skipped: true as const } : {}) };
+}
+
+/** A leg that never ran (latched, or the gate said unavailable): the chain falls through without an audit row. */
+function skippedResult(): LlmResult {
+  return { ok: false, provider: "agy-cli", error: "agy is latched off", error_kind: "containment", unavailable: true, skipped: true };
 }
 
 const isInvalidModel = (r: LlmResult): boolean => !r.ok && r.error_kind === "model_missing";
@@ -50,6 +58,9 @@ export function createAgyCliProvider(config: AgyCliProviderConfig): LlmProvider 
      * explicit or env model is the operator's and is not retried.
      */
     async answer(req: LlmRequest): Promise<LlmResult> {
+      let latched: boolean;
+      try { latched = config.agy.latched(); } catch { latched = true; }
+      if (latched) return skippedResult(); // no `agy models` listing while agy is latched off
       const explicit = req.model ?? config.model ?? (process.env.HOUGE_AGY_MODEL?.trim() || undefined);
       if (explicit !== undefined) return answerWith(req, explicit);
       const resolved = await resolveAgyVoiceModel(binary(), spawnImpl);
@@ -68,7 +79,7 @@ export function createAgyCliProvider(config: AgyCliProviderConfig): LlmProvider 
       .join("\n\n");
     const timeoutMs = config.timeoutMs ?? AGY_DEFAULT_TIMEOUT_MS;
     const leg = await runAgyLeg({
-      agent: "houge-media", model, prompt, timeoutMs, deadlineAt: Date.now() + timeoutMs,
+      agent: "houge-media", model, prompt, timeoutMs, deadlineAt: Date.now() + timeoutMs + AGY_VOICE_DEADLINE_MARGIN_MS,
       ...(req.media ? { media: { path: req.media.path } } : {}),
       ...(req.signal ? { signal: req.signal } : {})
     }, config.agy);

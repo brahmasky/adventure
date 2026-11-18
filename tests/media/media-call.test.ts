@@ -94,14 +94,14 @@ describe("buildMediaCall — which leg reads a photo and which hears a voice not
     expect(attempts("run_voice")).toEqual([expect.objectContaining({ role: "media_transcribe", provider: "agy-cli", outcome: "ok" })]);
   });
 
-  it("the default voice chain is agy-cli alone: a missing agy is an unavailable agy row, never an omp fallback", async () => {
+  it("the default voice chain is agy-cli alone: a missing agy is a skipped leg (no audit row), never an omp fallback", async () => {
     process.env.HOUGE_AGY_BIN = "/nonexistent/houge-tests/agy";
     const file = path.join(mediaDir, "media.opus");
     writeFileSync(file, "ogg");
     const r = await buildMediaCall({ store, run_id: "run_v2", kind: "voice", env: process.env })({ question: "t", media: { path: file, mime: "audio/ogg" } });
     expect(r.ok).toBe(false);
     expect(ompSpawns()).toEqual([]);
-    expect(attempts("run_v2")).toEqual([expect.objectContaining({ provider: "agy-cli", outcome: "unavailable" })]);
+    expect(attempts("run_v2")).toEqual([]);
   });
 
   it("never throws on a stale voice list: pi (retired) and unknown names are dropped with ONE warning; agy-cli still serves", () => {

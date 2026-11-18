@@ -75,7 +75,9 @@ export async function answerWithChain(
     const latency_ms = Date.now() - t0;
 
     try {
-      if (result.ok) {
+      if (!result.ok && result.skipped) {
+        // never ran: agy_unavailable already pages the outage, and a row would open llm_leg_failing
+      } else if (result.ok) {
         audit.record({
           provider: provider.name,
           role: "",

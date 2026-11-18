@@ -26,7 +26,7 @@ export interface LlmRequest {
 
 export type LlmResult =
   | { ok: true; provider: string; model: string; answer: string; usage?: LlmUsage; family_collapse?: boolean }
-  | { ok: false; provider: string; error: string; /** The leg's own structured verdict; audited in place of classifying `error`. */ error_kind?: LlmErrorKind; unavailable?: boolean; omp_check?: OmpCheckFailure; aborted?: true };
+  | { ok: false; provider: string; error: string; /** The leg's own structured verdict; audited in place of classifying `error`. */ error_kind?: LlmErrorKind; unavailable?: boolean; /** The leg never ran (latched or gated): the chain writes no audit row for it. */ skipped?: true; omp_check?: OmpCheckFailure; aborted?: true };
 
 export interface LlmProvider {
   name: string;

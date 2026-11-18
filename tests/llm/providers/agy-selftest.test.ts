@@ -438,11 +438,28 @@ describe("ensureAgySelfTest", () => {
     expect(r.log).toHaveLength(3);
   });
 
-  it("a leg with 10 s left gets unavailable and starts nothing", async () => {
+  it("a leg with 10 s left gets unavailable but starts the self-test in the background; the next leg passes with no new run and no cooldown", async () => {
     const r = rig();
     expect(await ensureAgySelfTest(r.deps, Date.now() + 10_000)).toBe("unavailable");
-    expect(r.log).toHaveLength(0);
-    expect(rows(r.store, "agy_selftest")).toHaveLength(0);
+    for (let i = 0; i < 200 && rows(r.store, "agy_selftest").length === 0; i++) await new Promise((res) => setTimeout(res, 5));
+    expect(rows(r.store, "agy_selftest")).toHaveLength(1);
+    expect(r.log).toHaveLength(3);
+    expect(await ensureAgySelfTest(r.deps, Date.now() + 10_000)).toBe("pass");
+    expect(r.log).toHaveLength(3);
+    expect(rows(r.store, "agy_selftest")).toHaveLength(1);
+  });
+
+  it("the background run uses backgroundSignal, not the leg's signal, and survives the leg's abort", async () => {
+    const leg = new AbortController(); const bg = new AbortController();
+    const r = rig({ hang: true });
+    const deps = { ...r.deps, signal: leg.signal, backgroundSignal: bg.signal };
+    expect(await ensureAgySelfTest(deps, Date.now() + 10_000)).toBe("unavailable");
+    leg.abort(); // the leg's own signal must not stop the background run
+    await new Promise((res) => setTimeout(res, 50));
+    expect(r.log.length).toBeGreaterThan(0);
+    expect(rows(r.store, "agy_selftest")).toHaveLength(0); // still running: the leg's abort did not end it
+    bg.abort();
+    await new Promise((res) => setTimeout(res, 50));
   });
 
   it("three concurrent ensure calls start one run", async () => {
