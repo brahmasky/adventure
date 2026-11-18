@@ -91,9 +91,9 @@ describe("houge_status rendering", () => {
   // houge_status answers "which model am I on": once roles resolve, the head it reports must be the resolved one.
   it("reports the planner and reader heads the model roles resolve to, not a fixed chain", () => {
     const store = seeded();
-    const chains = { ...staticRoleChains(), planner: parseModelChain("kimi-code/k3:low"), reader: parseModelChain("kimi-code/k3:low") };
+    const chains = { ...staticRoleChains(), planner: parseModelChain("kimi-code/k3:low"), reader: parseModelChain("openai-codex/gpt-6.1-sol:low") };
     const s = collectHougeStatus({ store, env, chatId: "555", pid: 4242, now: NOW, dataDir: dir, chains });
-    expect([s.plannerTop, s.readerTop]).toEqual(["kimi-code/k3:low", "kimi-code/k3:low"]);
+    expect([s.plannerTop, s.readerTop]).toEqual(["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low"]);
     store.close();
   });
 

@@ -33,13 +33,19 @@ describe("ADR 0032 role invariants", () => {
 
   // Codex is the self-write writer: no chat seat is ever routed to it.
   it("no chat role has an openai-codex leg", () => {
-    for (const role of CHAT_ROLES) expect(allSelectors(role).map((m) => m.provider), role).not.toContain("openai-codex");
+    for (const role of CHAT_ROLES) {
+      expect(allSelectors(role).map((m) => m.provider), role).not.toContain("openai-codex");
+      expect(providerOf(role), `${role} tiers`).not.toContain("openai-codex"); // a null-seed tier yields no selector above
+    }
   });
 
   // agy runs outside omp's tool wall (a text-only agent, a latch on breach): a planner turn never goes there.
   it("no planner role has an agy-cli leg, in legs or in the static list", () => {
     expect([...PLANNER_ROLES].sort()).toEqual(["default", "fast", "thinking"]);
-    for (const role of PLANNER_ROLES) expect(allSelectors(role).map((m) => m.provider), role).not.toContain("agy-cli");
+    for (const role of PLANNER_ROLES) {
+      expect(allSelectors(role).map((m) => m.provider), role).not.toContain("agy-cli");
+      expect(providerOf(role), `${role} tiers`).not.toContain("agy-cli"); // gemini-pro's seed is null: no selector above
+    }
   });
 
   // agy is the costliest-to-contain leg and the last resort: behind every cross-family (Kimi / Claude / GPT) leg.
