@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -177,4 +177,130 @@ export const defaultSpawnImpl: SpawnImpl = (file, args, opts) =>
       /* ignore broken-pipe; the close/error handler resolves the outcome */
     });
     child.stdin?.end(opts.input);
+  });
+
+// ---- Streaming spawn: one line at a time, killable the moment a line is refused -------------------------------
+// The agy-cli leg reads stdout as it is produced and must stop the child before its next tool step runs, so
+// the kill is synchronous inside the line callback and no line is delivered after a "kill" verdict.
+
+export type LineVerdict = "continue" | "kill";
+
+export interface StreamSpawnOpts {
+  cwd: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  maxBytes: number;
+  signal?: AbortSignal;
+  /** Called synchronously per complete stdout line. A throw counts as "kill". */
+  onLine: (line: string) => LineVerdict;
+}
+
+export interface StreamSpawnResult {
+  code: number | null;
+  /** The FIRST reason the child stopped: its own exit, a refused line, our timeout, an abort, or the byte cap. */
+  ended: "exit" | "line" | "timeout" | "abort" | "cap";
+  stderrExcerpt: string;
+  spawnError?: { code?: string };
+}
+
+export type StreamSpawnImpl = (file: string, args: string[], opts: StreamSpawnOpts) => Promise<StreamSpawnResult>;
+
+const STDERR_EXCERPT_BYTES = 4_096;
+
+// eslint-disable-next-line no-control-regex
+const ANSI_SGR = /\x1b\[[0-9;]*m/g;
+
+/** Flatten prose to one bounded line (whitespace collapsed, cut at `max` with an ellipsis). */
+export function boundedExcerpt(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+/** SIGKILL the child's whole process group (it leads one: spawned detached); fall back to the leader. */
+function killGroup(child: ChildProcess): void {
+  try {
+    if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+    else child.kill("SIGKILL");
+  } catch {
+    try { child.kill("SIGKILL"); } catch { /* nothing left to kill */ }
+  }
+}
+
+/** Splits decoded stdout on "\n"; `push` hands each complete line to `deliver` and stops at the first `false`. */
+function lineSplitter(deliver: (line: string) => boolean): { push: (chunk: Buffer) => void; flush: () => void } {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  return {
+    push(chunk) {
+      pending += decoder.write(chunk);
+      let nl = pending.indexOf("\n");
+      while (nl >= 0) {
+        const line = pending.slice(0, nl);
+        pending = pending.slice(nl + 1);
+        if (!deliver(line)) { pending = ""; return; }
+        nl = pending.indexOf("\n");
+      }
+    },
+    flush() {
+      pending += decoder.end();
+      const rest = pending;
+      pending = "";
+      if (rest.length > 0) deliver(rest);
+    }
+  };
+}
+
+export const defaultStreamSpawnImpl: StreamSpawnImpl = (file, args, opts) =>
+  new Promise<StreamSpawnResult>((resolve) => {
+    const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let ended: StreamSpawnResult["ended"] | undefined;
+    let settled = false;
+    let stderr = "";
+    let bytes = 0;
+    let grace: NodeJS.Timeout | undefined;
+
+    const finish = (code: number | null, spawnError?: { code?: string }): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      opts.signal?.removeEventListener("abort", onAbort);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      const stderrExcerpt = boundedExcerpt(stderr.replace(ANSI_SGR, ""), STDERR_EXCERPT_BYTES);
+      resolve({ code, ended: ended ?? "exit", stderrExcerpt, ...(spawnError ? { spawnError } : {}) });
+    };
+    /** The first stop reason wins; the group dies now, and a surviving grandchild holding the pipe cannot stall us. */
+    const stop = (why: NonNullable<typeof ended>): void => {
+      if (ended !== undefined || settled) return;
+      ended = why;
+      killGroup(child);
+      grace = setTimeout(() => finish(null), KILL_GRACE_MS);
+      grace.unref?.();
+    };
+    const split = lineSplitter((line) => {
+      if (ended !== undefined) return false;
+      let verdict: LineVerdict;
+      try { verdict = opts.onLine(line); } catch { verdict = "kill"; }
+      if (verdict === "kill") stop("line");
+      return ended === undefined;
+    });
+    const onAbort = (): void => stop("abort");
+    const timer = setTimeout(() => stop("timeout"), opts.timeoutMs);
+
+    child.on("error", (error: NodeJS.ErrnoException) => finish(null, error.code !== undefined ? { code: error.code } : {}));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (ended !== undefined) return;
+      bytes += chunk.length;
+      if (bytes > opts.maxBytes) stop("cap");
+      else split.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => { if (stderr.length < STDERR_EXCERPT_BYTES) stderr += chunk.toString("utf8"); });
+    child.on("close", (code) => {
+      if (ended === undefined) split.flush();
+      finish(code);
+    });
+
+    if (opts.signal?.aborted) onAbort();
+    else opts.signal?.addEventListener("abort", onAbort, { once: true });
   });
