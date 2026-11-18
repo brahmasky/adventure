@@ -31,7 +31,8 @@ export type TelegramCommand =
   | { type: "forget_memory"; id: number }
   | { type: "models"; action: "list" }
   | { type: "models"; action: "set"; role: RoleName; seat?: number; pattern: string }
-  | { type: "models"; action: "reset"; role: RoleName; seat?: number };
+  | { type: "models"; action: "reset"; role: RoleName; seat?: number }
+  | { type: "agy"; action: "status" | "clear" };
 
 export type TelegramCommandParseResult =
   | { ok: true; command: TelegramCommand }
@@ -83,6 +84,8 @@ export function parseTelegramCommand(text: string): TelegramCommandParseResult {
   if (command === "/forget_memory" || command === "/forget-memory") return parseForgetMemory(rest);
   // Model roles (spec §4.2): list, set one role's (or one judge seat's) override pattern, reset. Gated by the allowlist upstream.
   if (command === "/models") return parseModels(rest);
+  // Spec 2026-11-18 §3.2: the Google reader's latch, its status and Paco's clear (a real self-test first). Slash-only.
+  if (command === "/agy") return parseAgy(rest);
   // Kill switch + disarm posture (ADR 0018). These MUST be explicit branches: unknown
   // slash text falls through to a natural-language turn below, and a stop command must
   // never be re-interpreted by a model — unforgeable = slash-only + the allowlist auth.
@@ -111,6 +114,11 @@ function parseMail(words: string[]): TelegramCommandParseResult {
   if (words.length === 0) return { ok: true, command: { type: "mail", action: "status" } };
   const a = words[0]?.toLowerCase();
   return words.length === 1 && (a === "on" || a === "off" || a === "status") ? { ok: true, command: { type: "mail", action: a } } : invalid("/mail takes on, off or status");
+}
+
+function parseAgy(words: string[]): TelegramCommandParseResult {
+  if (words.length === 0) return { ok: true, command: { type: "agy", action: "status" } };
+  return words.length === 1 && words[0]?.toLowerCase() === "clear" ? { ok: true, command: { type: "agy", action: "clear" } } : invalid("/agy takes no argument, or `clear`");
 }
 
 function parseMailUndo(words: string[]): TelegramCommandParseResult {

@@ -16,6 +16,7 @@ import { CoreWorker, type OmpWorkerOptions } from "../core/core-worker.js";
 import { resolveOmpConfig, warnRetiredOmpChainVars } from "../omp/omp-config.js";
 import { ompProbe, type ProbeFn } from "../omp/model-probe.js";
 import { enqueueTierCard } from "../gateway/model-tier-commands.js";
+import { runAgySelfTestTick, type AgySelfTestRun } from "../gateway/agy-commands.js";
 import { runModelRolesTick, type EmptyTierCard, type ModelRolesTickInput } from "../omp/model-roles-tick.js";
 import { createOmpProbeRunner, type OmpProbeRunner } from "../omp/omp-probe-runner.js";
 import { sharedOmpVersionCache } from "../omp/omp-version-cache.js";
@@ -51,7 +52,7 @@ import { resolveGrowEnabled } from "../grow/flags.js";
 import { EXEMPLAR_NAME, legacySkillsDir, migrateLegacySkills, seedExemplars } from "../grow/seed.js";
 import { GROW_CLAIM_STALE_MS, runGrowTick } from "../grow/tick.js";
 import { spawnOneShot } from "../llm/providers/omp.js";
-import { agyLegDeps } from "../llm/providers/agy-selftest.js";
+import { agyLegDeps, runAgySelfTest } from "../llm/providers/agy-selftest.js";
 import { turnTrustFinal } from "../decisions/trust.js";
 import { BACKUP_DIR_NAME, resolveBackupEnabled, runDbBackupTick } from "../run/db-backup.js";
 import type { LlmCallRole, ReloadMarker, RunStore } from "../run/run-store.js";
@@ -126,6 +127,8 @@ export interface RunTelegramDaemonOptions {
   panelSeats?: PanelSeatBindings;
   /** Injectable for tests ONLY: the empty-tier tap's and the daily roles tick's probe. Prod omits it and gets ompProbe. */
   modelProbe?: ProbeFn;
+  /** Injectable for tests ONLY: the daily agy self-test's and `/agy clear`'s run (no suite may run agy). Prod omits it and gets runAgySelfTest. */
+  agySelfTest?: AgySelfTestRun;
   /** omp planner turns: the data dir (houge.sqlite's directory, default projectRoot) and dist dir. Tests use tmp dirs. */
   omp?: OmpWorkerOptions;
   /** How often detached turns' notifications (approval cards, replies) are flushed between polls (default 1 s). */
@@ -242,7 +245,7 @@ export async function runTelegramDaemon(
       // `/mail off`: both Paco auth clients (the worker's, for on-demand reads, and the poller's) drop their cached access token.
       onMailOff: () => { worker.invalidatePacoGmail(); pacoAuthClient(options).invalidate(); } },
     { dataDir: options.omp?.dataDir ?? options.projectRoot, roles: worker.modelRoles(),
-      modelProbe: options.modelProbe ?? lazyTapProbe(options.store), stopSignal: options.stopSignal }
+      modelProbe: options.modelProbe ?? lazyTapProbe(options.store), stopSignal: options.stopSignal, agySelfTest: agySelfTestRun(options) }
   );
   // Model roles (spec 2026-10-06 §4): one catalog read before the first turn, bounded by CATALOG_TIMEOUT_MS. A failed
   // read leaves one ledger note and the roles on their lists (Decision 4); the poll loop retries it hourly (F14).
@@ -311,6 +314,7 @@ export async function runTelegramDaemon(
   let parkMarkerCleared = false;
   const rolesTick = detachedJob();
   const mailTick = detachedJob();
+  const agyTick = detachedJob();
   const growTick = detachedJob(); const growRequestsTick = detachedJob();
   // SP2 mail: the documented recovery from a lost grant is "re-auth, then restart" — the restart clears the stored auth pause (once, env switch on)
   if (clearAuthPauseAtBoot(options.store, process.env)) console.error("[telegram-daemon] mail: auth pause cleared at boot, polling resumes");
@@ -370,7 +374,7 @@ export async function runTelegramDaemon(
       // ⓪·3 S2: the signal path rides the poll loop (before the outbox flush, so a
       // rating ask enqueued this cycle is delivered this cycle). B10b threads the
       // gateway + worker in so the scheduler tick fires due tasks down the SAME path.
-      await runSignalPathTick(options, gateway, worker, t, { roles: rolesTick, mail: mailTick, grow: growTick, growRequests: growRequestsTick });
+      await runSignalPathTick(options, gateway, worker, t, { roles: rolesTick, mail: mailTick, agy: agyTick, grow: growTick, growRequests: growRequestsTick });
       await flushLogged({ retry: true }); // a failed drain is logged + incident'd, never a poll failure: the next flush retries
 
       options.store.recordPollHeartbeat({ now: now(), ok: true });
@@ -409,6 +413,8 @@ export async function runTelegramDaemon(
   await settledWithin(mailTick.settled(), MAIL_TICK_SHUTDOWN_CAP_MS); // the stop aborts the tick between mails; the cursor has not moved, the next boot re-reads the range
   await settledWithin(Promise.all([growRequestsTick.settled(), growTick.settled()]).then(() => undefined), GROW_TICK_SHUTDOWN_CAP_MS); // an interrupted undo stays queued and is continued next poll; // the stop aborts the review; the row is unclaimed and the next boot's tick takes it
   await settledWithin(rolesTick.settled(), ROLES_TICK_SHUTDOWN_CAP_MS); // the stop aborts its probe; the 24 h latch re-runs the whole unit next boot
+  // the stop aborts the self-test's calls (an aborted run writes no row, so the next boot's tick runs it) and a clear's verdict is never sent
+  await settledWithin(Promise.all([agyTick.settled(), gateway.whenAgyClearsSettled()]).then(() => undefined), AGY_SELFTEST_SHUTDOWN_CAP_MS);
   await settledWithin(jevJobSettled(), JEV_JOB_SHUTDOWN_CAP_MS); // capped: the check resumes from its rows, the flush and the evolution lane must not wait on Jev
   await flushLogged();
 
@@ -441,6 +447,13 @@ export const MAIL_TICK_SHUTDOWN_CAP_MS = 5_000;
 
 /** Shutdown waits at most this long for the detached roles tick: its probe takes the stop signal, so the cap only bounds a probe that ignores it. */
 export const ROLES_TICK_SHUTDOWN_CAP_MS = 5_000;
+
+/** Shutdown waits at most this long for the daily agy self-test and an in-flight `/agy clear` (both take the stop signal). */
+export const AGY_SELFTEST_SHUTDOWN_CAP_MS = 5_000;
+
+/** The self-test the daily tick and `/agy clear` run: the injected one in tests, else `runAgySelfTest` on the store. */
+const agySelfTestRun = (options: RunTelegramDaemonOptions): AgySelfTestRun =>
+  options.agySelfTest ?? ((signal) => runAgySelfTest({ store: options.store, ...(signal ? { signal } : {}) }));
 
 /** Shutdown waits at most this long for the detached grow tick (its review spawn takes the stop signal). */
 export const GROW_TICK_SHUTDOWN_CAP_MS = 5_000;
@@ -656,7 +669,7 @@ async function runSignalPathTick(
   gateway: Gateway,
   worker: CoreWorker,
   now: string,
-  jobs: { roles: DetachedJob; mail: DetachedJob; grow: DetachedJob; growRequests: DetachedJob }
+  jobs: { roles: DetachedJob; mail: DetachedJob; agy: DetachedJob; grow: DetachedJob; growRequests: DetachedJob }
 ): Promise<void> {
   try {
     options.store.runLessonDecayTick(now);
@@ -680,6 +693,8 @@ async function runSignalPathTick(
     runReminderStep(options.store, chatId, now);
     await runModelTicks(options, gateway, worker, now, chatId, jobs.roles);
     runMailSteps(options, chatId, jobs.mail, worker);
+    // Spec 2026-11-18 §3.2 step 5: the daily agy self-test, detached (three calls up to 45 s each); it never clears a latch.
+    jobs.agy.start(() => runAgySelfTestTickSafe(options, now));
     // ADR 0019: the metered-$ ceiling check — drives the alert-dedupe latch (the chain
     // builder's cheap enforcement read) once per cycle; the 0→1 transition enqueues ONE
     // alert, delivered by the outbox flush right after this tick.
@@ -747,6 +762,11 @@ function logMailSkipOnce(code: string): void {
 function runMailSteps(options: RunTelegramDaemonOptions, chatId: string | null, mailTick: DetachedJob, worker: CoreWorker): void {
   mailTick.start(() => runMailTickSafe(options, chatId, worker));
   runMailRetentionSafe(options);
+}
+
+async function runAgySelfTestTickSafe(options: RunTelegramDaemonOptions, now: string): Promise<void> {
+  try { await runAgySelfTestTick(options.store, now, options.stopSignal, agySelfTestRun(options)); }
+  catch (error) { console.error(`[telegram-daemon] agy self-test tick failed: ${errorCode(error)}`); }
 }
 
 function runMailRetentionSafe(options: RunTelegramDaemonOptions): void {

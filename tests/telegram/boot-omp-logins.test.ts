@@ -7,7 +7,7 @@ import { RoleResolver } from "../../src/omp/role-resolver.js";
 import { runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
 import { ompRoot } from "../../src/omp/omp-gateway.js";
 import { ompWorker } from "../helpers/omp-worker.js";
-import { pinOmpEnv, shortTmp } from "../helpers/omp-env.js";
+import { pinOmpEnv, shortTmp, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 
 pinOmpEnv();
 let tmp: { dir: string; cleanup: () => void }; let store: RunStore; let worker: CoreWorker | undefined;
@@ -17,7 +17,7 @@ afterEach(async () => { await worker?.shutdownPlanners(); worker = undefined; st
 describe("boot wiring of the omp logins check (ADR 0032 D11)", () => {
   const runDaemon = async (): Promise<void> => {
     const controller = new AbortController();
-    await runTelegramDaemon({
+    await runTelegramDaemon({ ...NO_AGY_SELFTEST,
       store, projectRoot: tmp.dir, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
       allowlist: { users: [{ telegram_user_id: 111, identity_id: "paco" }], chats: [{ telegram_chat_id: 222, label: "private", allowed_identity_ids: ["paco"] }] },
       llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
@@ -31,7 +31,7 @@ describe("boot wiring of the omp logins check (ADR 0032 D11)", () => {
     const sCat = vi.spyOn(RoleResolver.prototype, "refreshCatalog").mockImplementation(async () => { order.push("refreshCatalog"); return false; });
     const controller = new AbortController();
     try {
-      await runTelegramDaemon({
+      await runTelegramDaemon({ ...NO_AGY_SELFTEST,
         store, projectRoot: tmp.dir, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
         allowlist: { users: [{ telegram_user_id: 111, identity_id: "paco" }], chats: [{ telegram_chat_id: 222, label: "private", allowed_identity_ids: ["paco"] }] },
         llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),

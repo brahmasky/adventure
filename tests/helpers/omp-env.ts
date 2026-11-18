@@ -37,6 +37,12 @@ export function pinOmpEnv(): void {
  */
 export const NO_OMP_PROBE: Pick<RunTelegramDaemonOptions, "ompProbeRunner"> = { ompProbeRunner: () => ({ maybeProbe: () => undefined }) };
 
+/**
+ * Daemon options for every suite that runs the poll loop: the daily agy self-test (and `/agy clear`) would otherwise run the real
+ * `runAgySelfTest`, whose `agy --version` trips the stub marker. "aborted" writes no row and no incident, so nothing under test shifts.
+ */
+export const NO_AGY_SELFTEST: Pick<RunTelegramDaemonOptions, "agySelfTest"> = { agySelfTest: async () => "aborted" };
+
 /** Point the process at tests/fixtures/fake-omp.mjs with `scenario` (ruling 4: the env allowlist must pass the fake's vars). */
 export function useFakeOmp(scenario: Record<string, unknown>, dir: string): void {
   const file = join(dir, "scenario.json");

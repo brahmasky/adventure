@@ -535,6 +535,8 @@ function buildTelegramEvent(command: TelegramCommand, base: TelegramEventBase): 
       return buildTypedTaskEvent({ ...base, type: "mail", program: command.action });
     case "mail_undo":
       return buildTypedTaskEvent({ ...base, type: "mail_undo", program: command.rule_id });
+    case "agy":
+      return buildTypedTaskEvent({ ...base, type: "agy", program: command.action });
     case "memories":
       // The optional query rides `program` (the /lessons scope precedent).
       return buildTypedTaskEvent({ ...base, type: "memories", ...(command.query ? { program: command.query } : {}) });

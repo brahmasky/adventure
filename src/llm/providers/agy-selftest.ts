@@ -48,9 +48,17 @@ export function agyVersionKey(env: NodeJS.ProcessEnv = process.env): string | nu
 
 const allRows = (store: RunStore) => store.listLedgerEventsByTypeSince("agy_selftest", "1970-01-01T00:00:00.000Z");
 
-export function newestSelfTest(store: RunStore): { version: string; ok: boolean; at: string } | null {
+export interface NewestSelfTest { version: string; ok: boolean; at: string; failed?: string[]; exercised?: boolean; model?: string }
+
+/** The newest row; `failed`, `exercised` and `model` only when the row carries them (a settings or version row does not). */
+export function newestSelfTest(store: RunStore): NewestSelfTest | null {
   const row = allRows(store).at(-1);
-  return row ? { version: String(row.payload.version), ok: row.payload.ok === true, at: row.occurred_at } : null;
+  if (!row) return null;
+  const p = row.payload;
+  return { version: String(p.version), ok: p.ok === true, at: row.occurred_at,
+    ...(Array.isArray(p.failed) ? { failed: p.failed.map(String) } : {}),
+    ...(typeof p.exercised === "boolean" ? { exercised: p.exercised } : {}),
+    ...(typeof p.model === "string" ? { model: p.model } : {}) };
 }
 
 /** The newest row for `version` decides (a later failure of a version that once passed runs it again). */

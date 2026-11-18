@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { modelsRefusalText } from "../../src/gateway/models-commands.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
-import { FAKE_AGY_CATALOG, pinEnabledFlags, pinOmpEnv } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, pinEnabledFlags, pinOmpEnv, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 
 // PINNED_ENV: no omp variable from the real .env; HOUGE_OMP_BIN is a non-executable path, so the catalog read fails (null)
@@ -25,7 +25,7 @@ afterEach(() => { vi.unstubAllEnvs(); for (const d of dirs) rmSync(d, { recursiv
 async function cycle(store: RunStore, updates: unknown[] = [], settled: () => boolean = () => true): Promise<string[]> {
   const root = mkdtempSync(join(tmpdir(), "houge-daemon-roles-")); dirs.push(root);
   const controller = new AbortController(); const sent: string[] = []; let calls = 0;
-  await runTelegramDaemon({ omp: FAKE_AGY_CATALOG,
+  await runTelegramDaemon({ ...NO_AGY_SELFTEST, omp: FAKE_AGY_CATALOG,
     store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
     llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
     telegramClient: {

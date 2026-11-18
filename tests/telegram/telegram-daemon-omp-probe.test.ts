@@ -7,7 +7,7 @@ import { resolveOmpConfig } from "../../src/omp/omp-config.js";
 import { setSharedOmpVersionCacheForTest, type OmpVersionCache } from "../../src/omp/omp-version-cache.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { runTelegramDaemon, type RunTelegramDaemonOptions } from "../../src/telegram/telegram-daemon.js";
-import { FAKE_AGY_CATALOG, pinEnabledFlags, pinOmpEnv } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, pinEnabledFlags, pinOmpEnv, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 
 // Spec §3 Boot: an idle daemon must still learn its omp version at boot and start the probe; a broken omp must page as
 // before and never stop boot. PINNED_ENV: HOUGE_OMP_BIN is a non-executable path, so the default check is not_runnable.
@@ -24,7 +24,7 @@ afterEach(() => { setSharedOmpVersionCacheForTest(null); for (const d of dirs) r
 async function boot(store: RunStore, extra: Partial<RunTelegramDaemonOptions> = {}): Promise<number> {
   const root = mkdtempSync(join(tmpdir(), "houge-daemon-probe-")); dirs.push(root);
   const controller = new AbortController();
-  const result = await runTelegramDaemon({ omp: FAKE_AGY_CATALOG,
+  const result = await runTelegramDaemon({ ...NO_AGY_SELFTEST, omp: FAKE_AGY_CATALOG,
     store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
     llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
     telegramClient: { getUpdates: async () => { controller.abort(); return []; }, sendMessage: async () => ({ message_id: 1 }) },

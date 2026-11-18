@@ -287,6 +287,13 @@ describe("parseTelegramCommand", () => {
     expect(parseTelegramCommand("/fresh please").ok).toBe(false);
   });
 
+  it("/agy is status, /agy clear runs the self-test; anything else is invalid, never a turn the model reads (spec 2026-11-18 §3.2)", () => {
+    expect(parseTelegramCommand("/agy")).toEqual({ ok: true, command: { type: "agy", action: "status" } });
+    expect(parseTelegramCommand("/agy@houge_bot clear")).toEqual({ ok: true, command: { type: "agy", action: "clear" } });
+    expect(parseTelegramCommand("/agy CLEAR")).toEqual({ ok: true, command: { type: "agy", action: "clear" } });
+    for (const bad of ["/agy foo", "/agy clear now", "/agy status"]) expect(parseTelegramCommand(bad), bad).toMatchObject({ ok: false });
+  });
+
   it("takes a turn message literally, including apostrophes and quotes", () => {
     expect(parseTelegramCommand("what's new with Houge's design?")).toEqual({
       ok: true,

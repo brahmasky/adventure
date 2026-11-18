@@ -52,6 +52,8 @@ import { handleImprovementTap } from "./improvement-commands.js";
 import { handleJevAcceptTap } from "./jev-accept-commands.js";
 import { handleInbox, handleMail, handleMailTap, handleMailUndo } from "./mail-commands.js";
 import { handleModelTierTap, type TierTapDeps } from "./model-tier-commands.js";
+import { handleAgy, type AgyClearDeps, type AgySelfTestRun } from "./agy-commands.js";
+import { runAgySelfTest } from "../llm/providers/agy-selftest.js";
 import type { ProbeFn } from "../omp/model-probe.js";
 import { decideSync } from "../decisions/decide.js";
 import { TURN_CONTRACT } from "../decisions/entries/turn-contract.js";
@@ -101,6 +103,7 @@ export type GatewayIntakeResult =
   | { ok: true; status: "memories_returned"; run_id: string }
   | { ok: true; status: "memory_forgotten"; run_id: string }
   | { ok: true; status: "models_returned"; run_id: string }
+  | { ok: true; status: "agy_returned"; run_id: string }
   | { ok: true; status: "schedule_admin_returned"; run_id: string }
   | { ok: true; status: "killed"; run_id: string }
   | { ok: true; status: "disarmed"; run_id: string }
@@ -187,13 +190,19 @@ export class Gateway {
   private readonly tierTaps = new Set<Promise<void>>();
   whenTierTapsSettled(): Promise<void> { return Promise.all([...this.tierTaps]).then(() => undefined); }
   private trackTierTap = (p: Promise<void>): void => { this.tierTaps.add(p); void p.finally(() => this.tierTaps.delete(p)); };
+  /** `/agy clear` self-tests in flight (spec 2026-11-18 §3.2): one at a time; tests, gates and shutdown await them. */
+  private readonly agyClears = new Set<Promise<void>>();
+  whenAgyClearsSettled(): Promise<void> { return Promise.all([...this.agyClears]).then(() => undefined); }
+  private trackAgyClear = (p: Promise<void>): void => { this.agyClears.add(p); void p.finally(() => this.agyClears.delete(p)); };
 
   constructor(
     private readonly runStore: RunStore,
     caps?: GlobalBudgetCaps,
     projectRoot?: string,
     hooks?: GatewayHooks,
-    private readonly options: { dataDir?: string; roles?: ModelsRoles; decisionRecorder?: DecisionRecorder; modelProbe?: ProbeFn; stopSignal?: AbortSignal } = {}
+    private readonly options: { dataDir?: string; roles?: ModelsRoles; decisionRecorder?: DecisionRecorder; modelProbe?: ProbeFn; stopSignal?: AbortSignal;
+      /** Tests only: the `/agy clear` self-test (no suite may run agy). Prod omits it and gets `runAgySelfTest` on this store. */
+      agySelfTest?: AgySelfTestRun } = {}
   ) {
     this.caps = caps ?? resolveGlobalBudgetCaps(process.env);
     this.projectRoot = projectRoot ?? process.cwd();
@@ -203,6 +212,11 @@ export class Gateway {
   private tierTapDeps(): TierTapDeps {
     return { ...(this.options.roles ? { roles: this.options.roles } : {}), ...(this.options.modelProbe ? { probe: this.options.modelProbe } : {}),
       ...(this.options.stopSignal ? { signal: this.options.stopSignal } : {}), track: this.trackTierTap };
+  }
+
+  private agyClearDeps(): AgyClearDeps {
+    const run: AgySelfTestRun = this.options.agySelfTest ?? ((signal) => runAgySelfTest({ store: this.runStore, ...(signal ? { signal } : {}) }));
+    return { run, busy: () => this.agyClears.size > 0, track: this.trackAgyClear, ...(this.options.stopSignal ? { signal: this.options.stopSignal } : {}) };
   }
 
   intake(inbound: TypedTaskEvent, now: string = new Date().toISOString()): GatewayIntakeResult {
@@ -328,6 +342,7 @@ export class Gateway {
     if (event.type === "inbox") return this.accepted(event, now, handleInbox(this.runStore, event, new Date(now)));
     if (event.type === "mail") return this.accepted(event, now, handleMail(this.runStore, event, new Date(now), this.hooks));
     if (event.type === "mail_undo") return this.accepted(event, now, handleMailUndo(this.runStore, event, new Date(now)));
+    if (event.type === "agy") return this.accepted(event, now, handleAgy(this.runStore, this.agyClearDeps(), event));
 
     if (memLaneAsk) return this.admitMemLaneAsk(event, memLaneAsk.original_run_id, now);
 
@@ -1600,6 +1615,7 @@ export const HELP_TEXT = [
   "/inbox — 未读的低优先级邮件（/inbox all 看最近 7 天）",
   "/mail — 邮件分诊开关与状态（/mail on · off · status）",
   "/mail_undo <id> — 撤销一条发件人规则",
+  "/agy — Google 读取器（agy）的锁定与自检状态（/agy clear 自检通过后解锁）",
   "/kill — 紧急停机（写入 tombstone）",
   "/disarm — 关闭自主/进化开关",
   "/rearm — 重新启用（下次重启生效）",

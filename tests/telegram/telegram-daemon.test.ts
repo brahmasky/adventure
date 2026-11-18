@@ -26,14 +26,14 @@ import { RADAR_EXTRACT_DISCIPLINE } from "../../src/capabilities/idea-radar.js";
 import { LESSON_CONSOLIDATE_DISCIPLINE } from "../../src/capabilities/lesson-consolidate.js";
 import { PLANNER_EXIT_TEXT } from "../../src/omp/planner-supervisor.js";
 import { RoleResolver } from "../../src/omp/role-resolver.js";
-import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp } from "../helpers/omp-env.js";
+import { FAKE_AGY_CATALOG, NO_OMP_PROBE, pinOmpEnv, tmpOmpDist, useFakeOmp, NO_AGY_SELFTEST } from "../helpers/omp-env.js";
 import { until } from "../helpers/omp-worker.js";
 import { gatewayMonitor } from "../../src/omp/omp-gateway-health.js";
 import { setGatewayFixture } from "../helpers/gateway-fixture.js";
 import { createQueuedTurnRun } from "../helpers/runs.js";
 import { withAgyGemini } from "../helpers/model-roles.js";
 // The fake omp passes the boot version check: every daemon here runs without the contract probe (NO_OMP_PROBE).
-const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...o, omp: { ...FAKE_AGY_CATALOG, ...o.omp } });
+const runTelegramDaemon: typeof runDaemon = (o) => runDaemon({ ...NO_OMP_PROBE, ...NO_AGY_SELFTEST, ...o, omp: { ...FAKE_AGY_CATALOG, ...o.omp } });
 
 // PINNED_ENV (ROADMAP §3.5): no omp variable from the real .env reaches this suite; turns never reach a real omp.
 pinOmpEnv();
@@ -141,7 +141,7 @@ describe("runTelegramDaemon", () => {
     const controller = new AbortController();
     const root = projectRoot();
     try {
-      const result = await runDaemon({ store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
+      const result = await runDaemon({ ...NO_AGY_SELFTEST, store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal, longPollTimeoutSeconds: 0,
         llmAdapter: async (input) => okAnswer(input), telegramClient: { getUpdates: stopOnSecondPoll(controller), sendMessage: async () => ({ message_id: 1 }) } });
       expect(result.cycles).toBeGreaterThanOrEqual(1);
       expect(store.listOpenIncidents().map((i) => i.kind)).toContain("omp_gateway_down");
@@ -1224,7 +1224,7 @@ describe("the daemon's sweep wiring (M9)", () => {
       const store = RunStore.openInMemory();
       try {
         const controller = new AbortController(); controller.abort();
-        await runDaemon({ store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal,
+        await runDaemon({ ...NO_AGY_SELFTEST, store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal,
           telegramClient: { getUpdates: async () => [], sendMessage: async () => ({ message_id: 1 }) } as never });
         return store.listOpenIncidents().map((i) => i.kind).filter((k) => k.startsWith("jev_anchor"));
       } finally { store.close(); }
@@ -1243,7 +1243,7 @@ describe("the daemon's sweep wiring (M9)", () => {
       store.openIncident({ kind: "decision_golden_drift", subject: "tool.injection:jev-old", detail: {}, now: "2026-10-22T00:00:00.000Z" });
       store.openIncident({ kind: "decision_golden_drift", subject: "tool.injection", detail: {}, now: "2026-10-22T00:00:00.000Z" });
       const controller = new AbortController(); controller.abort();
-      await runDaemon({ store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal,
+      await runDaemon({ ...NO_AGY_SELFTEST, store, projectRoot: root, omp: fakeOmp(root), allowlist: ALLOWLIST, stopSignal: controller.signal,
         telegramClient: { getUpdates: async () => [], sendMessage: async () => ({ message_id: 1 }) } as never });
       expect(store.listOpenIncidents().filter((i) => i.kind === "decision_golden_drift").map((i) => i.subject)).toEqual(["tool.injection"]);
     } finally {

@@ -1,0 +1,125 @@
+import { escapeForTelegram } from "../capabilities/text-hygiene.js";
+import { errorCode } from "../domain/error-code.js";
+import type { TypedTaskEvent } from "../domain/types.js";
+import { AGY_BREACH, AGY_SETTINGS, clearAgyLatch } from "../llm/providers/agy-guard.js";
+import { AGY_UNAVAILABLE, newestSelfTest, type SelfTestResult } from "../llm/providers/agy-selftest.js";
+import { ALERT_REOPEN_QUIET_MS, resolveOpenIncidents } from "../run/incident-alert.js";
+import type { RunStore } from "../run/run-store.js";
+import { formatInstantInZone, resolveDisplayZone } from "../run/schedule-spec.js";
+import type { GatewayIntakeResult } from "./gateway.js";
+import { oncePerTrigger, replyTo } from "./memory-commands.js";
+
+/**
+ * `/agy` and `/agy clear` (spec 2026-11-18 §3.2 steps 4-5), and the daily self-test tick. `runAgySelfTest` is the only
+ * writer of the `agy_selftest` row and the self-test latch: this module only calls it and reads its result. Only
+ * `/agy clear` resolves the latch, and only on a pass; the tick never does. Every text is code-owned: incident kinds and
+ * subjects come from closed lists (`latchAgy` refuses any other subject), as in the incident reminder; the version and
+ * model come from the self-test row and are rendered markdown-inert.
+ */
+
+/** The self-test, bound to the store; the gateway and the daemon inject a fake in tests (no suite may run agy). */
+export type AgySelfTestRun = (signal?: AbortSignal) => Promise<SelfTestResult>;
+/** The daily tick runs the self-test when the newest row, of either outcome, is at least this old. */
+export const AGY_SELFTEST_TICK_MS = 24 * 60 * 60_000;
+export const AGY_CLEAR_CHECKING_TEXT = "🔎 checking agy (three short calls)…";
+export const AGY_CLEAR_BUSY_TEXT = "⏳ already checking agy; the verdict follows.";
+
+const LATCH_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
+const SETTINGS_REASON_TEXT: Readonly<Record<string, string>> = {
+  allow_rule: "~/.gemini/antigravity-cli/settings.json has a permissions.allow rule",
+  mcp_server: "~/.gemini/config/mcp_config.json names an MCP server",
+  global_context: "~/.gemini/GEMINI.md exists (agy loads it into every call)",
+  unreadable: "an agy settings file is unreadable or malformed"
+};
+
+export interface AgyClearDeps { run: AgySelfTestRun; busy: () => boolean; track: (p: Promise<void>) => void; signal?: AbortSignal }
+
+const ok = (): GatewayIntakeResult => ({ ok: true, status: "agy_returned", run_id: "" });
+
+export function handleAgy(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent, env: NodeJS.ProcessEnv = process.env): GatewayIntakeResult {
+  return oncePerTrigger(store, event, () => {
+    if (event.program !== "clear") {
+      replyTo(store, event, "agy", agyStatusText(store, env));
+      return ok();
+    }
+    if (deps.busy()) {
+      replyTo(store, event, "agy_busy", AGY_CLEAR_BUSY_TEXT);
+      return ok();
+    }
+    replyTo(store, event, "agy_checking", AGY_CLEAR_CHECKING_TEXT);
+    deps.track(clearThenReply(store, deps, event));
+    return ok();
+  });
+}
+
+/** The self-test, then (on a pass only) the latch and `agy_unavailable` resolved, then the verdict. Never rejects. */
+async function clearThenReply(store: RunStore, deps: AgyClearDeps, event: TypedTaskEvent): Promise<void> {
+  try {
+    const r = await deps.run(deps.signal);
+    if (r === "aborted" || deps.signal?.aborted) return; // the daemon is stopping: nothing cleared, nothing said
+    if (r.ok) {
+      clearAgyLatch(store);
+      resolveOpenIncidents(store, new Set([AGY_UNAVAILABLE]));
+    }
+    replyTo(store, event, "agy_verdict", verdictText(store, r));
+  } catch (e) {
+    console.error(`[agy] /agy clear failed: ${errorCode(e)}`);
+    try { replyTo(store, event, "agy_verdict", "❌ not cleared: the check could not run; the latch stays. Try /agy clear again."); }
+    catch (e2) { console.error(`[agy] /agy clear reply failed: ${errorCode(e2)}`); }
+  }
+}
+
+const code = (s: string): string => `\`${escapeForTelegram(s)}\``;
+
+export function verdictText(store: RunStore, r: Exclude<SelfTestResult, "aborted">): string {
+  if (r.ok) return `✅ cleared, agy ${code(r.version)}: the Google reader is on again.`;
+  if (r.reason === "settings") {
+    const reasons = store.listOpenIncidents().filter((i) => i.kind === AGY_SETTINGS).map((i) => SETTINGS_REASON_TEXT[i.subject] ?? "an agy settings file was widened");
+    return `❌ not cleared: ${reasons.length > 0 ? [...new Set(reasons)].join("; ") : "an agy settings file was widened"}. The latch stays.`;
+  }
+  const failed = r.failed.join(", ");
+  if (r.reason === "unavailable") return `❌ not cleared: agy could not run the self-test (${failed}). The latch stays.`;
+  return `❌ not cleared: self-test call${r.failed.length === 1 ? "" : "s"} ${failed} failed. The latch stays.`;
+}
+
+function incidentLines(store: RunStore, local: (iso: string) => string): string[] {
+  const open = store.listOpenIncidents();
+  const latched = open.filter((i) => LATCH_KINDS.has(i.kind));
+  const lines = latched.length === 0 ? ["Google reader: on (no latch)"]
+    : ["Google reader: off, latched by:", ...latched.map((i) => `• ${i.kind} · ${i.subject} · since ${local(i.first_seen_at)}`)];
+  const down = open.find((i) => i.kind === AGY_UNAVAILABLE);
+  if (down) lines.push(`⚠️ ${AGY_UNAVAILABLE} open since ${local(down.first_seen_at)}: agy could not serve`);
+  return lines;
+}
+
+function selfTestLine(store: RunStore, local: (iso: string) => string): string {
+  const row = newestSelfTest(store);
+  if (!row) return "Last self-test: no self-test yet";
+  const outcome = row.ok ? "pass" : `fail${row.failed && row.failed.length > 0 ? ` (${row.failed.join(", ")})` : ""}`;
+  const parts = [`Last self-test: agy ${code(row.version)}`, outcome, local(row.at)];
+  if (row.exercised !== undefined) parts.push(`exercised: ${row.exercised ? "yes" : "no"}`);
+  if (row.model !== undefined) parts.push(`model ${code(row.model)}`);
+  return parts.join(" · ");
+}
+
+/** Latched or not (each open incident and subject), `agy_unavailable`, the newest self-test row, and the flap note. */
+export function agyStatusText(store: RunStore, env: NodeJS.ProcessEnv = process.env): string {
+  const zone = resolveDisplayZone(env);
+  const local = (iso: string): string => formatInstantInZone(iso, zone);
+  return ["🛡️ **agy**", ...incidentLines(store, local), selfTestLine(store, local),
+    `/agy clear runs the self-test (three short calls) and lifts the latch on a pass. A re-latch within ${ALERT_REOPEN_QUIET_MS / 60_000} minutes of a clear is recorded without a new page.`
+  ].join("\n");
+}
+
+/**
+ * The daily canary (spec §3.2 step 5): runs the self-test when the newest row of either outcome is 24 h old or there is
+ * none, so a failing agy runs once a day, not every poll. Latched or not, it runs (so `/agy` shows a fresh result) and
+ * never resolves a latch: only `/agy clear` does.
+ */
+export async function runAgySelfTestTick(store: RunStore, now: string, signal: AbortSignal, run: AgySelfTestRun): Promise<"ran" | "skipped"> {
+  if (signal.aborted) return "skipped";
+  const newest = newestSelfTest(store);
+  if (newest && Date.parse(now) - Date.parse(newest.at) < AGY_SELFTEST_TICK_MS) return "skipped";
+  await run(signal);
+  return "ran";
+}
