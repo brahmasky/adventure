@@ -56,6 +56,19 @@ describe("/agy (status)", () => {
     expect(text).toMatch(/re-latch within 10 minutes of a clear .*without/);
   });
 
+  it("a latch held only in process (its incident write failed) shows as off, with the way out", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const spy = vi.spyOn(store, "openIncident").mockImplementation(() => { throw new Error("disk full"); });
+    latchAgy(store, AGY_SETTINGS, "allow_rule", {});
+    spy.mockRestore();
+    gw(deferredRun().run).intake(cmd("/agy"));
+    const [text] = replies();
+    expect(text).not.toContain("(no latch)");
+    expect(text).toContain("Google reader: off, latched in-process (incident write failed)");
+    expect(text).toContain(`${AGY_SETTINGS}/allow_rule`);
+    expect(text).toContain("/agy clear");
+  });
+
   it("names each open latch incident and subject, agy_unavailable, and the newest row's version, outcome, exercised and model", () => {
     latchAll();
     store.recordMemoryEvent("agy_selftest", { version: "1.4.0", ok: true, exercised: true }, "agy_selftest:a");

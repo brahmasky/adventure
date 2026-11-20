@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  AGY_BREACH, AGY_SETTINGS, agyLatched, agyLatchEvents, checkAgySettings, clearAgyLatch, dropAgyConversation, latchAgy, resetAgyLatchEventsForTests
+  AGY_BREACH, AGY_SETTINGS, agyLatched, agyLatchEvents, agyMemoryLatched, openAgyLatchIds, checkAgySettings, clearAgyLatch, dropAgyConversation, latchAgy, resetAgyLatchEventsForTests
 } from "../../../src/llm/providers/agy-guard.js";
 import { classifyLlmError, type LlmAttempt, type LlmErrorKind } from "../../../src/llm/audit.js";
 import { createLedgerEvent, validateLedgerEvent } from "../../../src/run/run-ledger.js";
@@ -129,6 +129,27 @@ describe("latch", () => {
     clearAgyLatch(store);
     expect(agyLatched(store)).toBe(false);
     warn.mockRestore();
+  });
+  const failWrite = (): void => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const spy = vi.spyOn(store, "openIncident").mockImplementation(() => { throw new Error("disk full"); });
+    latchAgy(store, AGY_SETTINGS, "allow_rule", {});
+    spy.mockRestore();
+  };
+  it("the in-process latch is listed by kind/subject and lifted by the `only` path /agy clear uses", () => {
+    failWrite();
+    expect(agyMemoryLatched(store)).toEqual([`${AGY_SETTINGS}/allow_rule`]);
+    clearAgyLatch(store, openAgyLatchIds(store));
+    expect(agyLatched(store)).toBe(false);
+    expect(agyMemoryLatched(store)).toEqual([]);
+  });
+  it("a throwing resolve leaves the in-process latch set", () => {
+    failWrite();
+    latchAgy(store, AGY_BREACH, "houge-text", {}); // persisted this time
+    vi.spyOn(store, "resolveIncident").mockImplementation(() => { throw new Error("db"); });
+    expect(() => clearAgyLatch(store, openAgyLatchIds(store))).toThrow("db");
+    expect(agyMemoryLatched(store)).toEqual([`${AGY_SETTINGS}/allow_rule`]);
+    expect(agyLatched(store)).toBe(true);
   });
   it("an unknown subject does not set the in-process latch", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -16,10 +16,14 @@ const SETTINGS_REASONS: readonly string[] = ["allow_rule", "mcp_server", "global
 const AGY_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
 
 /**
- * In-process fail-closed latch per store: set when a latch's incident write failed (so no row says "latched"); only a
- * persisted `/agy clear` empties it. Without it a later call would see no latch and reuse a cached self-test pass.
+ * In-process fail-closed latch per store: set when a latch's incident write failed (so no row says "latched"). It
+ * lifts only on Paco's `/agy clear` with a passing self-test. Without it a later call would see no latch and reuse a
+ * cached self-test pass.
  */
 const memoryLatch = new WeakMap<RunStore, Set<string>>();
+
+/** The `kind/subject` entries held in process because their incident write failed (for `/agy`); empty when none. */
+export const agyMemoryLatched = (store: RunStore): string[] => [...(memoryLatch.get(store) ?? [])];
 
 /** Either incident open: the Google reader is off until Paco's `/agy clear`. */
 export function agyLatched(store: RunStore): boolean {

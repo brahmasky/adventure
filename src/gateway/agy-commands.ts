@@ -1,7 +1,7 @@
 import { escapeForTelegram } from "../capabilities/text-hygiene.js";
 import { errorCode } from "../domain/error-code.js";
 import type { TypedTaskEvent } from "../domain/types.js";
-import { AGY_BREACH, AGY_SETTINGS, agyLatchEvents, clearAgyLatch, openAgyLatchIds } from "../llm/providers/agy-guard.js";
+import { AGY_BREACH, AGY_SETTINGS, agyLatchEvents, agyMemoryLatched, clearAgyLatch, openAgyLatchIds } from "../llm/providers/agy-guard.js";
 import { AGY_UNAVAILABLE, newestSelfTest, runAgySelfTest, type SelfTestResult } from "../llm/providers/agy-selftest.js";
 import { ALERT_REOPEN_QUIET_MS, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
@@ -120,8 +120,13 @@ const settingsWhy = (i: { kind: string; subject: string }): string => {
 function incidentLines(store: RunStore, local: (iso: string) => string): string[] {
   const open = store.listOpenIncidents();
   const latched = open.filter((i) => LATCH_KINDS.has(i.kind));
+  const held = agyMemoryLatched(store);
   const lines = latched.length === 0 ? ["Google reader: on (no latch)"]
     : ["Google reader: off, latched by:", ...latched.map((i) => `• ${i.kind} · ${i.subject} · since ${local(i.first_seen_at)}${settingsWhy(i)}`)];
+  if (held.length > 0) {
+    if (latched.length === 0) lines.length = 0;
+    lines.push(`Google reader: off, latched in-process (incident write failed): ${held.join(", ")}; /agy clear`);
+  }
   const down = open.find((i) => i.kind === AGY_UNAVAILABLE);
   if (down) lines.push(`⚠️ ${AGY_UNAVAILABLE} open since ${local(down.first_seen_at)}: agy could not serve`);
   return lines;
