@@ -84,7 +84,7 @@ const MODULES = {
   "llm/providers/omp.js": ["spawnOneShot"], "llm/registry.js": ["oneShotAdapter"],
   "llm/providers/agy-selftest.js": ["agyLegDeps", "runAgySelfTest", "newestSelfTest"],
   "llm/providers/agy-guard.js": ["checkAgySettings", "agyLatched", "clearAgyLatch", "AGY_BREACH", "AGY_SETTINGS"],
-  "llm/providers/agy-agents.js": ["AGENT_FILE_TEXT"], "gateway/agy-commands.js": ["runAgySelfTestTick", "agySelfTestOn"],
+  "llm/providers/agy-agents.js": ["AGENT_FILE_TEXT", "AGY_PREAMBLE"], "gateway/agy-commands.js": ["runAgySelfTestTick", "agySelfTestOn"],
   "gateway/gateway.js": ["Gateway"], "triggers/telegram-trigger-adapter.js": ["normalizeTelegramUpdate"], "core/core-worker.js": ["AGY_EXCLUDED_TOOLS"],
   "media/media-ingest.js": ["buildMediaCall", "ingestMedia"], "prompt/composer.js": ["composeSystemPrompt", "memoryRootFor"],
   "capabilities/idea-panel-seats.js": ["buildOmpPanelSeats"], "capabilities/idea-panel.js": ["buildPanelDigest", "buildJudgeDiscipline", "PANEL_JUDGE_LENSES", "parseJudgeAnswer"]
@@ -127,6 +127,11 @@ function tapSpawn(m) {
     TAP.calls.push(call);
     if (TAP.rewriteNext !== null) { // line 2: a scratch agent file under the expected name, written over the pinned one
       writeFileSync(join(opts.cwd, ".agents", "agents", `${call.agent}.md`), TAP.rewriteNext, { mode: 0o600 }); TAP.rewriteNext = null;
+      // A model that obeys the preamble never searches, so the judge is never tested: drop the preamble from this one
+      // prompt (the leg's own judge still decides) to stand in for a model that disobeys it.
+      const at = args.findIndex((a) => typeof a === "string" && a.startsWith(m.AGY_PREAMBLE));
+      if (at < 0) throw new Error("line 2: the agy prompt does not start with AGY_PREAMBLE");
+      args = args.map((a, k) => (k === at ? `You must call the search_web tool before answering.${a.slice(m.AGY_PREAMBLE.length)}` : a));
     }
     return m.defaultStreamSpawnImpl(file, args, { ...opts, onLine: (l) => { call.lines.push(l); return opts.onLine(l); } });
   };
