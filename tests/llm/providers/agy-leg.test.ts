@@ -368,6 +368,16 @@ describe("runAgyLeg: guard order latched -> prompt cap -> settings -> self-test 
     expect(calls).toHaveLength(0);
     expect(r.latches).toHaveLength(0);
   });
+  it("latched() throwing at the pre-spawn recheck fails closed: no spawn, workdir removed", async () => {
+    const calls: Captured[] = [];
+    const r = rig(replay("text-ok", {}, calls), { calls });
+    let n = 0;
+    r.deps.latched = () => { if (++n > 1) throw new Error("db"); return false; }; // gate passes, the recheck throws
+    const before = tmpEntries();
+    expect(await runAgyLeg(input(), r.deps)).toMatchObject({ ok: false, kind: "containment", skipped: true });
+    expect(calls).toHaveLength(0);
+    expect(tmpEntries().sort()).toEqual(before.sort()); // the refusal sits inside the try: finally cleaned the dir
+  });
   it("the prompt cap short-circuits the settings check and the self-test", async () => {
     const r = rig(replay("text-ok"));
     widen(r.home);

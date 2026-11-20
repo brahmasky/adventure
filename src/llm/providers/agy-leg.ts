@@ -172,12 +172,12 @@ export async function runAgyLeg(i: AgyLegInput, d: AgyLegRunDeps): Promise<AgyLe
   const leg = { ...i, timeoutMs: Math.min(i.timeoutMs, left) };
   const real = i.media ? mediaReal(i.media.path) : undefined;
   if (real === null) return fail(t0, "transport", "agy media file could not be resolved");
-  const rechecked = recheck(d, home, t0);
-  if (rechecked) return rechecked;
   const dir = await prepareCwd(i);
   if ("error" in dir) return fail(t0, "transport", dir.error);
   let conversationId: string | undefined;
   try {
+    const rechecked = recheck(d, home, t0); // last statement before the spawn; the finally below cleans up a refusal
+    if (rechecked) return rechecked;
     const { res, out } = await spawnAgy(leg, d, dir.cwd, body, real, env);
     conversationId = out.conversationId;
     const v = classify(res, out, i.agent, d);
