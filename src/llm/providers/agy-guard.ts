@@ -78,11 +78,15 @@ type Bad = SettingsReason;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const code = (e: unknown): unknown => (e as NodeJS.ErrnoException).code;
 
-/** The parsed JSON file, `undefined` when absent (ENOENT only), `null` when unreadable or not parseable. */
+/**
+ * The parsed JSON file, `undefined` when absent (ENOENT) or empty/whitespace-only (agy ships an empty
+ * mcp_config.json and loads nothing from it), `null` when unreadable or not parseable.
+ */
 function readJson(file: string): unknown | undefined | null {
   let text: string;
   try { text = readFileSync(file, "utf8"); }
   catch (e) { return code(e) === "ENOENT" ? undefined : null; }
+  if (text.trim() === "") return undefined;
   try { return JSON.parse(text) as unknown; } catch { return null; }
 }
 

@@ -55,6 +55,13 @@ describe("checkAgySettings", () => {
     put(h, ".agents/agents/other.md", "x");
     expect(checkAgySettings(h)).toEqual({ ok: true });
   });
+  it("an empty or whitespace-only file is absent, not unreadable (agy ships an empty mcp_config.json)", () => {
+    for (const [rel, body] of [[MCP, ""], [MCP, " \n"], [SETTINGS, ""]] as Array<[string, string]>) {
+      const h = home();
+      put(h, rel, body);
+      expect(checkAgySettings(h), `${rel} ${JSON.stringify(body)}`).toEqual({ ok: true });
+    }
+  });
   it("unparseable, wrong-typed and directory-in-place are unreadable", () => {
     const bad: Array<[string, string]> = [
       [SETTINGS, "{nope"], [SETTINGS, "[]"], [SETTINGS, JSON.stringify({ permissions: 3 })],
