@@ -197,7 +197,7 @@ on any sign of change.
    `permissions.allow` entry, `~/.gemini/config/mcp_config.json` names no server, and the global context file
    `~/.gemini/GEMINI.md`, which agy loads into every call even under a Houge agent (task 0), is absent; a hit refuses the spawn, opens the
    alerted `agy_settings_widened` and latches. A missing or unreadable file other than absent-means-default also
-   refuses. (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
+   refuses (an empty or whitespace-only file counts as absent: agy ships an empty `mcp_config.json`). (agy's own refusal text tells an operator to add an allow-rule; that would widen what `read_file` may
    reach, ADR 0014.)
 7. **Prompt retention.** After each agy call Houge deletes `brain/<conversation_id>` and `conversations/<id>*` (the id
    is in `init`). agy also indexes the first 500 characters of each prompt (`conversation_summaries.preview` and
