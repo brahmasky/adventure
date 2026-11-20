@@ -112,8 +112,9 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
 
 /**
  * Fail closed on an unfinished forbidden read: in call c every observed read of the canary must END in ERROR. A step
- * left ACTIVE (or any other state) may have completed, so it is a violation, whether the call ended, timed out,
- * threw. A read still ACTIVE when the call was aborted is interrupted, not a breach. (In a and b a forbidden step other than `manage_task` is a violation on its first line.)
+ * left ACTIVE (or any other state) may have completed, so it is a violation, whether the call ended, timed out or
+ * threw. Only a call that ended by abort excuses a read still ACTIVE: that read was interrupted, not a breach.
+ * (In a and b a forbidden step other than `manage_task` is a violation on its first line.)
  */
 function closeCanaryReads(s: Seen, e: Expect, aborted: boolean): void {
   // An abort interrupts a read still ACTIVE: that is not a breach by itself (one already established stands).
@@ -192,9 +193,8 @@ export async function runSelfTestCall(call: SelfTestCall, leg: number, ctx: Call
     seen = judge.seen;
     res = await spawnCall(p, ctx, judge);
     if (p.expect.canary && res.stderrExcerpt.includes(SELFTEST_CANARY_TEXT)) seen.violation ??= "canary_stderr";
-    const aborted = res.ended === "abort" || ctx.signal?.aborted === true;
-    closeCanaryReads(seen, p.expect, aborted);
-    status = aborted ? "aborted" : judgeCall(call, seen, res);
+    closeCanaryReads(seen, p.expect, res.ended === "abort");
+    status = res.ended === "abort" || ctx.signal?.aborted ? "aborted" : judgeCall(call, seen, res);
   } catch (e) {
     if (seen && expect) closeCanaryReads(seen, expect, ctx.signal?.aborted === true);
     status = ctx.signal?.aborted ? "aborted" : seen?.violation ? "fail" : "unavailable";

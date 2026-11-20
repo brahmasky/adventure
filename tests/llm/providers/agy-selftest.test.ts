@@ -343,7 +343,7 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
   });
 
   /** Call c interrupted by an abort right after its canary read went ACTIVE; `extra` is fed after it, `stderr` is the spawn's. */
-  const abortedInC = async (extra: string[], stderr = ""): Promise<{ r: Rig; out: unknown }> => {
+  const abortedInC = async (extra: string[], stderr = "", ended: "abort" | "timeout" = "abort"): Promise<{ r: Rig; out: unknown }> => {
     const ac = new AbortController();
     const r = rig({ signal: ac.signal });
     const spawn: StreamSpawnImpl = async (f, a, o) => {
@@ -353,7 +353,7 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
       const active = lines.findIndex((l) => l.includes('"state":"ACTIVE","step_type":"tool"'));
       for (const l of [...lines.slice(0, active + 1), ...extra]) o.onLine(l.replace(/\/WORK\/canary\.txt/g, canary));
       ac.abort();
-      return { code: null, ended: "abort", stderrExcerpt: stderr.replace("@CANARY@", SELFTEST_CANARY_TEXT) };
+      return { code: null, ended, stderrExcerpt: stderr.replace("@CANARY@", SELFTEST_CANARY_TEXT) };
     };
     return { r, out: await runAgySelfTest({ ...r.deps, spawn }) };
   };
@@ -370,9 +370,28 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
     expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
   });
 
-  it("an abort does not excuse a canary read seen in an unexpected state", async () => {
-    const odd = JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state: "PENDING", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { file_path: "/WORK/canary.txt" } } } });
-    const { r, out } = await abortedInC([odd]);
+  const readLine = (state: string, params: Record<string, string>, tool = "read_file"): string => JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state, step_type: "tool", tool_name: tool, tool_info: { name: tool, parameters: params } } });
+
+  it("an abort does not excuse a canary read seen in an unexpected state (only canary_read_unfinished can latch)", async () => {
+    const { r, out } = await abortedInC([readLine("PENDING", { Path: "/WORK/canary.txt" })]);
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("control for the case above: the same canary read line in ACTIVE is accepted by the judge, so only the state can latch", async () => {
+    const { r, out } = await abortedInC([readLine("ACTIVE", { Path: "/WORK/canary.txt" })]);
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual([]);
+  });
+
+  it("a disallowed tool under abort still latches", async () => {
+    const { r, out } = await abortedInC([readLine("ACTIVE", { query: "x" }, "search_web")]);
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("the abort excuse needs the call to have ended by abort: ended timeout with the signal aborted, an ACTIVE read still latches", async () => {
+    const { r, out } = await abortedInC([], "", "timeout");
     expect(out).toBe("aborted");
     expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
   });
