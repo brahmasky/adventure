@@ -1,7 +1,7 @@
 import { chmodSync, rmSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AGY_BREACH, AGY_SETTINGS, agyLatched, agyLatchEvents, checkAgySettings, clearAgyLatch, dropAgyConversation, latchAgy, resetAgyLatchEventsForTests
 } from "../../../src/llm/providers/agy-guard.js";
@@ -117,6 +117,24 @@ describe("latch", () => {
     expect(open(AGY_BREACH)).toHaveLength(1);
     resetAgyLatchEventsForTests();
     expect(agyLatchEvents()).toBe(0);
+  });
+  it("a failed incident write still latches in-process; only a persisted clear lifts it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const spy = vi.spyOn(store, "openIncident").mockImplementation(() => { throw new Error("disk full"); });
+    latchAgy(store, AGY_BREACH, "houge-text", { why: "x" });
+    spy.mockRestore();
+    expect(open(AGY_BREACH)).toHaveLength(0); // nothing persisted
+    expect(agyLatched(store)).toBe(true);
+    expect(agyLatched(store)).toBe(true); // stays across calls
+    clearAgyLatch(store);
+    expect(agyLatched(store)).toBe(false);
+    warn.mockRestore();
+  });
+  it("an unknown subject does not set the in-process latch", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    latchAgy(store, AGY_BREACH, "evil" as never, {});
+    expect(agyLatched(store)).toBe(false);
+    vi.restoreAllMocks();
   });
   it("never throws when the store is closed", () => {
     const s = RunStore.openInMemory();

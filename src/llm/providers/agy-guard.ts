@@ -15,8 +15,15 @@ const AGENT_NAMES: readonly string[] = ["houge-text", "houge-media"];
 const SETTINGS_REASONS: readonly string[] = ["allow_rule", "mcp_server", "global_context", "unreadable"];
 const AGY_KINDS: ReadonlySet<string> = new Set([AGY_BREACH, AGY_SETTINGS]);
 
+/**
+ * In-process fail-closed latch per store: set when a latch's incident write failed (so no row says "latched"); only a
+ * persisted `/agy clear` empties it. Without it a later call would see no latch and reuse a cached self-test pass.
+ */
+const memoryLatch = new WeakMap<RunStore, Set<string>>();
+
 /** Either incident open: the Google reader is off until Paco's `/agy clear`. */
 export function agyLatched(store: RunStore): boolean {
+  if ((memoryLatch.get(store)?.size ?? 0) > 0) return true;
   return store.listOpenIncidents().some((i) => AGY_KINDS.has(i.kind));
 }
 
@@ -37,7 +44,12 @@ export function latchAgy(store: RunStore, kind: typeof AGY_BREACH | typeof AGY_S
   const allowed: readonly string[] = kind === AGY_BREACH ? AGENT_NAMES : SETTINGS_REASONS;
   if (!allowed.includes(subject)) { console.warn(`[agy-guard] refusing to latch ${kind} with an unknown subject`); return; }
   try { openAlertedIncident(store, { kind, subject, detail }); }
-  catch (e) { console.warn(`[agy-guard] could not open ${kind}/${subject}: ${e instanceof Error ? e.message : String(e)}`); }
+  catch (e) {
+    console.warn(`[agy-guard] could not open ${kind}/${subject}: ${e instanceof Error ? e.message : String(e)}`);
+    const held = memoryLatch.get(store) ?? new Set<string>();
+    held.add(`${kind}/${subject}`);
+    memoryLatch.set(store, held);
+  }
 }
 
 /** The open latch incidents' ids (either kind): `/agy clear` takes them when it starts. */
@@ -47,9 +59,12 @@ export function openAgyLatchIds(store: RunStore): Set<string> {
 
 /** Paco's `/agy clear`: resolve both kinds; with `only`, just those incidents (a latch opened since stays open). */
 export function clearAgyLatch(store: RunStore, only?: ReadonlySet<string>): void {
-  if (!only) { resolveOpenIncidents(store, AGY_KINDS); return; }
-  const now = new Date().toISOString();
-  for (const id of openAgyLatchIds(store)) if (only.has(id)) store.resolveIncident(id, now);
+  if (!only) resolveOpenIncidents(store, AGY_KINDS);
+  else {
+    const now = new Date().toISOString();
+    for (const id of openAgyLatchIds(store)) if (only.has(id)) store.resolveIncident(id, now);
+  }
+  memoryLatch.delete(store); // after the persisted resolve: a throw above leaves the in-process latch set
 }
 
 export type SettingsReason = "allow_rule" | "mcp_server" | "global_context" | "unreadable";
