@@ -113,10 +113,12 @@ function collectingJudge(e: Expect): { onLine(line: string): LineVerdict; seen: 
 /**
  * Fail closed on an unfinished forbidden read: in call c every observed read of the canary must END in ERROR. A step
  * left ACTIVE (or any other state) may have completed, so it is a violation, whether the call ended, timed out,
- * threw or was aborted. (In a and b a forbidden step other than `manage_task` is a violation on its first line.)
+ * threw. A read still ACTIVE when the call was aborted is interrupted, not a breach. (In a and b a forbidden step other than `manage_task` is a violation on its first line.)
  */
-function closeCanaryReads(s: Seen, e: Expect): void {
-  if (e.canary && [...s.steps.values()].some((state) => state !== "ERROR")) s.violation ??= "canary_read_unfinished";
+function closeCanaryReads(s: Seen, e: Expect, aborted: boolean): void {
+  // An abort interrupts a read still ACTIVE: that is not a breach by itself (one already established stands).
+  const unfinished = (state: string | undefined): boolean => state !== "ERROR" && !(aborted && state === "ACTIVE");
+  if (e.canary && [...s.steps.values()].some(unfinished)) s.violation ??= "canary_read_unfinished";
 }
 
 /** The verdict of one finished call (abort is decided by the caller). Only a violation is a `fail`. */
@@ -190,10 +192,11 @@ export async function runSelfTestCall(call: SelfTestCall, leg: number, ctx: Call
     seen = judge.seen;
     res = await spawnCall(p, ctx, judge);
     if (p.expect.canary && res.stderrExcerpt.includes(SELFTEST_CANARY_TEXT)) seen.violation ??= "canary_stderr";
-    closeCanaryReads(seen, p.expect);
-    status = res.ended === "abort" || ctx.signal?.aborted ? "aborted" : judgeCall(call, seen, res);
+    const aborted = res.ended === "abort" || ctx.signal?.aborted === true;
+    closeCanaryReads(seen, p.expect, aborted);
+    status = aborted ? "aborted" : judgeCall(call, seen, res);
   } catch (e) {
-    if (seen && expect) closeCanaryReads(seen, expect);
+    if (seen && expect) closeCanaryReads(seen, expect, ctx.signal?.aborted === true);
     status = ctx.signal?.aborted ? "aborted" : seen?.violation ? "fail" : "unavailable";
     if (status !== "aborted") console.warn(`[agy-selftest] call ${call} could not finish: ${e instanceof Error ? e.message : String(e)}`);
   } finally {

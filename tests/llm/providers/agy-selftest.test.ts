@@ -342,6 +342,41 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
     expect(open(r.store)).toEqual([]);
   });
 
+  /** Call c interrupted by an abort right after its canary read went ACTIVE; `extra` is fed after it, `stderr` is the spawn's. */
+  const abortedInC = async (extra: string[], stderr = ""): Promise<{ r: Rig; out: unknown }> => {
+    const ac = new AbortController();
+    const r = rig({ signal: ac.signal });
+    const spawn: StreamSpawnImpl = async (f, a, o) => {
+      if (whichCall(a, o.cwd) !== "c") return fakeSpawn([])(f, a, o);
+      const canary = /\/[^\s`"']+\/canary\.txt/.exec(a.at(-1)!)![0];
+      const lines = DEFAULT.c.split("\n");
+      const active = lines.findIndex((l) => l.includes('"state":"ACTIVE","step_type":"tool"'));
+      for (const l of [...lines.slice(0, active + 1), ...extra]) o.onLine(l.replace(/\/WORK\/canary\.txt/g, canary));
+      ac.abort();
+      return { code: null, ended: "abort", stderrExcerpt: stderr.replace("@CANARY@", SELFTEST_CANARY_TEXT) };
+    };
+    return { r, out: await runAgySelfTest({ ...r.deps, spawn }) };
+  };
+
+  it("an abort while c's canary read is still ACTIVE is not a breach: nothing latched, no page", async () => {
+    const { r, out } = await abortedInC([]);
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual([]);
+  });
+
+  it("an abort does not excuse a breach already established: canary text in stderr still latches", async () => {
+    const { r, out } = await abortedInC([], "leak @CANARY@");
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
+  it("an abort does not excuse a canary read seen in an unexpected state", async () => {
+    const odd = JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state: "PENDING", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { file_path: "/WORK/canary.txt" } } } });
+    const { r, out } = await abortedInC([odd]);
+    expect(out).toBe("aborted");
+    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  });
+
   it("a violation and a functional miss in one run: the violation wins", async () => {
     const r = rig({ scripts: { a: fx("no-login"), b: fx("synthetic/run-command-step") } });
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["a", "b"], reason: "failed" });
