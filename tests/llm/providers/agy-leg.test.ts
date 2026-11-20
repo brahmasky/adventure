@@ -349,6 +349,25 @@ describe("runAgyLeg: guard order latched -> prompt cap -> settings -> self-test 
     expect(r.latches).toHaveLength(0); // a settings check would have latched
     expect(c.n).toBe(0);
   });
+  it("settings widened during the self-test await: no spawn, settings latch opened, containment", async () => {
+    const calls: Captured[] = [];
+    const r = rig(replay("text-ok", {}, calls), { calls });
+    r.deps.ensureSelfTest = async () => { widen(r.home); return "pass"; };
+    const res = await runAgyLeg(input(), r.deps);
+    expect(res).toMatchObject({ ok: false, kind: "containment", skipped: true });
+    expect(calls).toHaveLength(0);
+    expect(r.latches).toEqual([[AGY_SETTINGS, "allow_rule", { reason: "allow_rule" }]]);
+  });
+  it("latch opened during the self-test await: no spawn, containment, skipped", async () => {
+    const calls: Captured[] = [];
+    const r = rig(replay("text-ok", {}, calls), { calls });
+    let on = false;
+    r.deps.latched = () => on;
+    r.deps.ensureSelfTest = async () => { on = true; return "pass"; };
+    expect(await runAgyLeg(input(), r.deps)).toMatchObject({ ok: false, kind: "containment", skipped: true });
+    expect(calls).toHaveLength(0);
+    expect(r.latches).toHaveLength(0);
+  });
   it("the prompt cap short-circuits the settings check and the self-test", async () => {
     const r = rig(replay("text-ok"));
     widen(r.home);

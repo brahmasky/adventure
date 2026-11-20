@@ -121,6 +121,17 @@ async function gate(i: AgyLegInput, d: AgyLegRunDeps, body: string, home: string
   return undefined;
 }
 
+/** Immediately before the spawn: the self-test await can be long, so the latch and agy's settings are read again. */
+function recheck(d: AgyLegRunDeps, home: string, t0: number): Failure | undefined {
+  let latched: boolean;
+  try { latched = d.latched(); } catch { latched = true; }
+  if (latched) return fail(t0, "containment", "agy is latched off", { skipped: true });
+  const settings = checkAgySettings(home);
+  if (settings.ok) return undefined;
+  d.latch(AGY_SETTINGS, settings.reason, { reason: settings.reason });
+  return fail(t0, "containment", `agy settings widened: ${settings.reason}`, { skipped: true });
+}
+
 function mediaReal(file: string): string | null {
   try { return realpathSync(file); } catch { return null; }
 }
@@ -161,6 +172,8 @@ export async function runAgyLeg(i: AgyLegInput, d: AgyLegRunDeps): Promise<AgyLe
   const leg = { ...i, timeoutMs: Math.min(i.timeoutMs, left) };
   const real = i.media ? mediaReal(i.media.path) : undefined;
   if (real === null) return fail(t0, "transport", "agy media file could not be resolved");
+  const rechecked = recheck(d, home, t0);
+  if (rechecked) return rechecked;
   const dir = await prepareCwd(i);
   if ("error" in dir) return fail(t0, "transport", dir.error);
   let conversationId: string | undefined;
