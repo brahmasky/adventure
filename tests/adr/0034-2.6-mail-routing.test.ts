@@ -153,4 +153,8 @@ describe("ADR 0034 names the rule the code pins", () => {
     expect(rule("1.1")).toMatch(/`inbound`/);
     expect(adr).toMatch(/\| `mail\.triage` \| `inbound` · `tool` \|[^\n]*mail_judge[^\n]*\| 2\.6[^\n]*\|$/m);
   });
+  it("2.6 (final review) names what the code now pins: a rule tapped during the call wins, R7's unread re-check, once per fault by the oldest pending item, a stop is no failure", () => {
+    const r26 = rule("2.6").replace(/\s+/g, " ");
+    for (const s of ["a rule tapped during the judge's call included", "R7", "re-checked unread", "names its oldest pending item", "within 24 h", "daemon's stop is no failed attempt"]) expect(r26).toContain(s);
+  });
 });

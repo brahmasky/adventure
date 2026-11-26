@@ -107,7 +107,8 @@ code-owned registry under `src/decisions/`. Everything else stays plain code (me
 - 2.6 **The second named allowance: per-item routing of inbound mail by the mail judge.** A model with no tools, one call
   per mail and no other mail's text in its input, routes an untrusted mail between two code-owned lanes that both deliver
   it to Paco: a card now, or a listing in `/inbox` with a "should have pinged" tap. Paco's sender rules and the code
-  floors (Houge's own address, already read, backfill) outrank it. A failed judge leaves the mail listed as not checked,
+  floors (Houge's own address, already read, backfill) outrank it, a rule tapped during the judge's call included, and a
+  retried mail is re-checked unread in Gmail before its card (R7: one read meanwhile is listed, not carded). A failed judge leaves the mail listed as not checked,
   retries it, and pages Paco (`mail_judge_failing`). The judge's only text reaching Paco is a redacted, inert reason line
   on a card whose link code builds. *Mechanics (amended 2026-11-26, spec 2026-11-25-mail-judged-by-model; a change of
   meaning, Tier C, signed by Paco with the spec):* `mail.triage`'s `model` rung `mail_judge` is a one-shot on the
@@ -115,7 +116,8 @@ code-owned registry under `src/decisions/`. Everything else stays plain code (me
   120 characters; any other answer is `invalid_output` and the chain walks on); `defaultVerdict === fail ===` the `inbox`
   lane, the item's code `judge_pending` (each attempt claimed before the call; retried 5, 10, 20, 40, 60 min, then hourly;
   `judge_failed` after 24 h; `mail_judge_failing` pages a judge outage — mail on, a failed attempt and no success in the last
-  60 min, an item pending over 60 min — once per fault); `perItemRouting` stays the runtime gate the write path calls
+  60 min, an item pending over 60 min — once per fault: it names its oldest pending item and does not reopen for that item
+  within 24 h; a call cut by the daemon's stop is no failed attempt); `perItemRouting` stays the runtime gate the write path calls
   before any update, true only for one item's state (`item`, `rule`; the item has an id) and a verdict in the two lanes — a
   refusal stores the item `inbox`/`routing_refused` with a `decision_internal` line. What changed in meaning: before, a
   steered Jev could only delay one mail, because failure and doubt both pinged; now doubt no longer pings — the judge

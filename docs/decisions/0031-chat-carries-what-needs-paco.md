@@ -54,7 +54,7 @@ in ledger rows but nothing read it back in plain words.
   carries callback data). Three incident kinds in `INCIDENT_ROUTE`, all **page**: `mail_auth_lost` (the grant is dead;
   also in `REMIND_KINDS`, daily until `houge mail auth` and a restart), `mail_poll_failing` (no successful poll for 2 h
   while on; the poller and the sweep share one `mailStale` predicate) and `mail_judge_failing` (amended 2026-11-26: a mail
-  judge outage — mail on, at least one failed judge attempt and no success in the last 60 min, and some mail pending over 60 min; the poller and the sweep share one predicate; once per fault; the next successful judge resolves it). **Retention touches the outbox**, on two clocks (`src/mail/retention.ts`): a mail item's text
+  judge outage — mail on, at least one failed judge attempt and no success in the last 60 min, and some mail pending over 60 min; the poller and the sweep share one predicate; once per fault — it names its oldest pending item and does not reopen for that item within 24 h; the next successful judge resolves it). **Retention touches the outbox**, on two clocks (`src/mail/retention.ts`): a mail item's text
   and its `mail_card` outbox copy are cleared `HOUGE_MAIL_TEXT_DAYS` (30) after the mail's `received_at`; an `/inbox` reply row
   (key prefix `mail:inbox:`) is stripped `HOUGE_MAIL_TEXT_DAYS` after the reply's own `created_at`, so a subject shown in
   `/inbox` on day 29 persists in that reply row until the reply itself is 30 days old; `payload_hash` is recomputed.
