@@ -268,6 +268,21 @@ describe("final review: a failed attempt outside the model rung is counted (Fabl
   });
 });
 
+describe("final review: any throw after the claim is a failed attempt (Fable 2, advisor)", () => {
+  it("a sender-rule read that throws after the answer (its third read: triage, stateOfRow, then here) still leaves exactly one fail row for the attempt", async () => {
+    const h = harness(answering(NOTIFY));
+    const real = h.store.senderRule.bind(h.store);
+    let calls = 0;
+    vi.spyOn(h.store, "senderRule").mockImplementation((a: string) => { calls += 1; if (calls >= 3) throw Object.assign(new Error("busy"), { code: "SQLITE_BUSY" }); return real(a); });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ stored: true, reason: "judge_pending" });
+    expect(decisionRows(h.store).map((r) => r.rung)).toEqual(["fail"]);
+    expect(h.row()).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1 });
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+});
+
 describe("final review: the daemon's stop is not a failure (Fable 5)", () => {
   it("an abort on a 61-minute-old item records no fail row and opens no incident; the claim still stands", async () => {
     const h = harness(async () => ({ ok: false, aborted: true }));

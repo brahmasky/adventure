@@ -25,12 +25,19 @@ export async function judgeStored(d: TriageDeps, item_id: string): Promise<Triag
   const needsModel = "abstain" in mailFloors(s);
   if (needsModel && !claim(d, row, d.now())) return outcomeOf(d.store.getMailItem(item_id) ?? row);
   const stop = { aborted: false };
-  const { r, queued } = await decideQueued(s, needsModel ? () => askJudge(d, s, stop) : undefined);
-  if (r.rung === "fail") return stop.aborted ? PENDING : defer(d, row, queued, d.now()); // the daemon's stop is no failure (Fable 5): the claim stands
-  const read = await readMeanwhile(d, row, withRuleNow(d, s, r).r); // a rule tapped during the call decides whether R7 runs
-  const settled = settle(d, s, row, r, queued, d.now(), read);
-  if (settled !== null) return settled;
-  return needsModel ? failAttempt(d, s, row) : outcomeOf(row);
+  let next: () => TriageOutcome | Promise<TriageOutcome>;
+  try {
+    const { r, queued } = await decideQueued(s, needsModel ? () => askJudge(d, s, stop) : undefined);
+    if (r.rung === "fail") return stop.aborted ? PENDING : defer(d, row, queued, d.now()); // the daemon's stop is no failure (Fable 5): the claim stands
+    const read = await readMeanwhile(d, row, withRuleNow(d, s, r).r); // a rule tapped during the call decides whether R7 runs
+    const settled = settle(d, s, row, r, queued, d.now(), read);
+    next = () => settled ?? (needsModel ? failAttempt(d, s, row) : outcomeOf(row));
+  } catch (e) { // any other throw after the claim is a failed attempt too (Fable 2), unless the daemon is stopping
+    if (!needsModel || d.signal?.aborted === true) throw e;
+    console.error(`mail: judge attempt failed: ${errorCode(e)} item=${row.item_id}`);
+    next = () => failAttempt(d, s, row);
+  }
+  return next();
 }
 
 /**
