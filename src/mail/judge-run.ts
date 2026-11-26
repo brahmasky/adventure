@@ -1,5 +1,6 @@
-import { judgeAnswer, mailFloors, type MailTriageState } from "../decisions/entries/mail-triage.js";
+import { judgeAnswer, mailFloors, type MailTriageDetail, type MailTriageState, type MailVerdict } from "../decisions/entries/mail-triage.js";
 import { afterStrictRecord } from "../decisions/record.js";
+import type { RungResult } from "../decisions/types.js";
 import { errorCode } from "../domain/error-code.js";
 import type { MailItemRow } from "../run/run-store.js";
 import { redactMailText, type MailItemState } from "./envelope.js";
@@ -22,14 +23,37 @@ export async function judgeStored(d: TriageDeps, item_id: string): Promise<Triag
   const s = stateOfRow(d, row, d.now());
   const needsModel = "abstain" in mailFloors(s);
   if (needsModel && !claim(d, row, d.now())) return outcomeOf(d.store.getMailItem(item_id) ?? row);
-  const prompt = needsModel ? await promptFor(d, s.item) : null;
-  const { r, queued } = await decideQueued(s, prompt === null ? undefined : async () => {
-    const res = await d.judge(prompt, d.signal);
-    return res.ok ? judgeAnswer(res.answer) : { failed: "outage" as const };
-  });
-  if (r.rung === "fail") return defer(d, row, queued, d.now());
+  const stop = { aborted: false };
+  const { r, queued } = await decideQueued(s, needsModel ? () => askJudge(d, s, stop) : undefined);
+  if (r.rung === "fail") return stop.aborted ? PENDING : defer(d, row, queued, d.now()); // the daemon's stop is no failure (Fable 5): the claim stands
   const read = await readMeanwhile(d, row, r);
-  return settle(d, s, row, r, queued, d.now(), read);
+  const settled = settle(d, s, row, r, queued, d.now(), read);
+  if (settled !== null) return settled;
+  return needsModel ? failAttempt(d, s, row) : outcomeOf(row);
+}
+
+/**
+ * The model rung: the prompt is built inside it, so a throw there is a failed attempt with its fail row (Fable 2), logged by code
+ * only (the runner's own catch would log the message, which may quote mail). `stop.aborted` marks a call the daemon's stop cut.
+ */
+async function askJudge(d: TriageDeps, s: MailTriageState, stop: { aborted: boolean }): Promise<RungResult<MailVerdict, MailTriageDetail>> {
+  let prompt: string;
+  try {
+    prompt = await promptFor(d, s.item);
+  } catch (e) {
+    console.error(`mail: judge prompt failed: ${errorCode(e)} item=${s.item.item_id}`);
+    return { failed: "threw" };
+  }
+  const res = await d.judge(prompt, d.signal);
+  if (res.ok) return judgeAnswer(res.answer);
+  stop.aborted = res.aborted || d.signal?.aborted === true;
+  return { failed: "outage" };
+}
+
+/** Fable 2: a claimed attempt whose settle threw records its fail row in its own write, so R2 counts it; a throw there is logged by `defer`. */
+async function failAttempt(d: TriageDeps, s: MailTriageState, row: MailItemRow): Promise<TriageOutcome> {
+  const { queued } = await decideQueued({ ...s, rule: null }, async () => ({ failed: "threw" as const }));
+  return defer(d, row, queued, d.now());
 }
 
 export interface PassResult { judged: number; pinged: number }
@@ -67,6 +91,7 @@ export async function judgePass(d: TriageDeps, startedAt: Date, deadlineMs: numb
 export const retryDueJudges = async (d: TriageDeps, startedAt: Date, deadlineMs: number): Promise<number> => (await judgePass(d, startedAt, deadlineMs)).judged;
 
 const outcomeOf = (row: MailItemRow): TriageOutcome => ({ stored: true, lane: row.lane, reason: row.reason_code, notified: false });
+const PENDING: TriageOutcome = { stored: true, lane: "inbox", reason: "judge_pending", notified: false };
 const policyOf = (d: TriageDeps): JudgePolicy => ({ ...DEFAULT_JUDGE_POLICY, ...d.policy });
 
 /** R4: count the attempt and set the next try BEFORE the model call; past 24 h, `judge_failed` and no call. False = do not call. */
@@ -102,8 +127,8 @@ async function readMeanwhile(d: TriageDeps, row: MailItemRow, r: Decision): Prom
 
 const READ_MEANWHILE: Routed = { lane: "inbox", reason: "judge_skip", foldDue: false, thread_followup: false, refused: false };
 
-/** An answered decision: the row update, its strict decision row and (for a card) the card in one transaction; then resolve the page. */
-function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision, queued: Queued, now: Date, read: boolean): TriageOutcome {
+/** An answered decision: the row update, its strict decision row and (for a card) the card in one transaction; then resolve the page. Null when the write threw (rolled back). */
+function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision, queued: Queued, now: Date, read: boolean): TriageOutcome | null {
   const routed = read ? READ_MEANWHILE : routeOf(d.store, s, r, now);
   const nowIso = now.toISOString();
   const judge_reason = read ? "already read" : r.rung === "model" ? redactMailText(r.detail?.judge_reason ?? undefined, MAIL_JUDGE_REASON_MAX, d.brokerRedact) : null;
@@ -118,7 +143,7 @@ function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision
     });
   } catch (e) {
     writeFailed(d, row.item_id, e, nowIso); // the claim already moved the next try: no hot loop (R4)
-    return outcomeOf(row);
+    return null;
   }
   afterStrictRecord(d.store, ENTRY, queued.r, nowIso, d.env);
   if (r.rung === "model") resolveJudgeFailing(d.store, now);
@@ -139,5 +164,5 @@ function defer(d: TriageDeps, row: MailItemRow, queued: Queued, now: Date): Tria
   }
   afterStrictRecord(d.store, ENTRY, queued.r, nowIso, d.env);
   pageJudgeFailing(d.store, { chatId: d.chatId, env: d.env, now, windowMs: policyOf(d).overdueMs });
-  return { stored: true, lane: "inbox", reason: "judge_pending", notified: false };
+  return PENDING;
 }

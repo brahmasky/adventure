@@ -227,3 +227,56 @@ describe("the edges", () => {
     h.store.close();
   });
 });
+
+// Final-review fix round (brief items 1-5): once per fault, failures outside the model rung, the daemon's stop, a purge mid-judge,
+// and a sender rule tapped while the call runs.
+const incidentsOpened = (store: RunStore) => ((store as any).db.prepare("SELECT COUNT(*) AS n FROM incidents WHERE kind = 'mail_judge_failing'").get() as { n: number }).n;
+const decisionRows = (store: RunStore) => store.listDecisionsBetween("1970-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z");
+const cardText = (store: RunStore) => [...drainOutbox(store).values()].map((p) => String(p.text));
+/** Walks the clock to the item's next try and runs a pass, until `untilMin` minutes after T0. */
+async function retryUntil(h: ReturnType<typeof harness>, untilMin: number): Promise<void> {
+  for (let next = Date.parse(h.row().judge_next_at); next <= mins(untilMin).getTime(); next = Date.parse(h.row().judge_next_at ?? "2999-01-01")) {
+    h.clock.now = new Date(next);
+    await retryDueJudges(h.d, h.clock.now, 90_000);
+  }
+}
+
+describe("final review: a failed attempt outside the model rung is counted (Fable 2)", () => {
+  it("a settle that always throws leaves a fail row each attempt, so after 60 min mail_judge_failing opens; no card", async () => {
+    const h = harness(answering(NOTIFY));
+    vi.spyOn(h.store, "settleMailJudge").mockImplementation(() => { throw Object.assign(new Error("disk"), { code: "SQLITE_IOERR" }); });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
+    expect(decisionRows(h.store).map((r) => r.rung)).toEqual(["fail"]);
+    await retryUntil(h, 61);
+    expect(kinds(h.store)).toEqual([]);
+    await retryUntil(h, 140);
+    expect(kinds(h.store)).toEqual(["mail_judge_failing"]);
+    expect(drainOutbox(h.store).size).toBe(1); // the page only, never a card
+    h.store.close();
+  });
+  it("a prompt build that throws is a failed attempt too (a fail row, the claim stands), and the log line carries a code only", async () => {
+    const h = harness(answering(NOTIFY));
+    vi.spyOn(h.store, "mailJudgeFacts").mockImplementation(() => { throw new Error("quoted mail text"); });
+    const logs: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => { logs.push(a.join(" ")); });
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ stored: true, reason: "judge_pending" });
+    expect(decisionRows(h.store).map((r) => [r.rung, r.fallback_reason])).toEqual([["fail", "threw"]]);
+    expect(h.row()).toMatchObject({ judge_attempts: 1, judge_next_at: mins(5).toISOString() });
+    expect(logs.join("\n")).not.toContain("quoted mail text");
+    h.store.close();
+  });
+});
+
+describe("final review: the daemon's stop is not a failure (Fable 5)", () => {
+  it("an abort on a 61-minute-old item records no fail row and opens no incident; the claim still stands", async () => {
+    const h = harness(async () => ({ ok: false, aborted: true }));
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false, judge: false });
+    h.clock.now = mins(61);
+    await judgePass(h.d, h.clock.now, 90_000);
+    expect(decisionRows(h.store)).toEqual([]);
+    expect(kinds(h.store)).toEqual([]);
+    expect(h.row()).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1, judge_next_at: mins(66).toISOString() });
+    h.store.close();
+  });
+});
