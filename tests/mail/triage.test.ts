@@ -201,10 +201,11 @@ describe("triageOne: one transaction (spec §3.4, §7)", () => {
     expect(await triageOne(deps(store, NOTIFY), meta("m1", { from: `Zed <${from}>`, subject }), { known_sender: false, backfill: false })).toEqual({ stored: false, error: "write" });
     insertItem.mockRestore();
     vi.spyOn(store, "insertDecision").mockImplementation(() => { throw new Error(`decision for ${subject} <${from}>`); });
-    // the judge path: stored pending first, then the settle's decision flush fails and rolls back; the item stays pending (claimed)
+    // the judge path: stored pending first, then the settle's decision flush fails and rolls back; the item stays pending (claimed);
+    // the attempt's own fail row (final review, Fable 2) is then tried and fails the same way: a third line, a code again
     expect(await triageOne(deps(store, NOTIFY), meta("m2", { from: `Zed <${from}>`, subject }), { known_sender: false, backfill: false })).toEqual({ stored: true, lane: "inbox", reason: "judge_pending", notified: false });
     const printed = [...err.mock.calls, ...log.mock.calls].flat().map(String).join("\n");
-    expect(err).toHaveBeenCalledTimes(2);
+    expect(err).toHaveBeenCalledTimes(3);
     expect(printed).toContain("SQLITE_FULL");
     for (const planted of [from, subject, "Planted", "cannot store", "decision for"]) expect(printed).not.toContain(planted);
     expect(JSON.stringify(store.listOpenIncidents())).not.toContain("Planted");
