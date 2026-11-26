@@ -1,7 +1,7 @@
 # ADR 0032: omp runtime — agentic mode under code-owned floors (consolidated)
 
 - **Status:** accepted 2026-11-05 (signed by Paco, rulings A1–A5 included); consolidates and supersedes
-  [ADR 0028](0028-omp-runtime.md) with no change of meaning; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: D8 tool set, 4.2, 4.3, 5.1, 6.3, 7.1 — signed by Paco 2026-11-10, spec approval); amended 2026-11-13 (D11 closed for the model logins: 5.1 (m), 4.4 gateway health; spec [2026-11-13-p4-d11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md), approved by Paco 2026-11-13, residuals accepted except the one in §10 marked Tier C)
+  [ADR 0028](0028-omp-runtime.md) with no change of meaning; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: D8 tool set, 4.2, 4.3, 5.1, 6.3, 7.1 — signed by Paco 2026-11-10, spec approval); amended 2026-11-13 (D11 closed for the model logins: 5.1 (m), 4.4 gateway health; spec [2026-11-13-p4-d11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md), approved by Paco 2026-11-13, residuals accepted except the one in §10 marked Tier C); amended 2026-11-26 (the mail_judge seat's env override and per-leg accept — for Paco's signature at merge)
 - **Date:** 2026-11-04
 - **Deciders:** Paco
 - **Supersedes:** [ADR 0028](0028-omp-runtime.md) (which superseded the agentic clause of
@@ -276,7 +276,7 @@ door, not on the wall.
 ### 7. Model roles and tiers
 
 7.1 **Roles.** Paco's rule (2026-11-02): always use the latest model under his subscriptions; tiers are how code
-follows it. Each seat names a role (Fast, Default, Thinking, Reader, Vision, Tiny, Judges, Chair, Reviewer, GrowReview). *Amended 2026-11-10 by ADR 0035:* `grow_review` is the role of the asynchronous skill reviewer — a one-shot seat with no tools and three legs (Kimi, Gemini pro, Codex; the static rollback list holds Kimi and Codex), none of the Claude family that runs the planner; the legs of a family the item's author used are skipped. Each
+follows it. Each seat names a role (Fast, Default, Thinking, Reader, Vision, Tiny, Judges, Chair, Reviewer, GrowReview). *Amended 2026-11-10 by ADR 0035:* `grow_review` is the role of the asynchronous skill reviewer — a one-shot seat with no tools and three legs (Kimi, Gemini pro, Codex; the static rollback list holds Kimi and Codex), none of the Claude family that runs the planner; the legs of a family the item's author used are skipped. *Amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model §3.2; drafted for Paco's signature at merge, R8):* the `mail_judge` seat is the one seat whose chain the env may override: `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`, every provider in the allow-list; anything else is ignored with one warning, never a throw). Unset, the seat runs the Default role's resolved chain exactly, its `google-antigravity` Opus leg included (Paco 2026-11-26), capped at six legs, with a deadline of legs × the 60 s leg timeout plus slack; `/models` and tier adoption reach it. Each leg's answer is checked by the caller's `accept` (`OneShotInput.accept`); a failing leg is audited `invalid_output` and the chain walks on. Each
 role is a code-owned list of `{tier, effort}` legs in `src/omp/model-roles.ts`; a leg resolves to its tier's adopted
 head, then its previous adopted head. The seven `HOUGE_OMP_*` chain variables are retired: a set value is ignored and
 named once in a boot warning. Model names change with the catalog, without an ADR amendment.
@@ -467,6 +467,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-17 | 5.1 (m) / §10: the gateway client token leaves every child env for a 0600 profile file read by omp (`!cat`); the procargs2 residual closed | [P4 D11](../superpowers/specs/2026-11-13-p4-d11-credential-isolation-design.md) (Rev 1.4) | 2026-11-17 (Paco: fold the fix into P4) |
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
 | 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
+| 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | for Paco's signature at merge |
 
 ## Reference map
 
