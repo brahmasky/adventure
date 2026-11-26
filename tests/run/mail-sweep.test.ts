@@ -45,7 +45,7 @@ describe("mail_poll_failing in the sweep", () => {
     const auth: GoogleAuthClient = { getAccessToken: async () => "ya29.t", invalidate: () => undefined };
     const down = { fetchImpl: (async () => new Response("{}", { status: 503 })) as typeof fetch, now: () => new Date(NOW) } as GoogleApiDeps;
     const d: PollDeps = { store, chatId: "555", pacoAddress: "paco@example.com", env: ENV, now: () => new Date(NOW), brokerRedact: (s) => s,
-      ask: async () => ({ failed: "outage" }), gmail: { deps: down, auth }, hasRefreshToken: true, signal: new AbortController().signal };
+      judge: async () => ({ ok: false, aborted: false }), gmail: { deps: down, auth }, hasRefreshToken: true, signal: new AbortController().signal };
     expect((await runMailTick(d)).ran).toBe(true);
     expect(store.listOpenIncidents().map((i) => i.kind)).toEqual(["mail_poll_failing"]);
     const first = runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" });

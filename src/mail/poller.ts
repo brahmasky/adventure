@@ -6,18 +6,22 @@ import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert
 import type { MailStateRow, RunStore } from "../run/run-store.js";
 import { parseFrom, type GmailMetadata } from "./envelope.js";
 import { mailPollMinutes, resolveMailEnabled } from "./flag.js";
-import { getMetadata, historyRange, listInbox, profileHistoryId, sentTo, type GmailErr } from "./gmail-client.js";
+import { getBodyExcerpt, getMetadata, historyRange, listInbox, profileHistoryId, sentTo, type GmailErr } from "./gmail-client.js";
+import { judgePass } from "./judge-run.js";
 import { triageOne, type TriageDeps, type TriageOutcome } from "./triage.js";
 
 /**
- * The Gmail poller tick (spec 2026-11-09 §3.2, §7). Gates, then one of: first run (profile id as cursor, 24 h backfill),
- * a history range from the cursor, or a resync when the cursor expired. The cursor advances only when every collected id is
- * stored or skipped as deleted; a tick that hits its deadline leaves it and the next tick re-reads the same range (ids only)
- * and skips what is stored. Single-flight is the daemon's detachedJob; this function has no lock of its own.
+ * The Gmail poller tick (spec 2026-11-09 §3.2, §7; spec 2026-11-25 §3.1, §3.5, ruling R5). Gates, then one of: first run (profile id
+ * as cursor, 24 h backfill), a history range from the cursor, or a resync when the cursor expired. Every new mail is STORED first with
+ * no model call — decided by a code floor, or `judge_pending` — so the judge can never hold the cursor. The cursor advances only when
+ * every collected id is stored or skipped as deleted; a tick that hits its deadline leaves it and the next tick re-reads the same
+ * range (ids only) and skips what is stored. Then the judge pass: this tick's pending items and up to 10 due retries, oldest first,
+ * three in flight, inside the same 90 s deadline — roughly 3 to 15 mails a tick; a larger backlog drains over the following ticks
+ * (every 5 min), listed as not checked meanwhile. A chain call already in flight when the deadline passes runs to its own end (at most
+ * `mailJudgeDeadlineMs` of its legs); the daemon's stop aborts it. Single-flight is the daemon's detachedJob; no lock of its own.
  */
-export interface PollDeps extends Omit<TriageDeps, "ask"> {
+export interface PollDeps extends Omit<TriageDeps, "fetchBody" | "signal" | "stillUnread"> {
   gmail: { deps: GoogleApiDeps; auth: GoogleAuthClient };
-  ask: TriageDeps["ask"];
   /** Whether Paco's refresh token is present (read through the broker by the caller; never the token itself). */
   hasRefreshToken: boolean;
   signal: AbortSignal;
@@ -38,7 +42,7 @@ const SENT_CACHE_MS = 30 * 86_400_000;
 const CLEARED_BY_SUCCESS: ReadonlySet<string> = new Set(["mail_poll_failing", "mail_auth_lost"]);
 
 type Ref = { id: string; threadId: string };
-type Run = { stored: number; pinged: number; failed: number; allDone: boolean; error?: "auth" | "unavailable" };
+type Run = { stored: number; pinged: number; failed: number; pending: number; allDone: boolean; error?: "auth" | "unavailable" };
 type Progress = Run & { cursorAdvanced: boolean };
 const minutesSince = (iso: string, now: Date): number => (now.getTime() - Date.parse(iso)) / 60_000;
 
@@ -74,10 +78,29 @@ export async function runMailTick(d: PollDeps): Promise<PollResult> {
     throw e;
   }
   settle(d, st, p, now);
-  return { ran: true, stored: p.stored, pinged: p.pinged, cursorAdvanced: p.cursorAdvanced, ...(p.error ? { error: p.error } : {}) };
+  const judged = p.error === "auth" ? 0 : await judgeSafe(d, now, p.pending);
+  return { ran: true, stored: p.stored, pinged: p.pinged + judged, cursorAdvanced: p.cursorAdvanced, ...(p.error ? { error: p.error } : {}) };
 }
 
-const NOTHING = { stored: 0, pinged: 0, failed: 0 } as const;
+/** The triage deps of one tick: the poll's own, plus the best-effort body fetch and the R7 unread re-check through the same Gmail client. */
+const triageDepsOf = (d: PollDeps): TriageDeps => ({ ...d,
+  fetchBody: (id) => getBodyExcerpt(id, d.gmail.deps, d.gmail.auth),
+  stillUnread: async (id) => { const r = await getMetadata(id, d.gmail.deps, d.gmail.auth); return r.ok ? (r.m.labelIds ?? []).includes("UNREAD") : r.kind === "not_found" ? false : null; } });
+
+/**
+ * Spec 2026-11-25 §3.5, ruling R5: after the poll, the judge pass — this tick's new pending items and up to 10 due retries, oldest first,
+ * inside the tick deadline (the first always runs). Its own catch (codes only): a judge fault never fails the poll.
+ */
+async function judgeSafe(d: PollDeps, startedAt: Date, fresh: number): Promise<number> {
+  try {
+    return (await judgePass(triageDepsOf(d), startedAt, d.deadlineMs ?? MAIL_TICK_DEADLINE_MS, fresh)).pinged;
+  } catch (e) {
+    console.error(`mail: judge pass failed: ${errorCode(e)}`);
+    return 0;
+  }
+}
+
+const NOTHING = { stored: 0, pinged: 0, failed: 0, pending: 0 } as const;
 const latest = (a: string | null, b: string | null): string | null => (a === null ? b : b === null ? a : a > b ? a : b);
 
 /** §3.2 gates in order: both switches, a token, no auth pause, then the cadence (or the backoff while failing). */
@@ -189,12 +212,13 @@ async function processOne(d: PollDeps, ref: Ref, backfill: boolean, now: Date, r
   if (!meta.ok) { if (meta.kind !== "not_found") fail(run, meta); return; }
   const known = await knownSender(d, meta.m, now);
   if (!known.ok) { fail(run, known); return; }
-  const t = await triageOne(d, meta.m, { known_sender: known.found, backfill }).catch((e: unknown): TriageOutcome => {
+  const t = await triageOne(triageDepsOf(d), meta.m, { known_sender: known.found, backfill, judge: false }).catch((e: unknown): TriageOutcome => {
     console.error(`mail: triage threw: ${errorCode(e)} id=${ref.id}`); // a code and Gmail's opaque id only: the message may quote mail text
     return { stored: false, error: "write" };
   });
   if (!t.stored) { run.allDone = false; run.failed += 1; return; }
   run.stored += 1;
+  if (t.reason === "judge_pending") run.pending += 1;
   if (t.notified) run.pinged += 1;
 }
 

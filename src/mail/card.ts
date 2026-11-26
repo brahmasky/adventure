@@ -19,17 +19,20 @@ export function openUrl(pacoAddress: string, threadId: string): string {
   return `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(pacoAddress)}#inbox/${encodeURIComponent(threadId)}`;
 }
 
-export function mailCardPayload(i: { item: MailItemRow; pacoAddress: string; quiet: boolean; jevUnavailable: boolean }): NotificationPayload {
+/**
+ * Spec 2026-11-25 §3.6: `📧 <sender> · <reason>` / `<subject>` / [Open] [Not needed]. The reason is the judge's redacted line, made inert
+ * here; a rule card says so. The Open link is built by code; the stored label behind "Not needed" stays `wrong_urgency`.
+ */
+export function mailCardPayload(i: { item: MailItemRow; pacoAddress: string; quiet: boolean }): NotificationPayload {
   const { item } = i;
   const name = senderLabel(item);
-  const head = item.thread_followup ? `↪ +1 in this thread · ${name}` : `📧 ${name} · ${item.kind ?? "mail"}`;
-  const lines = [head, item.subject ? inert(item.subject) : "(no subject)"];
-  if (i.jevUnavailable) lines.push("(Jev unavailable)");
+  const why = item.judge_reason !== null ? inert(item.judge_reason) : item.reason_code === "rule_always" ? "your always-ping rule" : "mail";
+  const head = item.thread_followup ? `↪ +1 in this thread · ${name} · ${why}` : `📧 ${name} · ${why}`;
   return {
-    text: lines.join("\n"),
+    text: [head, item.subject ? inert(item.subject) : "(no subject)"].join("\n"),
     button_rows: [
       [{ text: "Open", url: openUrl(i.pacoAddress, item.gmail_thread_id) }],
-      [{ text: "Wrong urgency", data: `mail:wu:${item.item_id}` }]
+      [{ text: "Not needed", data: `mail:wu:${item.item_id}` }]
     ],
     silent: i.quiet || item.thread_followup
   };

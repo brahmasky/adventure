@@ -1,59 +1,50 @@
-import type { MailAsk } from "../../jev/mail-ask.js";
-import { MAIL_KIND, MAIL_URGENCY } from "../../jev/questions/mail.js";
-import { criteriaHash, optionsOf } from "../../jev/questions/types.js";
 import { HOUGE_GMAIL_ADDRESS, type MailItemState } from "../../mail/envelope.js";
-import type { MailKind } from "../../run/run-store.js";
-import type { Entry, ProvisionalBar, RungAbstain, RungAnswer, RungResult, VerdictEffect } from "../types.js";
+import { MAIL_JUDGE_MAX_DEADLINE_MS, parseJudgeVerdict } from "../../mail/judge.js";
+import type { Entry, RungAbstain, RungAnswer, RungResult, VerdictEffect } from "../types.js";
 
 /**
- * `mail.triage` (spec 2026-11-09 §3.4; ADR 0034 2.6): one new mail, ping Paco now or list it in /inbox. Ladder: code floors (own
- * address, sender rules, backfill), then Jev's `mail_urgency` with `mail_kind` beside it. Up (ping) at p >= 0.6, down (inbox) only at
- * p >= 0.85, `fail` and default ping. Jev failures page through the Jev client's incidents (record.ts `JEV_PAGED_ELSEWHERE`).
+ * `mail.triage` (spec 2026-11-25-mail-judged-by-model; ADR 0034 2.6 as amended 2026-11-26): one new mail, a card now or a listing in
+ * /inbox. Ladder: code floors (own address, already read, Paco's sender rules, backfill), then the mail judge, a model rung on the
+ * `mail_judge` seat. `fail` and default are the inbox lane: a failed judge leaves the item `judge_pending` (listed, not checked),
+ * retried and paged through `mail_judge_failing` — never a card, never filed as unimportant.
  */
 export const MAIL_TRIAGE_ID = "mail.triage";
 export type MailVerdict = "ping" | "inbox";
-export const MAIL_UP_BAR_P = 0.6;
-export const MAIL_DOWN_BAR = 0.85;
-const EPS = 1e-9;
+export interface MailTriageState { item: MailItemState; rule: "always" | "never" | null }
+/** The judge's reason line: free text, never the row's reason code; the write path redacts and stores it, the card shows it inert. */
+export type MailTriageDetail = { judge_reason: string | null };
 
-/** `jev` is filled by the executor; the floors never read it. */
-export interface MailTriageState { item: MailItemState; rule: "always" | "never" | null; jev?: MailAsk }
-export type MailTriageDetail = { kind: MailKind | null };
+export const MAIL_REASONS: readonly string[] = ["own_output", "already_read", "rule_never", "rule_always", "backfill", "judge_notify", "judge_skip"];
+/** The runner's bound on the model rung: the longest chain's deadline (six legs, R1) plus slack, so the runner never cuts a later leg short. */
+export const MAIL_JUDGE_RUNG_MS = MAIL_JUDGE_MAX_DEADLINE_MS + 5_000;
 
-export const MAIL_REASONS: readonly string[] = ["own_output", "rule_never", "rule_always", "backfill", "jev_now", "jev_later", "jev_unsure"];
-
-const CARD: VerdictEffect = { kind: "effect", reversible: false, announced: "card", what: "a mail card is sent to Paco now (silent in quiet hours or as a thread follow-up)" };
-const INBOX: VerdictEffect = { kind: "effect", reversible: true, announced: "inbox", what: "the mail is listed in /inbox with a 'should have pinged' tap" };
-export const MAIL_TRIAGE_BAR: ProvisionalBar = { kind: "provisional", question: MAIL_URGENCY.id, criteriaHash: criteriaHash(MAIL_URGENCY), p: MAIL_UP_BAR_P,
-  source: "Paco D4 2026-11-09, armed at ship" };
+const CARD: VerdictEffect = { kind: "effect", reversible: false, announced: "card", what: "a mail card is sent to Paco now, with the judge's inert reason line (silent in quiet hours or as a thread follow-up)" };
+const INBOX: VerdictEffect = { kind: "effect", reversible: true, announced: "inbox", what: "the mail is listed in /inbox with a 'should have pinged' tap (a failed judge lists it as not checked and retries it)" };
 
 type FloorResult = RungAnswer<MailVerdict, MailTriageDetail> | RungAbstain<MailVerdict, MailTriageDetail>;
-const NO_KIND: MailTriageDetail = { kind: null };
+const NONE: MailTriageDetail = { judge_reason: null };
 
-/** The code floors, in order: Houge's own address never pings; Paco's `never` then `always` rule; backfill mail is listed, not pinged. */
+/** The code floors, in order (spec §3.1 step 2): facts or Paco's explicit rules, never an importance judgment; no model call. */
 export function mailFloors(s: MailTriageState): FloorResult {
-  if (s.item.from_address === HOUGE_GMAIL_ADDRESS) return { verdict: "inbox", reason: "own_output", detail: NO_KIND };
-  if (s.rule === "never") return { verdict: "inbox", reason: "rule_never", detail: NO_KIND };
-  if (s.rule === "always") return { verdict: "ping", reason: "rule_always", detail: NO_KIND };
-  if (s.item.backfill) return { verdict: "inbox", reason: "backfill", detail: NO_KIND };
+  if (s.item.from_address === HOUGE_GMAIL_ADDRESS) return { verdict: "inbox", reason: "own_output", detail: NONE };
+  if (!s.item.labels.includes("UNREAD")) return { verdict: "inbox", reason: "already_read", detail: NONE };
+  if (s.rule === "never") return { verdict: "inbox", reason: "rule_never", detail: NONE };
+  if (s.rule === "always") return { verdict: "ping", reason: "rule_always", detail: NONE };
+  if (s.item.backfill) return { verdict: "inbox", reason: "backfill", detail: NONE };
   return { abstain: true };
 }
 
-/** The system_one executor's mapping: Jev's urgency choice against the two bars; anything short of a bar pings (unsure). */
-export function jevMailAnswer(a: MailAsk): RungResult<MailVerdict, MailTriageDetail> {
-  if ("failed" in a) return { failed: a.failed };
-  const kind = a.kind?.choice as MailKind | undefined;
-  const detail: MailTriageDetail = { kind: kind && optionsOf(MAIL_KIND).includes(kind) ? kind : null };
-  const p = a.urgency.probabilities[a.urgency.choice] ?? 0;
-  if (a.urgency.choice === "later" && p + EPS >= MAIL_DOWN_BAR) return { verdict: "inbox", p, reason: "jev_later", detail };
-  if (a.urgency.choice === "now" && p + EPS >= MAIL_UP_BAR_P) return { verdict: "ping", p, reason: "jev_now", detail };
-  return { verdict: "ping", p, reason: "jev_unsure", detail };
+/** The model rung's mapping: a valid verdict routes and carries its reason line in `detail`; anything else is a parse failure. */
+export function judgeAnswer(answer: string): RungResult<MailVerdict, MailTriageDetail> {
+  const v = parseJudgeVerdict(answer);
+  if (v === null) return { failed: "parse" };
+  return { verdict: v.notify ? "ping" : "inbox", reason: v.notify ? "judge_notify" : "judge_skip", detail: { judge_reason: v.reason } };
 }
 
-/** The one state shape perItemRouting accepts, typed against MailTriageState so a new field cannot silently make every real state refuse. (`jev` is a field name, not the metered provider the panel-judge scan guards against.) */
-const SHAPE: Readonly<Record<keyof MailTriageState, true>> = { item: true, rule: true, jev: true };
+/** The one state shape perItemRouting accepts, typed against MailTriageState so a new field cannot silently make every real state refuse. */
+const SHAPE: Readonly<Record<keyof MailTriageState, true>> = { item: true, rule: true };
 const KEYS: ReadonlySet<string> = new Set(Object.keys(SHAPE));
-/** ADR 0034 2.6: routing is per item. One call, one item: the state carries nothing past `item`, `rule`, `jev`. */
+/** ADR 0034 2.6: routing is per item. One call, one item: the state carries nothing past `item` and `rule`. */
 export function perItemRouting(s: MailTriageState, verdict: string): boolean {
   if (verdict !== "ping" && verdict !== "inbox") return false;
   if (typeof s !== "object" || s === null || Object.keys(s).some((k) => !KEYS.has(k))) return false;
@@ -64,15 +55,15 @@ export function perItemRouting(s: MailTriageState, verdict: string): boolean {
 }
 
 export const MAIL_TRIAGE: Entry<MailTriageState, MailVerdict, MailTriageDetail> = {
-  id: MAIL_TRIAGE_ID, version: 1, stage: "inbound", input: "tool",
-  question: "Should Paco be pinged about this mail now, or can it wait in /inbox?",
+  id: MAIL_TRIAGE_ID, version: 2, stage: "inbound", input: "tool",
+  question: "Does this mail need Paco now (a card), or can it wait in /inbox?",
   verdicts: ["ping", "inbox"],
   ladder: [
     { kind: "rule", name: "mail_floors", decide: mailFloors },
-    { kind: "system_one", name: "mail_urgency", questions: [MAIL_URGENCY, MAIL_KIND], bars: MAIL_TRIAGE_BAR, timeoutMs: 6_000, recordedP: MAIL_URGENCY.id }
+    { kind: "model", name: "mail_judge", role: "mail_judge", prompt: { id: "mail.triage.judge", version: 1 }, timeoutMs: MAIL_JUDGE_RUNG_MS }
   ],
-  fail: "ping", defaultVerdict: "ping", alwaysRecord: true,
-  outcomes: [], armed: { rule: "on", system_one: "on" },
+  fail: "inbox", defaultVerdict: "inbox", alwaysRecord: true,
+  outcomes: [], armed: { rule: "on", model: "on" },
   effects: { ping: CARD, inbox: INBOX },
   perItemRouting,
   reasonCodes: MAIL_REASONS

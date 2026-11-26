@@ -233,7 +233,7 @@ describe("faults and flips", () => {
 });
 
 describe("taps and sender rules", () => {
-  const meta = (id: string): GmailMetadata => ({ id, threadId: `t-${id}`, snippet: "s", labelIds: ["INBOX"], internalDate: String(Date.parse(NOW) - 60_000),
+  const meta = (id: string): GmailMetadata => ({ id, threadId: `t-${id}`, snippet: "s", labelIds: ["INBOX", "UNREAD"], internalDate: String(Date.parse(NOW) - 60_000),
     payload: { headers: [{ name: "From", value: "Ann <ann@example.com>" }, { name: "Subject", value: "Hello" }] } });
 
   it("wu writes a label and offers never/always; never writes the rule, a masked /changes line and the next triage lists the sender", async () => {
@@ -242,6 +242,7 @@ describe("taps and sender rules", () => {
     const g = new Gateway(s);
     g.intake(tapOf(`mail:wu:${id}`), NOW);
     const offer = out(s)[0]![1];
+    expect(offer.text).toBe("Noted: not needed. Want a rule for this sender?"); // the card's button says "Not needed"; the stored label stays wrong_urgency
     expect((offer.buttons as Array<{ data: string }>).map((b) => b.data)).toEqual([`mail:never:${id}`, `mail:always:${id}`]);
     expect((s as any).db.prepare("SELECT label FROM mail_labels WHERE item_id = ?").all(id)).toEqual([{ label: "wrong_urgency" }]);
     g.intake(tapOf(`mail:never:${id}`), NOW);
@@ -256,7 +257,7 @@ describe("taps and sender rules", () => {
     expect(log[0]).toContain(`/mail_undo ${rule.rule_id}`);
     expect(lastText(s)).toContain("a***@example.com");
     const res = await triageOne({ store: s, chatId: "222", pacoAddress: "paco@example.com", env: {}, now: () => new Date(NOW), brokerRedact: (x) => x,
-      ask: async () => { throw new Error("floors never call Jev"); } }, meta("later"), { known_sender: true, backfill: false });
+      judge: async () => { throw new Error("floors never call the judge"); }, fetchBody: async () => null }, meta("later"), { known_sender: true, backfill: false });
     expect(res).toMatchObject({ lane: "inbox", reason: "rule_never" });
     s.close();
   });

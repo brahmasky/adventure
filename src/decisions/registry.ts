@@ -65,15 +65,18 @@ const ANNOUNCED: ReadonlySet<Announce> = new Set(["card"]);
 const GATED_ANNOUNCED: ReadonlySet<Announce> = new Set(["card", "changes"]);
 const ROUTED_ANNOUNCED: ReadonlySet<Announce> = new Set(["card", "inbox"]);
 
-/** ADR 0034 2.6: a tool-input entry that only routes one item between a card now (default and fail) and a reversible /inbox listing. */
+/**
+ * ADR 0034 2.6 as amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model): a tool-input entry that only routes one item between a
+ * reversible /inbox listing — its default and its fail, so a failed judge lists the item — and a card now.
+ */
 export function routedPerItem(e: AnyEntry): boolean {
   if (e.input !== "tool" || typeof e.perItemRouting !== "function" || e.verdicts.length !== 2) return false;
   if (e.defaultVerdict !== e.fail) return false;
-  const up = e.effects[e.defaultVerdict];
-  const down = e.verdicts.find((v) => v !== e.defaultVerdict);
-  const dn = down === undefined ? undefined : e.effects[down];
-  if (!up || !dn || up.kind !== "effect" || dn.kind !== "effect") return false;
-  return up.announced === "card" && dn.announced === "inbox" && dn.reversible && ROUTED_ANNOUNCED.has(up.announced);
+  const down = e.effects[e.fail];
+  const upVerdict = e.verdicts.find((v) => v !== e.fail);
+  const up = upVerdict === undefined ? undefined : e.effects[upVerdict];
+  if (!up || !down || up.kind !== "effect" || down.kind !== "effect") return false;
+  return down.announced === "inbox" && down.reversible && up.announced === "card" && ROUTED_ANNOUNCED.has(up.announced);
 }
 const LOCKED_IDS: ReadonlySet<string> = new Set(LOCKED_ENTRY_IDS);
 

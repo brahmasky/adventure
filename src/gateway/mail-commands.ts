@@ -99,7 +99,7 @@ function tapReply(store: RunStore, event: TypedTaskEvent, now: Date): { text: st
   const item_id = String(event.metadata?.item_id ?? "");
   if (action === "wu") {
     return label(store, item_id, "wrong_urgency", now)
-      ? { text: "Noted: wrong urgency. Want a rule for this sender?", buttons: rulesOffer(item_id) } : { text: MAIL_NO_ITEM_TEXT };
+      ? { text: "Noted: not needed. Want a rule for this sender?", buttons: rulesOffer(item_id) } : { text: MAIL_NO_ITEM_TEXT };
   }
   if (action === "shp") {
     return label(store, item_id, "should_have_pinged", now)

@@ -28,9 +28,13 @@ const STREAK_ROWS = 3 * 40 + 1;
  * turn's trust rise is the safety answer, and 429/auth still page through the Jev incidents. turn.settle joins them
  * (2b-i ruling 14): a Jev failure settles the turn as today and the Jev incident is the page; its own budget,
  * todo_unavailable and pass_errored rows page through decision_health (settle-judge.ts).
- * mail.triage (spec 2026-11-09 §3.4): its Jev failures page through the Jev client's incidents; one call, one page.
  */
-const JEV_PAGED_ELSEWHERE: ReadonlySet<string> = new Set([...FRONT_DOOR_ENTRIES, TOOL_INJECTION_ID, TURN_SETTLE_ID, MAIL_TRIAGE_ID]);
+const JEV_PAGED_ELSEWHERE: ReadonlySet<string> = new Set([...FRONT_DOOR_ENTRIES, TOOL_INJECTION_ID, TURN_SETTLE_ID]);
+/**
+ * Spec 2026-11-25 §3.5: entries whose every judge failure, on any rung, pages through their own incident — mail.triage's through
+ * mail_judge_failing — so none counts toward decision_fallback (one fault, one page).
+ */
+const FAILURES_PAGED_ELSEWHERE: ReadonlySet<string> = new Set([MAIL_TRIAGE_ID]);
 const RECORD_FAILED: ReadonlySet<string> = new Set(["decision_record_failed"]);
 const FALLBACK_KINDS = ["decision_fallback", "decision_fallback_streak"] as const;
 const RUNNER_CODES: ReadonlySet<string> = new Set(RUNNER_REASON_CODES);
@@ -113,6 +117,7 @@ function clears(entry_id: string, r: AnyDecideResult): boolean {
 /** A named failure that counts toward decision_fallback (ruling 9): not budget, and not a Jev failure another incident pages. */
 function countsAsFallback(entry_id: string, r: { rung: string; fallbackReason: string | null; fallbackRung: string | null }): boolean {
   if (r.rung !== "fail" || r.fallbackReason === null || r.fallbackReason === "budget") return false;
+  if (FAILURES_PAGED_ELSEWHERE.has(entry_id)) return false;
   return !(JEV_PAGED_ELSEWHERE.has(entry_id) && r.fallbackRung === "system_one");
 }
 

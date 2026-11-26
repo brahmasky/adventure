@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GoogleApiDeps } from "../../src/capabilities/google-api.js";
 import type { GoogleAuthClient } from "../../src/capabilities/google-auth.js";
+import type { MailJudge } from "../../src/mail/judge.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { MAIL_TICK_SHUTDOWN_CAP_MS, runTelegramDaemon } from "../../src/telegram/telegram-daemon.js";
 import { pinOmpEnv } from "../helpers/omp-env.js";
@@ -17,6 +18,8 @@ afterEach(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: 
 const ALLOWLIST = { users: [{ telegram_user_id: 111, identity_id: "paco" }], chats: [{ telegram_chat_id: 222, label: "private", allowed_identity_ids: ["paco"] }] };
 const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
 const auth: GoogleAuthClient = { getAccessToken: async () => "ya29.t", invalidate: () => undefined };
+/** Every test's judge is a fake, so no test ever spawns omp. */
+const JUDGE: MailJudge = async () => ({ ok: true, answer: JSON.stringify({ notify: true, reason: "Needs you" }) });
 const cards = (store: RunStore) => (store as any).db.prepare("SELECT idempotency_key FROM notification_outbox WHERE idempotency_key LIKE 'mail:%'").all() as Array<{ idempotency_key: string }>;
 
 function fakeGmail(onMessage: (signal?: AbortSignal | null) => Promise<void> | void) {
@@ -27,15 +30,15 @@ function fakeGmail(onMessage: (signal?: AbortSignal | null) => Promise<void> | v
     if (p === "profile") return json({ historyId: "100" });
     if (p === "messages") return json({ messages: [{ id: "m1", threadId: "t1" }] });
     await onMessage(init?.signal);
-    return json({ id: "m1", threadId: "t1", snippet: "s", labelIds: ["INBOX"], internalDate: String(Date.now() - 3_600_000),
+    return json({ id: "m1", threadId: "t1", snippet: "s", labelIds: ["INBOX", "UNREAD"], internalDate: String(Date.now() - 3_600_000),
       payload: { headers: [{ name: "From", value: "Ann <ann@example.com>" }, { name: "Subject", value: "Hello" }] } });
   }) as typeof fetch;
   return { paths, deps: { fetchImpl, now: () => new Date() } as GoogleApiDeps };
 }
 
-async function runOnce(store: RunStore, mailDeps: { gmail: GoogleApiDeps; auth: GoogleAuthClient }, stop: AbortController, polls: { n: number }) {
+async function runOnce(store: RunStore, mailDeps: { gmail: GoogleApiDeps; auth: GoogleAuthClient; judge?: MailJudge }, stop: AbortController, polls: { n: number }) {
   const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
-  await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps,
+  await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { judge: JUDGE, ...mailDeps },
     llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
     telegramClient: { getUpdates: async () => { polls.n += 1; if (polls.n >= 3 && !stop.signal.aborted) stop.abort(); return []; }, sendMessage: async () => ({ message_id: 1 }) } });
 }
@@ -87,7 +90,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     const stop = new AbortController();
     let polls = 0;
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
-    await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: fakeGmail(() => undefined).deps, auth: client },
+    await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: fakeGmail(() => undefined).deps, auth: client, judge: JUDGE },
       llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
       telegramClient: { getUpdates: async () => {
         polls += 1;
@@ -120,7 +123,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
     const stall = setTimeout(() => stop.abort(), 8_000);
     try {
-      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth },
+      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
         llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
         telegramClient: { getUpdates: async () => {
           polls += 1;
@@ -137,7 +140,7 @@ describe("runTelegramDaemon: the mail tick", () => {
     let polls = 0; let stoppedAt = 0;
     const root = mkdtempSync(join(tmpdir(), "houge-daemon-mail-")); dirs.push(root);
     try {
-      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth },
+      await runTelegramDaemon({ store, projectRoot: root, allowlist: ALLOWLIST, stopSignal: stop.signal, longPollTimeoutSeconds: 0, mailDeps: { gmail: g.deps, auth, judge: JUDGE },
         llmAdapter: async (input) => ({ ok: true as const, output: { question: input.question, answer: "A", model: "fake" } }),
         telegramClient: { getUpdates: async () => {
           polls += 1;

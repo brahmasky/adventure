@@ -4,7 +4,9 @@
   [ADR 0029](0029-jev-system-one.md) with no change of meaning; amended 2026-11-05 (no off switch, no shadow — signed by
   Paco 2026-11-06); amended 2026-11-06 (drift rewording — signed by Paco 2026-11-06); amended 2026-11-09 (spec
   2026-11-09-sp2-mail-triage: lane 4 is `mail.triage`; the mail egress class `MailJevState` approved, D3; mail outages
-  page through the Jev incidents plus `mail_jev_failing`) — awaiting Paco's signature
+  page through the Jev incidents plus `mail_jev_failing`) — awaiting Paco's signature; amended 2026-11-26 (spec
+  2026-11-25-mail-judged-by-model: Jev leaves the mail path — the MailJevState egress class is retired, mail outages page
+  mail_judge_failing; signed with the spec 2026-11-26)
 - **Date:** 2026-11-04
 - **Deciders:** Paco
 - **Supersedes:** [0029](0029-jev-system-one.md), with every amendment to it (in 0029, [0030](0030-decision-ladder.md),
@@ -70,13 +72,11 @@ fall-through; **System Two (omp seats)** composes inside the lane code picked. J
   links from `trusted_extract` never enter a state. A state never carries a model-authored justification.
 - **D2.** Approved egress: Paco's Telegram text under the 2026-09-25 caps, and, by Paco's ruling R11 (every new class,
   after redaction — ADR 0034 rule 7.2, which also holds the judge redactor and the residual), the classes it was
-  recorded against: web, mail and calendar content, shell output, files and replies. **Paco's inbound mail** (2026-11-09,
-  D3): the mail egress class for Jev is `MailJevState` (`src/mail/envelope.ts`) — redacted sender name, sender address,
-  known flag, redacted subject and snippet, labels, importance — built by code, never by a model; no time, presence,
-  thread, id or language field, never the body or an attachment. Every untrusted text field passes the gmail-read caps and
-  the judge redactor (ADR 0034 7.2, `codeShapes` and `linkTokens`) before it is stored, sent or shown; the address passes an
-  addr-spec allowlist and is sent as is (it is the sender-rule key). `tests/adr/0033-mail-egress.test.ts` pins the key set
-  and the masking on the real request.
+  recorded against: web, mail and calendar content, shell output, files and replies. **Paco's inbound mail** (2026-11-09, D3; withdrawn 2026-11-26): Jev no longer receives mail. The `MailJevState` egress
+  class is retired with `src/jev/mail-ask.ts`; mail goes to the mail judge seat instead (ADR 0034 2.6; Anthropic, Google
+  (the default chain's `google-antigravity` Opus leg, ruling R1) and Moonshot under subscription, the first 2,000 characters of the body plus the redacted header fields, every field through
+  the judge redactor; spec 2026-11-25-mail-judged-by-model §4). `tests/adr/0033-mail-egress.test.ts` pins that no mail
+  module asks Jev and that the judge's prompt masks codes and link tokens.
 
 ### E. The metered leg and outages (old decision 6; ADR 0019 amendment)
 - **E1.** Jev is a free, non-generative leg outside the flat-rate chains, metered under the ADR 0019 ceiling and fuse,
@@ -90,10 +90,8 @@ fall-through; **System Two (omp seats)** composes inside the lane code picked. J
 - **E4.** Timeout, parse, transport and `error` skips open no incident per call. The sweep opens `jev_skip_rate` when
   they are at least half of 3 or more triage calls in 24 h, holds it until an answered call lands, and it pages.
 - **E5.** A lane that fails pages: the sweep's `lane_fallthrough_rate` opens per lane when, of at least 3 settled turns
-  in 24 h, half or more fell through to the planner. **Mail** (2026-11-09): `mail.triage` is in `JEV_PAGED_ELSEWHERE`, so
-  a Jev outage on mail reaches Paco through the Jev incidents, plus the `mail_jev_failing` sweep check (page: at least 5
-  `fail`-rung `mail.triage` decisions and no `system_one` answer in 24 h — a timeout storm opens no per-call incident and
-  `jev_skip_rate` reads the front door's point only); every mail still pings meanwhile (`fail` = `ping`, D4).
+  in 24 h, half or more fell through to the planner. **Mail** (2026-11-09 to 2026-11-26): mail had a Jev rung paged through the Jev incidents plus
+  `mail_jev_failing`. Since 2026-11-26 it has none; a failing mail judge pages `mail_judge_failing` (ADR 0034 2.6).
 - **E6.** AGENTS.md carries the invariant line for this ADR, as it reads today: Jev, a non-generative typed decider, is
   one rung of the decision ladder; what it may cause depends on what it read (ADR 0034 R12); it never gates an action
   (with the one named exception, B4); every outage reaches Paco.
@@ -206,7 +204,7 @@ delivered by ADR 0034's `tool.injection`), then a `risk` score on plain shell co
 by code floors, his sender rules and one Jev request (`mail_urgency`, `mail_kind`; decision point `mail`, run-less) into
 a card now or `/inbox` — the 2026-10-04 lane 4 premises moved (the digest is gone, Houge's own notifications are routed
 by code per topic, ADR 0031, and are out of scope; nothing is pushed on a timer; the `wrong urgency` tap makes a sender
-rule, announced with undo). What its verdict may cause is ADR 0034 rule 2.6; (5) context relevance, driving lesson
+rule, announced with undo). What its verdict may cause is ADR 0034 rule 2.6; since 2026-11-26 lane 4 asks Jev nothing — the mail judge, a model rung, decides (ADR 0034 2.6 as amended); (5) context relevance, driving lesson
 credit (ships armed, ADR 0034 1.6). Lane 1 is I–J; lane 2 (model routing by
 judged complexity) is H2 on ADR 0032's roles, and resolving the reader cross-family is ADR 0032's D10.
 
@@ -262,6 +260,7 @@ judged complexity) is H2 on ADR 0032's roles, and resolving the reader cross-fam
 | 2026-11-05 | No off switch, no shadow: front-door shadow, HOUGE_JEV_LANES_OFF and HOUGE_JEV_TRIAGE_ENABLED removed; HOUGE_JEV_ENABLED is the front door's STOP flag; F7's live-shadow-stats clause named a reader no code had | [no off switch](../superpowers/specs/2026-11-05-jev-no-off-switch-no-shadow-design.md) | 2026-11-06 |
 | 2026-11-06 | Drift rewording, no change of meaning: golden sets run as ticks, not in the sweep (A3); `TREE_THRESHOLD_VERSION` no longer pinned to a stage-B value (I8) | — | 2026-11-06 |
 | 2026-11-09 | SP2 mail triage: lane 4 redefined as `mail.triage` (K); the mail egress class `MailJevState` approved by Paco (D2, his D3); mail outages page through the Jev incidents plus `mail_jev_failing` (E5); run-less entries write no `jev_decisions` row (A3) | [sp2-mail-triage](../superpowers/specs/2026-11-09-sp2-mail-triage-design.md) (Rev 1.3.1) | awaiting Paco's signature |
+| 2026-11-26 | Jev leaves the mail path: D2's mail egress class withdrawn (mail goes to the mail judge seat, ADR 0034 2.6); E5 mail outages page mail_judge_failing; K lane 4 asks Jev nothing | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) (Rev 0.2) | 2026-11-26 (spec approval) |
 
 ## Reference map
 

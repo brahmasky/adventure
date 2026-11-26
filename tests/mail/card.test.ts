@@ -5,42 +5,43 @@ import type { MailItemRow } from "../../src/run/run-store.js";
 const ID = "mi_123e4567-e89b-12d3-a456-426614174000";
 function item(over: Partial<MailItemRow> = {}): MailItemRow {
   return { item_id: ID, gmail_message_id: "m1", gmail_thread_id: "t1", from_address: "ann@example.com", from_name: "Ann", known_sender: true,
-    labels: [], important: false, received_at: "2026-11-09T00:00:00.000Z", subject: "Invoice due", snippet: "SECRET-SNIPPET", lane: "ping", kind: "action",
-    reason_code: "jev_now", thread_followup: false, decision_id: null, notification_id: null, created_at: "2026-11-09T00:00:00.000Z", seen_at: null, text_cleared_at: null, ...over } as MailItemRow;
+    labels: [], important: false, received_at: "2026-11-09T00:00:00.000Z", subject: "Invoice due", snippet: "SECRET-SNIPPET", lane: "ping", kind: null,
+    reason_code: "judge_notify", thread_followup: false, decision_id: null, notification_id: null, created_at: "2026-11-09T00:00:00.000Z", seen_at: null, text_cleared_at: null,
+    judge_reason: "Bill due Friday", judge_attempts: 0, judge_next_at: null, ...over };
 }
-const card = (over: Partial<MailItemRow> = {}, o: { quiet?: boolean; jevUnavailable?: boolean } = {}) =>
-  mailCardPayload({ item: item(over), pacoAddress: "paco@example.com", quiet: o.quiet ?? false, jevUnavailable: o.jevUnavailable ?? false });
+const card = (over: Partial<MailItemRow> = {}, o: { quiet?: boolean } = {}) =>
+  mailCardPayload({ item: item(over), pacoAddress: "paco@example.com", quiet: o.quiet ?? false });
 
 describe("mailCardPayload", () => {
-  it("renders name, kind and subject, never the snippet", () => {
+  it("renders name, the judge's reason line and subject, never the snippet (spec 2026-11-25 §3.6)", () => {
     const c = card();
-    expect(c.text).toBe("📧 Ann · action\nInvoice due");
+    expect(c.text).toBe("📧 Ann · Bill due Friday\nInvoice due");
     expect(c.text).not.toContain("SECRET");
     expect(c.silent).toBe(false);
   });
-  it("falls back to mail / (no subject) / Jev unavailable line", () => {
-    expect(card({ kind: null, subject: null }, { jevUnavailable: true }).text).toBe("📧 Ann · mail\n(no subject)\n(Jev unavailable)");
+  it("a rule card says so, with (no subject) when none", () => {
+    expect(card({ judge_reason: null, reason_code: "rule_always", subject: null }).text).toBe("📧 Ann · your always-ping rule\n(no subject)");
   });
-  it("escapes markdown in untrusted name and subject", () => {
-    expect(card({ from_name: "A*[x](y)", subject: "`b`_" }).text).toBe("📧 Axy · action\nb");
+  it("escapes markdown in untrusted name, reason and subject", () => {
+    expect(card({ from_name: "A*[x](y)", subject: "`b`_", judge_reason: "*x*" }).text).toBe("📧 Axy · x\nb");
   });
   it("marks a thread follow-up and sends it silent", () => {
     const c = card({ thread_followup: true });
-    expect(c.text.startsWith("↪ +1 in this thread · Ann")).toBe(true);
+    expect(c.text.startsWith("↪ +1 in this thread · Ann · Bill due Friday")).toBe(true);
     expect(c.silent).toBe(true);
   });
   it("is silent when quiet", () => expect(card({}, { quiet: true }).silent).toBe(true));
-  it("has an Open URL row and a Wrong urgency callback row within 64 bytes", () => {
+  it("has an Open URL row and a Not needed callback row within 64 bytes", () => {
     const rows = card().button_rows!;
     expect(rows[0]).toEqual([{ text: "Open", url: "https://mail.google.com/mail/u/?authuser=paco%40example.com#inbox/t1" }]);
-    expect(rows[1]).toEqual([{ text: "Wrong urgency", data: `mail:wu:${ID}` }]);
+    expect(rows[1]).toEqual([{ text: "Not needed", data: `mail:wu:${ID}` }]);
     for (const fam of ["wu", "never", "always", "shp"]) expect(Buffer.byteLength(`mail:${fam}:${ID}`)).toBeLessThanOrEqual(64);
     expect(Buffer.byteLength("mail:page:9999")).toBeLessThanOrEqual(64);
   });
   it("falls back to the address in a code span when the name is null, keeping its underscore", () => {
-    expect(card({ from_name: null, from_address: "first_last@example.com" }).text.startsWith("📧 `first_last@example.com` · action")).toBe(true);
+    expect(card({ from_name: null, from_address: "first_last@example.com" }).text.startsWith("📧 `first_last@example.com` · Bill due Friday")).toBe(true);
   });
-  it("never shows the invalid sentinel as a sender", () => expect(card({ from_name: null, from_address: "invalid" }).text.startsWith("📧 (unknown sender) · action")).toBe(true));
+  it("never shows the invalid sentinel as a sender", () => expect(card({ from_name: null, from_address: "invalid" }).text.startsWith("📧 (unknown sender) · Bill due Friday")).toBe(true));
 });
 
 describe("openUrl / foldCardPayload", () => {

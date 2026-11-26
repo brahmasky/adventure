@@ -1,63 +1,53 @@
 /**
- * Rule: ADR 0033 D2 as amended 2026-11-09 (spec 2026-11-09 §8.2, Paco's D3): the mail egress class for Jev is `MailJevState` and
- * nothing more — redacted sender name, sender address, known flag, redacted subject and snippet, labels, importance. Through the
- * real seam (`triageOne` → `askMail` → the Jev client) the request's state has exactly those seven keys, a planted code and link
- * token are absent from the serialised request, and mail writes no `jev_decisions` row (the `decisions` row carries the p).
- * Changing this rule changes this test in the same commit.
+ * Rule: ADR 0033 D2 as amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model §4): Jev no longer receives mail. No mail module asks Jev;
+ * the only mail egress is the mail judge's prompt, which carries the redacted fields and masks a planted code and link token. Changing
+ * this rule changes this test in the same commit.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { JevRequest, JevResult } from "../../src/jev/jev-client.js";
-import { askMail } from "../../src/jev/mail-ask.js";
-import type { GmailMetadata, MailJevState } from "../../src/mail/envelope.js";
+import type { GmailMetadata } from "../../src/mail/envelope.js";
 import { triageOne, type TriageDeps } from "../../src/mail/triage.js";
 import { RunStore } from "../../src/run/run-store.js";
 
-const NOW = new Date("2026-11-09T02:00:00.000Z");
+const ROOT = join(import.meta.dirname, "..", "..");
+const NOW = new Date("2026-11-26T02:00:00.000Z");
 const CODE = "482913";
 const LINK_TOKEN = "abcdef123456";
-/** The seven keys of `MailJevState`, written out: a type alone cannot pin a runtime key set. */
-const JEV_KEYS: ReadonlyArray<keyof MailJevState> = ["from_address", "from_name", "important", "known_sender", "labels", "snippet", "subject"];
-const choice = (c: string) => ({ type: "choice" as const, choice: c, probabilities: { [c]: 0.9, other: 0.1 }, confidence: 0.9 });
-
-const planted: GmailMetadata = { id: "m1", threadId: "t1", labelIds: ["INBOX", "IMPORTANT"], internalDate: String(NOW.getTime() - 60_000),
+const planted: GmailMetadata = { id: "m1", threadId: "t1", labelIds: ["INBOX", "UNREAD", "IMPORTANT"], internalDate: String(NOW.getTime() - 60_000),
   snippet: `verify at https://example.com/v?t=${LINK_TOKEN} with ${CODE}`,
   payload: { headers: [{ name: "From", value: `Zed ${CODE} <zed@example.com>` }, { name: "Subject", value: `Your code is ${CODE}` }] } };
 
-function capture(): { requests: JevRequest[]; client: (r: JevRequest) => Promise<JevResult> } {
-  const requests: JevRequest[] = [];
-  return { requests, client: async (r) => { requests.push(r); return { ok: true, model: "jev-1.14.0", answers: { mail_urgency: choice("now"), mail_kind: choice("action") }, input_tokens: 10, latency_ms: 5 }; } };
-}
-
-describe("ADR 0033 D2 (2026-11-09): the mail egress class is MailJevState", () => {
-  it("the request a mail tick sends has exactly the seven keys, with the planted code and link token masked", async () => {
+describe("ADR 0033 D2 (2026-11-26): Jev no longer receives mail", () => {
+  it("no file under src/mail, nor the mail.triage entry, imports from src/jev", () => {
+    const files = readdirSync(join(ROOT, "src", "mail")).filter((f) => f.endsWith(".ts")).map((f) => join(ROOT, "src", "mail", f));
+    files.push(join(ROOT, "src", "decisions", "entries", "mail-triage.ts"));
+    for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/from "\.\.\/(\.\.\/)?jev\//);
+  });
+  it("the judge's prompt is the egress: the address is sent, the planted code and link token are masked in body and headers", async () => {
     const store = RunStore.openInMemory();
-    const c = capture();
-    const d: TriageDeps = { store, chatId: "555", pacoAddress: "paco@example.com", env: { HOUGE_TELEGRAM_CHAT_ID: "555" }, now: () => NOW, brokerRedact: (s) => s,
-      ask: (state) => askMail({ state, client: c.client, store }) };
-    expect(await triageOne(d, planted, { known_sender: false, backfill: false })).toMatchObject({ stored: true, lane: "ping", reason: "jev_now" });
-    expect(c.requests).toHaveLength(1);
-    const req = c.requests[0]!;
-    expect(Object.keys(req.state as object).sort()).toEqual([...JEV_KEYS].sort());
-    expect(Object.keys(req.questions).sort()).toEqual(["mail_kind", "mail_urgency"]);
-    const wire = JSON.stringify(req);
-    expect(wire).not.toContain(CODE);
-    expect(wire).not.toContain(LINK_TOKEN);
-    expect(wire).toContain("zed@example.com"); // D3 approves the sender address: the rule key
-    expect(wire).not.toMatch(/thread|received_at|item_id|backfill/); // no time, presence, thread or id field
+    const prompts: string[] = [];
+    const d: TriageDeps = { store, chatId: "555", pacoAddress: "paco@example.com", env: {}, now: () => NOW, brokerRedact: (s) => s,
+      judge: async (p) => { prompts.push(p); return { ok: true, answer: JSON.stringify({ notify: true, reason: "Code mail" }) }; },
+      fetchBody: async () => `Your one-time code is ${CODE}. Open https://example.com/v?t=${LINK_TOKEN}` };
+    await triageOne(d, planted, { known_sender: false, backfill: false });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("zed@example.com");
+    expect(prompts[0]).not.toContain(CODE);
+    expect(prompts[0]).not.toContain(LINK_TOKEN);
     expect((store as any).db.prepare("SELECT COUNT(*) AS n FROM jev_decisions").get().n).toBe(0);
     store.close();
   });
 });
 
-const adr = readFileSync(join(import.meta.dirname, "..", "..", "docs", "decisions", "0033-jev-system-one-consolidated.md"), "utf8");
+const adr = readFileSync(join(ROOT, "docs", "decisions", "0033-jev-system-one-consolidated.md"), "utf8");
 describe("ADR 0033 names the rule the code pins", () => {
-  it("D2 names MailJevState as the mail egress class; K says lane 4 is mail.triage; the outage wording names the mail_jev_failing sweep check", () => {
+  it("D2 withdraws the mail class; E5 names mail_judge_failing; K says lane 4 asks Jev nothing", () => {
     const d2 = adr.slice(adr.indexOf("- **D2.**"), adr.indexOf("\n### E."));
-    expect(d2).toMatch(/MailJevState/);
+    expect(d2).toMatch(/Jev no longer receives mail/);
+    const e = adr.slice(adr.indexOf("\n### E."), adr.indexOf("\n### F."));
+    expect(e).toMatch(/mail_judge_failing/);
     const k = adr.slice(adr.indexOf("### K."), adr.indexOf("\n### L."));
-    expect(k).toMatch(/mail\.triage/);
-    expect(adr).toMatch(/mail_jev_failing/);
+    expect(k).toMatch(/asks Jev nothing/);
   });
 });

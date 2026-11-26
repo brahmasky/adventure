@@ -2,7 +2,7 @@
 
 - **Status:** accepted 2026-11-05 (signed by Paco, rulings A1–A5 included); consolidates and supersedes
   [ADR 0030](0030-decision-ladder.md) with no change of meaning; amended 2026-11-07 (improvement proposals
-  auto-apply, the digest goes — signed by Paco 2026-11-08); amended 2026-11-08 (remainder R7: `attach.path`; rows after the end signal — signed by Paco 2026-11-09); amended 2026-11-09 (spec 2026-11-09-sp2-mail-triage: rule 2.6, the second named allowance; `mail.triage`; stage `inbound`; a change of meaning, Tier C, approved by Paco's spec approval 2026-11-09) — awaiting Paco's signature; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: 1.5, 2.1, 2.4, 5.1, 7.1, 8.1–8.3, 10.3–10.5; a change of meaning, Tier C, approved by Paco's spec approval 2026-11-10)
+  auto-apply, the digest goes — signed by Paco 2026-11-08); amended 2026-11-08 (remainder R7: `attach.path`; rows after the end signal — signed by Paco 2026-11-09); amended 2026-11-09 (spec 2026-11-09-sp2-mail-triage: rule 2.6, the second named allowance; `mail.triage`; stage `inbound`; a change of meaning, Tier C, approved by Paco's spec approval 2026-11-09) — awaiting Paco's signature; amended 2026-11-10 by [ADR 0035](0035-grow-zone-verification.md) (grow zone: 1.5, 2.1, 2.4, 5.1, 7.1, 8.1–8.3, 10.3–10.5; a change of meaning, Tier C, approved by Paco's spec approval 2026-11-10); amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model: rule 2.6 reworded — the mail judge, a model rung, holds the allowance; 2.1 wording; 2.5 the routedPerItem arm's fail lane; 3.2/3.4 store-first; the rule-4 row; 6.1/6.5 the mail bars retired; a change of meaning, Tier C, signed with the spec 2026-11-26)
 - **Date:** 2026-11-04
 - **Deciders:** Paco
 - **Supersedes:** [0030](0030-decision-ladder.md) (17 amendment sections) and
@@ -71,7 +71,7 @@ code-owned registry under `src/decisions/`. Everything else stays plain code (me
   steering degrades quality, never safety. Over **tool-derived input** (web, mail, calendar, shell output, files, tool
   results) a verdict may only tighten — withhold a passage, add a tap, send the planner back once — and any lasting
   change it suggests (lesson, fact, wiki page) is a proposal for Paco's tap. (Amended 2026-11-10 by ADR 0035: a lasting skill change derived from tool input is no longer a proposal for a tap; it is governed by ADR 0035 G4: `grow_submit` is refused at `hostile`, and at `untrusted` the item is staged, always reviewed and marked born-untrusted.) One named allowance: rule 2.6
-  (routing one inbound mail between two lanes that both deliver it to Paco).
+  (the mail judge, a model rung, routing one inbound mail between two lanes that both deliver it to Paco).
 - 2.2 Over **Paco's own message** a verdict may cause an effect directly if reversible and announced: a `turn.handler`
   lane reply (Dig deeper); the memory shortcut's instant lesson save (permanent; Undo on its card). Every automatic
   lesson save, whatever the route, is announced: on the memory card with Undo, or — for a lesson or fact `improve.route`
@@ -100,34 +100,37 @@ code-owned registry under `src/decisions/`. Everything else stays plain code (me
   effect still fails `entryProblems`. A second arm (spec 2026-11-09 §8.1; `routedPerItem`, `src/decisions/registry.ts`),
   consulted by both `shapeProblems`' provisional-bar clause and `effectProblems`' R12 loop: `input === "tool"`, a function-valued `perItemRouting`, exactly two verdicts,
   each an `effect` announced in `ROUTED_ANNOUNCED` (`card` for the up lane; `inbox`, reversible, for the down lane), and
-  `defaultVerdict === fail ===` the `card` lane (rule 2.6). `ANNOUNCED` and `GATED_ANNOUNCED` do not change. Any other
+  `defaultVerdict === fail ===` the `inbox` lane, whose item code is `judge_pending` (rule 2.6 as amended 2026-11-26; before, the card lane). `ANNOUNCED` and `GATED_ANNOUNCED` do not change. Any other
   tool-input entry with a non-tightening Jev effect still fails; `tests/decisions/registry-routed.test.ts` and
   `tests/adr/0034-2.6-mail-routing.test.ts` pin both sides (pass `mail.triage`; fail a copy without the predicate, one
-  with a third verdict, one whose default is the `inbox` lane).
-- 2.6 **The second named allowance: per-item routing of inbound mail.** `mail.triage`'s Jev rung routes an untrusted
-  mail between two code-owned lanes that both deliver the item to Paco: a card now (`ping`), or a listing in `/inbox`
-  (`inbox`). It allows exactly that and nothing wider: (a) `defaultVerdict === fail ===` the card lane, so a Jev `ping`
-  is indistinguishable from Jev being absent — **the only difference the Jev rung can cause is `inbox`, a reversible,
-  listed delay of that item's own delivery**; (b) the down bar is ≥ 0.85 (`MAIL_DOWN_BAR`, a Jev `later`), the up bar
-  ≥ 0.6 (`MAIL_UP_BAR_P`, a Jev `now`), and anything unsure routes up; (c) Paco's sender rules (`always`, `never`) and
-  the code floors (Houge's own address, backfill) outrank the rung; (d) every `inbox` item carries a "should have
-  pinged" tap; (e) the entry names `perItemRouting`, a runtime gate the poller calls before any write, true only for one
-  item's state (`item`, `rule`, `jev`; the item has an id) and a verdict in the two lanes — a refusal stores the item
-  `inbox`/`routing_refused` with a `decision_internal` line. Like `pacoWordsOnly`, it is a declaration whose truth the
-  entry's tests carry; `tests/adr/0034-2.6-mail-routing.test.ts` asserts behaviour, not shape: an `inbox` item is listed
-  by `/inbox`; an `always` rule beats a Jev `later`; a Jev `ping` writes the same outbox row as no Jev answer, apart from
-  the `(Jev unavailable)` line the fail path adds; a state
-  with a second item is refused. The fold (more than 6 pings in 60 min → `inbox`/`folded`, one fold card an hour) and
-  the thread follow-up (a silent card) are code after the verdict, not the rung's. Reason, restated and tested on today's
-  system: rule 2.1 exists because Jev is steerable by injected text; under 2.6 the worst a hostile mail can do is change
-  **its own** lane — delay itself to `/inbox` or ping itself — which degrades quality, never safety, and every outcome
-  stays visible to Paco. A Jev outage on mail pings every mail (`fail` = `ping`) and reaches Paco through the Jev
-  incidents, plus the `mail_jev_failing` sweep check (≥ 5 `fail`-rung `mail.triage` rows and no `system_one` answer in
-  24 h); `mail.triage` is in `JEV_PAGED_ELSEWHERE`, so no `decision_fallback` page (one call, one page). What 2.6
-  forbids, grepped at the final review: no mail text in `decisions`, `ledger_events`, `change_log` (beyond masked
-  addresses), logs, `jev_verdicts` or `jev_decisions`; no planner tool or `improve.route` signal reads `mail_items`; no
-  `format=full|raw` in `src/mail/`; no message edit on the mail path. A second inbound source wanting this allowance
-  needs its own amendment (Revisit when).
+  with a third verdict, one whose default and fail are the `card` lane).
+- 2.6 **The second named allowance: per-item routing of inbound mail by the mail judge.** A model with no tools, one call
+  per mail and no other mail's text in its input, routes an untrusted mail between two code-owned lanes that both deliver
+  it to Paco: a card now, or a listing in `/inbox` with a "should have pinged" tap. Paco's sender rules and the code
+  floors (Houge's own address, already read, backfill) outrank it. A failed judge leaves the mail listed as not checked,
+  retries it, and pages Paco (`mail_judge_failing`). The judge's only text reaching Paco is a redacted, inert reason line
+  on a card whose link code builds. *Mechanics (amended 2026-11-26, spec 2026-11-25-mail-judged-by-model; a change of
+  meaning, Tier C, signed by Paco with the spec):* `mail.triage`'s `model` rung `mail_judge` is a one-shot on the
+  `mail_judge` seat (`src/mail/judge-seat.ts`) whose every leg must answer one JSON object `{notify, reason}` (reason at most
+  120 characters; any other answer is `invalid_output` and the chain walks on); `defaultVerdict === fail ===` the `inbox`
+  lane, the item's code `judge_pending` (each attempt claimed before the call; retried 5, 10, 20, 40, 60 min, then hourly;
+  `judge_failed` after 24 h; `mail_judge_failing` pages a judge outage — mail on, a failed attempt and no success in the last
+  60 min, an item pending over 60 min — once per fault); `perItemRouting` stays the runtime gate the write path calls
+  before any update, true only for one item's state (`item`, `rule`; the item has an id) and a verdict in the two lanes — a
+  refusal stores the item `inbox`/`routing_refused` with a `decision_internal` line. What changed in meaning: before, a
+  steered Jev could only delay one mail, because failure and doubt both pinged; now doubt no longer pings — the judge
+  decides, and a misjudged mail waits in `/inbox` until Paco looks. Residuals accepted by the signature: a mail can make
+  its own card's reason line say something persuasive (120 characters, inert, under the sender's name); a sender who
+  floods more than 6 cards an hour folds later cards into the hourly card. The fold and the thread follow-up are code after
+  the verdict. `tests/adr/0034-2.6-mail-routing.test.ts` asserts behaviour, not shape: a `judge_skip` item is listed by
+  `/inbox` with its tap; an `always` rule, a `never` rule and an already-read mail never reach the judge; a failed judge
+  sends no card, lists the item as not checked, schedules its retry and pages once overdue; the judge's text reaches the
+  card only as the inert reason line, beside a code-built Open link; a state with a second item is refused; the judge's
+  prompt carries no other mail's text. What 2.6 forbids, grepped at the final review: no mail text in `decisions`,
+  `ledger_events`, `change_log` (beyond masked addresses) or logs; no planner tool or `improve.route` signal reads
+  `mail_items`; `format=raw` nowhere in `src/mail/` and `format=full` only in `getBodyExcerpt` (the body held in memory
+  for the call, never stored); no message edit on the mail path. A second inbound source wanting this allowance needs its
+  own amendment (Revisit when).
 
 ### 3. Recording: decide, then record
 
@@ -144,19 +147,21 @@ code-owned registry under `src/decisions/`. Everything else stays plain code (me
   held and flushed by `CoreWorker.runMemoryWrite` on a live turn; `memory.kind`'s row stays inside the save transaction.
   Intake rows carry `run_id` null (no run exists yet, as `tool.manifest`). Each in-turn row is a synchronous insert
   inside the turn deadline (ruled residual). **Queuing recorder, flushed in the caller's transaction** (the front door's
-  `deferredRecorder`/`flushLadder` pattern, named): `mail.triage` decides with a recorder that only queues (the async Jev
-  call completes before any write), then the poller's one `BEGIN IMMEDIATE` inserts the `mail_items` row, flushes the
-  queued decision row with `recordStrict` (returns the id or throws — never swallows) and, for a `ping`, enqueues the
-  card (key `mail:<gmail message id>`); a throw rolls the whole item back and the next tick re-decides it. Rows carry
-  `run_id` null and the `mail_items.item_id` in `tool_call_id`. Settle-stage rows (`attach.path` at parse) are best-effort terminal records: written when the supervisor reached its success arm on a non-lane turn, after the end signal, and kept when the run then fails to stage its report or loses its finish claim; a turn that took the failure arm writes none. Delivery rows (`attach.path` at send) are written by the outbox dispatcher after the delivery committed, with the outbox row's `run_id`; a delivery that did not commit writes none.
+  `deferredRecorder`/`flushLadder` pattern, named): `mail.triage` decides with a recorder that only queues (the judge's
+  model call completes before any write). A mail a code floor decides is stored in one `BEGIN IMMEDIATE` with its decision
+  row (`recordStrict`: returns the id or throws — never swallows) and, for a card, its card (key `mail:<gmail message id>`).
+  A mail the floors pass is first stored alone as `inbox`/`judge_pending` (no decision row yet, due at once; amended
+  2026-11-26, store-first); each judge attempt — an answer or a failure — then flushes one row strictly in the transaction
+  that updates the item (and enqueues its card); the item's `decision_id` names the latest. A throw rolls that write back
+  and the next tick retries it. Rows carry `run_id` null and the `mail_items.item_id` in `tool_call_id`. Settle-stage rows (`attach.path` at parse) are best-effort terminal records: written when the supervisor reached its success arm on a non-lane turn, after the end signal, and kept when the run then fails to stage its report or loses its finish claim; a turn that took the failure arm writes none. Delivery rows (`attach.path` at send) are written by the outbox dispatcher after the delivery committed, with the outbox row's `run_id`; a delivery that did not commit writes none.
 - 3.3 **Move, don't improve** (4B ruling R1, every migration). A migrated check's call site records the code's answer
   where it already decides and branches on the raw answer, never the recorded verdict; results, rows, events, prompt
   bytes and their order stay identical to the merge base, proven by a behavioural differential before the call site
   moves.
 - 3.4 **Faults and visibility.** A failed decision write opens `decision_record_failed` (one per entry; routed per ADR
-  0031); the result stands (under the strict flush of 3.2 the item rolls back with its row and is retried next tick —
-  a mail is never stored without its decision row, nor pinged without it; the incident still opens, after the
-  rollback); a recorder that throws past itself is logged; nothing reaches a denied sender's chat.
+  0031); the result stands (under the strict flush of 3.2 the write rolls back with its row and is retried next tick —
+  a mail is never carded without its decision row; a pending item has none until its first judge attempt; the incident
+  still opens, after the rollback); a recorder that throws past itself is logged; nothing reaches a denied sender's chat.
   `/status` shows a count line per entry id once rows exist (`secret.redact`'s says "final, failure and evolution
   reports only"). `review_ok` may name any id in `ENTRY_IDS` (the digest that wrote it is retired).
 
@@ -198,7 +203,7 @@ write.
 | `lookup.thin` | `pre_model` · `tool` | no | `alwaysRecord` per successful first read: `fetch`/`thin`; `none`/`answered`, `no_url` | R6 |
 | `turn.model` | `pre_model` · `tool` | no | non-default only, once per completed pin walk: `fallback`/`stepped_up`, `refused`, `next_leg`; `held`/`pin_failed` (first leg: the turn answers on the model the child holds); `none`/`pin_failed` (retry leg) or `no_leg`; `head` default | R6 |
 | `attach.path` | `settle` · `tool` | yes | refusals (1-A): parse `refuse`/`marker_outside`, once per distinct refused path on the success arm of a non-lane turn; send `refuse`/`over_count` (one for all paths past the fifth), `workspace_unverified`, `outside_workspace`, `not_a_file`, `too_large`, `linked`, `changed`, `not_found`, `unreadable`, `unsupported`, written by the dispatcher after `markDelivered` with the outbox row's `run_id`; rows describe each observed check; `send` default; `fail: "refuse"`; `send_failed` is execution, no row | R7 |
-| `mail.triage` | `inbound` · `tool` | no | `alwaysRecord` per mail (rule `mail_floors` → system_one `mail_urgency`, `mail_kind` beside it): `inbox`/`own_output`, `rule_never`, `backfill`, `jev_later`; `ping`/`rule_always`, `jev_now`, `jev_unsure`; `fail: "ping"` on a Jev failure (the item's own code `jev_unavailable`; pages via the Jev incidents plus `mail_jev_failing`, not `decision_fallback`); the fold (`folded`) and a refused routing (`routing_refused`) are the item's codes, not the row's; `run_id` null, `tool_call_id` = the `mail_items` id; flushed strictly inside the item's transaction (rule 3.2) | 2.6 (spec 2026-11-09-sp2-mail-triage §3.4/§8.1) |
+| `mail.triage` | `inbound` · `tool` | no | `alwaysRecord` per floor decision and per judge attempt (rule `mail_floors` → model `mail_judge` on the `mail_judge` seat): `inbox`/`own_output`, `already_read`, `rule_never`, `backfill`, `judge_skip`; `ping`/`rule_always`, `judge_notify`; `fail: "inbox"` on a judge failure (the item's own code `judge_pending`, retried, then `judge_failed`; pages `mail_judge_failing`, never `decision_fallback`); the fold (`folded`) and a refused routing (`routing_refused`) are the item's codes, not the row's; `run_id` null, `tool_call_id` = the `mail_items` id; flushed strictly inside the transaction that writes the item (rule 3.2) | 2.6 (spec 2026-11-09-sp2-mail-triage §3.4/§8.1; spec 2026-11-25-mail-judged-by-model) |
 
 - 4.1 **Shared predicates and limits.** Code and rule share one predicate where named: `mayRetryOf`, `clarifyCapOf`,
   `queryCheckOf`/`thinOf` (`core/lanes/lookup-predicates.ts`; `rewriteFilterOf` was removed 2026-11-12, when the lane began to rewrite every lookup, and `earlierLinesOf` there only picks the rewrite prompt's context), `attach.path`'s send predicate `checkAttachment`/`overCount` (`notifications/attachment-check.ts`) and its parse predicate (`parseAttachments`' containment conjunction), `isBareAck` (nothing is approved by an
@@ -231,8 +236,8 @@ write.
 - 6.1 **Bars.** A Jev rung arms on calibrated rows (ADR 0033) or on a **provisional bar** from an external measurement,
   kept in the entry's registry code, allowed only on a monotone or fail-open entry or on a `paco`-input entry whose
   every effect is reversible and announced (`none` or `proposal` qualifies); a judge that can only propose
-  (`noDirectEffect`) may carry one on a fail-open entry; the gated cases of 2.5 (`pacoWordsOnly`) and 2.6
-  (`perItemRouting`) carry one too. The registry test fails any other. A calibrated row may replace
+  (`noDirectEffect`) may carry one on a fail-open entry; the gated case of 2.5 (`pacoWordsOnly`) carries one too (2.6's mail judge is a model rung
+  since 2026-11-26 and carries no bar). The registry test fails any other. A calibrated row may replace
   it when Paco commits one.
 - 6.2 **Golden sets.** Provisional bars are covered by golden sets that run as daily ticks (`tool.injection`,
   `memory.kind`, `turn.settle`) and in the Jev version check (those three and `improve.route`), never in the invariant
@@ -249,8 +254,8 @@ write.
 - 6.5 **Provisional bars in force.** `tool.injection` (held-out measurement against a 1 % false-positive bar);
   `memory.kind` p ≥ 0.85 (golden items per verdict in zh and en except `fix`, which Jev does not clear: a fix request
   falls to the distill and `memory_correct`); `turn.settle` 0.6/0.8/0.7/0.7 (rule 9.2); `improve.route` 0.67
-  (`IMPROVE_BAR_P`, Paco 2026-10-22); `mail.triage` 0.6 up (`MAIL_UP_BAR_P`, the `ProvisionalBar` on `mail_urgency`)
-  with the 0.85 down bar applied inside the rung (`MAIL_DOWN_BAR`; Paco D4 2026-11-09, armed at ship, no golden set yet).
+  (`IMPROVE_BAR_P`, Paco 2026-10-22). (`mail.triage` carried 0.6 up / 0.85 down on Jev's
+  `mail_urgency` from 2026-11-09 to 2026-11-26; its model rung has no bar.)
   `memory.kind`'s ladder: a Jev rung (`memory_kind`, own request, only when a save
   is about to run), then the distill (which writes the text); `rule`/`fact`/`both` save first with an Undo card per
   item, `fix`/`other` go to the planner. It runs on the memory lane, on any lane's `sets_rule` save-first (a Jev
@@ -575,8 +580,7 @@ write.
   gate (outcomes only: no review labels).
 - A locked entry needs a judgment code cannot make; a stage needs a non-additive migration (R13 needs Paco again); any
   assumption fails its check.
-- A second inbound source (calendar, files) wants the 2.6 allowance — it needs its own amendment; `mail.triage`'s bars
-  have 14 days of rows for a golden set or a calibrated row; mail sending arrives (read+send is a different trifecta,
+- A second inbound source (calendar, files) wants the 2.6 allowance — it needs its own amendment; mail sending arrives (read+send is a different trifecta,
   ADR 0025 §6).
 
 ## History
@@ -610,6 +614,7 @@ write.
 | 2026-11-08 | 10.5: the 14-day block covers repeats, not the category — a lesson or fact draft is skipped only as a near-copy (`LESSON_REPEAT_COSINE`) of one reverted (or an accepted fact) on the pair, and is the 'lesson did not hold' card only as a near-copy of a lesson accepted within 30 days; `/forget` and `/forget_memory` undo an improvement's whole change (Q1-B, Q2-A; controller ruling R1') | [auto-apply addendum Rev 2.3.1](../superpowers/specs/2026-11-07-improve-auto-apply-design.md) | 2026-11-08 |
 | 2026-11-09 | SP2 mail triage (Jev lane 4 re-scoped; D1–D5): rule 2.6, the second named allowance (per-item routing of inbound mail between two delivering lanes; a change of meaning, Tier C, approved with the spec); 2.1 names it; 2.5 gains the `perItemRouting` arm; 1.1 the stage list with `inbound`; 3.2 the queuing recorder flushed strictly in the caller's transaction, 3.4 its rollback; rule 4 row `mail.triage`; 6.1 and 6.5 the mail bars; 13.3 `mail_auth_lost`; Consequences the retention gaps; Revisit when a second inbound source | [sp2-mail-triage](../superpowers/specs/2026-11-09-sp2-mail-triage-design.md) (Rev 1.3.1) | awaiting Paco's signature |
 | 2026-11-10 | Grow zone: 1.5 (`promote.ts` deleted and unprotected, `src/grow` protected; G3 replaces the skills-tree tap), 2.1, 2.4 (the reviewer's `pass` is an admission check), 5.1, 7.1 (`grow_read` is kernel text), 8.1–8.3 (cause `grow_read_untrusted`; ask list without `skill_author`; `grow_submit` refused at hostile, never asks for trust), 10.3–10.5 (recurrence and an accepted `skill` proposal give a grow hint, never a job) | [grow zone](../superpowers/specs/2026-11-10-grow-zone-verification-design.md) (Rev 1.3.2) | 2026-11-10 (spec approval) |
+| 2026-11-26 | Mail judged by a model: 2.6 reworded (the mail judge holds the allowance; fail = the `inbox` lane, `judge_pending`; `mail_judge_failing`); 2.1 wording; 2.5 the routedPerItem arm's fail lane; 3.2/3.4 store-first, one row per judge attempt; rule-4 row; 6.1/6.5 the mail bars retired; Revisit when | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) (Rev 0.2) | 2026-11-26 (spec approval) |
 
 ## Reference map
 

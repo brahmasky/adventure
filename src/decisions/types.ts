@@ -54,7 +54,7 @@ export type RungResult<V, D = never> = RungAnswer<V, D> | RungAbstain<V, D> | Ru
 export interface RuleRung<S, V, D = never> { kind: "rule"; name: string; decide: (s: S) => V | RungAnswer<V, D> | RungAbstain<V, D> }
 /** `questions`: one Jev call may ask several (turn.handler asks six); `recordedP` names whose p the row records (spec §5.2). */
 export interface JevRung { kind: "system_one"; name: string; questions: readonly Question[]; bars: BarRef; timeoutMs: number; recordedP?: string }
-export interface ModelRung { kind: "model"; name: string; role: "tiny" | "fast"; prompt: PromptRef; timeoutMs: number }
+export interface ModelRung { kind: "model"; name: string; role: "tiny" | "fast" | "mail_judge"; prompt: PromptRef; timeoutMs: number }
 /** Asynchronous; review taps are outcomes, not a rung. */
 export interface PacoRung { kind: "paco"; name: string; surface: "card" | "approval" }
 export type Rung<S, V, D = never> = RuleRung<S, V, D> | JevRung | ModelRung | PacoRung;

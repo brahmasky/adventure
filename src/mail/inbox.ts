@@ -22,10 +22,14 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n -
 const kindOf = (i: MailItemRow): string => i.kind ?? "mail";
 const stamp = (iso: string, env: NodeJS.ProcessEnv = process.env): string => formatInstantInZone(iso, resolveDisplayZone(env)).slice(5);
 
+/** Spec 2026-11-25 §3.6: a mail the judge has not answered (pending, or given up after 24 h) is marked so Paco knows nobody read it. */
+const NOT_CHECKED: ReadonlySet<string> = new Set(["judge_pending", "judge_failed"]);
+
 function lineOf(n: number, i: MailItemRow): string {
   const who = i.from_name !== null ? inert(clip(i.from_name, 24)) : senderLabel(i);
-  if (i.text_cleared_at !== null || i.subject === null) return `${n}. ${who} · ${stamp(i.received_at)} · ${kindOf(i)}`;
-  return `${n}. ${who} · ${inert(clip(i.subject, 40))} · ${stamp(i.received_at)}`;
+  const flag = NOT_CHECKED.has(i.reason_code) ? " · not checked" : "";
+  if (i.text_cleared_at !== null || i.subject === null) return `${n}. ${who} · ${stamp(i.received_at)} · ${kindOf(i)}${flag}`;
+  return `${n}. ${who} · ${inert(clip(i.subject, 40))} · ${stamp(i.received_at)}${flag}`;
 }
 
 /** Items grouped by kind (risk first), each group keeping its input order; the group a row falls in is the only thing this decides. */
