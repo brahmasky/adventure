@@ -29,7 +29,7 @@ export const MAIL_JUDGE_FACTS_CHARS = 12_000;
 
 export interface JudgePolicy { backoffMin: readonly number[]; giveUpMs: number; overdueMs: number }
 export const DEFAULT_JUDGE_POLICY: JudgePolicy = { backoffMin: MAIL_JUDGE_BACKOFF_MIN, giveUpMs: MAIL_JUDGE_GIVE_UP_MS, overdueMs: MAIL_JUDGE_OVERDUE_MS };
-/** The seat: one call, the chain walked inside; `aborted` only when the daemon's stop cut it (not an attempt). Never throws. */
+/** The seat: one call, the chain walked inside; `aborted` when the daemon's stop cut it (still a claimed attempt: it waits its backoff, R4). Never throws. */
 export type MailJudge = (prompt: string, signal?: AbortSignal) => Promise<{ ok: true; answer: string } | { ok: false; aborted: boolean }>;
 export interface JudgeVerdict { notify: boolean; reason: string }
 export interface JudgePromptInput { item: MailItemState; body: string | null; facts: readonly string[]; taps: readonly MailTap[]; brokerRedact: (s: string) => string; now: Date;

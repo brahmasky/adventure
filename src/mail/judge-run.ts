@@ -35,11 +35,15 @@ export async function judgeStored(d: TriageDeps, item_id: string): Promise<Triag
 export interface PassResult { judged: number; pinged: number }
 
 /**
- * The tick's judge pass: due pending items, oldest received first — this tick's `fresh` new items plus up to 10 retries — three at a
- * time; the first always runs, later ones stop at the tick deadline or the daemon's stop and stay due for the next tick (ruling R5).
+ * The tick's judge pass (rulings R5 and fix round 1): first every expired item (stored 24 h ago) becomes `judge_failed`, whatever its
+ * next try; then the never-attempted items, oldest first, bounded only by the deadline; then at most 10 due retries, oldest first —
+ * so a backlog of retries never holds fresh mail back. Three in flight; the first always runs, later ones stop at the tick deadline or
+ * the daemon's stop and stay due for the next tick.
  */
-export async function judgePass(d: TriageDeps, startedAt: Date, deadlineMs: number, fresh = 0): Promise<PassResult> {
-  const due = d.store.dueMailJudgeItems(d.now().toISOString(), MAIL_JUDGE_RETRY_PER_TICK + fresh);
+export async function judgePass(d: TriageDeps, startedAt: Date, deadlineMs: number): Promise<PassResult> {
+  const now = d.now();
+  d.store.expireMailJudgeItems(new Date(now.getTime() - policyOf(d).giveUpMs).toISOString());
+  const due = [...d.store.dueMailJudgeItems(now.toISOString(), -1, "fresh"), ...d.store.dueMailJudgeItems(now.toISOString(), MAIL_JUDGE_RETRY_PER_TICK, "retry")];
   const out: PassResult = { judged: 0, pinged: 0 };
   let next = 0;
   const take = (): MailItemRow | undefined => {
@@ -90,9 +94,9 @@ async function promptFor(d: TriageDeps, item: MailItemState): Promise<string> {
   return buildJudgePrompt({ item, body, facts: d.store.mailJudgeFacts(d.chatId), taps: d.store.recentMailTaps(MAIL_JUDGE_TAPS), brokerRedact: d.brokerRedact, now: d.now() });
 }
 
-/** R7: a retried item (its first attempt ran before this one) about to be carded is re-checked; true only when Gmail says it is read now. */
+/** R7: a retried item (its first attempt ran before this one) about to be carded — by the judge or by a rule made meanwhile — is re-checked; true only when Gmail says it is read now. */
 async function readMeanwhile(d: TriageDeps, row: MailItemRow, r: Decision): Promise<boolean> {
-  if (r.rung !== "model" || r.verdict !== "ping" || row.judge_attempts < 1 || d.stillUnread === undefined) return false;
+  if (r.verdict !== "ping" || row.judge_attempts < 1 || d.stillUnread === undefined) return false;
   return (await d.stillUnread(row.gmail_message_id).catch(() => null)) === false;
 }
 

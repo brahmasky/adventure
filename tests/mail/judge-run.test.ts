@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GmailMetadata } from "../../src/mail/envelope.js";
 import type { MailJudge } from "../../src/mail/judge.js";
-import { judgeStored, retryDueJudges } from "../../src/mail/judge-run.js";
+import { judgePass, judgeStored, retryDueJudges } from "../../src/mail/judge-run.js";
 import { triageOne, type TriageDeps } from "../../src/mail/triage.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { drainOutbox } from "../helpers/omp-worker.js";
@@ -85,6 +85,28 @@ describe("a failed judge is loud, never a silent 'nothing important'", () => {
     expect(await retryDueJudges(many.d, many.clock.now, 90_000)).toBe(10);
     h.store.close(); many.store.close();
   });
+  it("fresh mail is judged first and never waits behind a backlog: 15 due retries plus 2 fresh items run both fresh and exactly 10 retries", async () => {
+    const h = harness(DOWN);
+    for (let i = 0; i < 15; i++) await triageOne(h.d, meta(`r${String(i).padStart(2, "0")}`), { known_sender: false, backfill: false });
+    h.clock.now = mins(6);
+    for (const id of ["f1", "f2"]) await triageOne(h.d, meta(id), { known_sender: false, backfill: false, judge: false });
+    expect(await judgePass(h.d, h.clock.now, 900_000)).toEqual({ judged: 12, pinged: 0 });
+    const attempts = (h.store as any).db.prepare("SELECT gmail_message_id AS id, judge_attempts AS n FROM mail_items").all() as { id: string; n: number }[];
+    expect(attempts.filter((r) => r.id.startsWith("f")).map((r) => r.n)).toEqual([1, 1]);
+    expect(attempts.filter((r) => r.id.startsWith("r") && r.n === 2)).toHaveLength(10);
+    h.store.close();
+  });
+  it("the 24 h cutoff holds even when the next try is after it: an hourly-backoff item becomes judge_failed at 24 h", async () => {
+    const h = harness(DOWN);
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
+    const id = h.row().item_id;
+    h.store.claimMailJudge({ item_id: id, reason_code: "judge_pending", judge_attempts: 23, judge_next_at: mins(24 * 60 + 30).toISOString() });
+    h.clock.now = mins(24 * 60);
+    await retryDueJudges(h.d, h.clock.now, 90_000);
+    expect(h.row()).toMatchObject({ reason_code: "judge_failed", judge_next_at: null, lane: "inbox" });
+    expect(h.prompts).toHaveLength(1);
+    h.store.close();
+  });
   it("after 24 h the item is judge_failed: listed, not due, never carded", async () => {
     const h = harness(DOWN);
     await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
@@ -134,8 +156,7 @@ describe("the edges", () => {
     expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false, judge: false })).toEqual({ stored: true, lane: "inbox", reason: "judge_pending", notified: false });
     expect(h.prompts).toHaveLength(0);
     expect(h.row()).toMatchObject({ judge_attempts: 0, judge_next_at: T0.toISOString() });
-    const { judgePass } = await import("../../src/mail/judge-run.js");
-    expect(await judgePass(h.d, T0, 90_000, 1)).toEqual({ judged: 1, pinged: 1 });
+    expect(await judgePass(h.d, T0, 90_000)).toEqual({ judged: 1, pinged: 1 });
     h.store.close();
   });
   it("R7: a retried item Paco read meanwhile is settled judge_skip ('already read'), no card; a first attempt is not re-checked", async () => {
@@ -148,6 +169,20 @@ describe("the edges", () => {
     up = true;
     h.clock.now = mins(5);
     await retryDueJudges(h.d, h.clock.now, 90_000);
+    expect(checks).toEqual(["m1"]);
+    expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "judge_skip", judge_reason: "already read" });
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+  it("R7 covers every card on a retried item: an always rule made meanwhile cannot card a mail Paco has read", async () => {
+    const checks: string[] = [];
+    let calls = 0;
+    const h = harness(async () => { calls += 1; return { ok: false, aborted: false }; }, { stillUnread: async (id) => { checks.push(id); return false; } });
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
+    h.store.upsertSenderRule({ rule_id: "r1", address: "ann@example.com", action: "always", source_item_id: null, created_at: T0.toISOString() });
+    h.clock.now = mins(6);
+    await retryDueJudges(h.d, h.clock.now, 90_000);
+    expect(calls).toBe(1);
     expect(checks).toEqual(["m1"]);
     expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "judge_skip", judge_reason: "already read" });
     expect(drainOutbox(h.store).size).toBe(0);

@@ -37,7 +37,8 @@ fall-through; **System Two (omp seats)** composes inside the lane code picked. J
   not use. **A2.** Questions come from a frozen library, each with a `criteria_hash`; thresholds are keyed by
   `(question, criteria_hash, language)`.
 - **A3.** Every answer writes a `jev_decisions` row: ids, probabilities, thresholds, outcome — never text (a run-less ladder
-  entry's own request — `improve.route`, `memory.kind`, `mail.triage` — writes none: its `decisions` row carries the p). A generic
+  entry's own request — `improve.route`, `memory.kind` — writes none: its `decisions` row carries the p; `mail.triage` made
+  such a request from 2026-11-09 to 2026-11-26 and makes none since: the mail judge, a model rung, decides it, ADR 0034 2.6). A generic
   replay harness comes with the library; golden sets run as daily ticks and in the version check (ADR 0034 6.2). State parity: answered rows record
   `thread_cut_at` (the claim, when live read the thread) and `state_built_at` (when it computed
   `last_houge_turn.age_s`); the replay rebuilds from both, reading the thread through the cut's own millisecond, and its
@@ -199,12 +200,12 @@ fall-through; **System Two (omp seats)** composes inside the lane code picked. J
 
 ### K. Planned lanes (old decision 7)
 Each is its own spec → review → plan → build → live gate: (3) `injection_suspected` on reader-wall output (partly
-delivered by ADR 0034's `tool.injection`), then a `risk` score on plain shell commands, both monotone; (4) **redefined
-2026-11-09 as `mail.triage`** (spec 2026-11-09-sp2-mail-triage, SP2 slice 1): inbound mail from Paco's own Gmail, triaged
-by code floors, his sender rules and one Jev request (`mail_urgency`, `mail_kind`; decision point `mail`, run-less) into
-a card now or `/inbox` — the 2026-10-04 lane 4 premises moved (the digest is gone, Houge's own notifications are routed
+delivered by ADR 0034's `tool.injection`), then a `risk` score on plain shell commands, both monotone; (4) **redefined 2026-11-09 as `mail.triage`** (spec 2026-11-09-sp2-mail-triage, SP2 slice 1): inbound mail from Paco's own Gmail,
+routed into a card now or `/inbox` by code floors, his sender rules and, since 2026-11-26, the mail judge — a model rung on the
+`mail_judge` seat (spec 2026-11-25-mail-judged-by-model §4; from 2026-11-09 to 2026-11-26 it was one Jev request, `mail_urgency`
+and `mail_kind`) — the 2026-10-04 lane 4 premises moved (the digest is gone, Houge's own notifications are routed
 by code per topic, ADR 0031, and are out of scope; nothing is pushed on a timer; the `wrong urgency` tap makes a sender
-rule, announced with undo). What its verdict may cause is ADR 0034 rule 2.6; since 2026-11-26 lane 4 asks Jev nothing — the mail judge, a model rung, decides (ADR 0034 2.6 as amended); (5) context relevance, driving lesson
+rule, announced with undo). What its verdict may cause is ADR 0034 rule 2.6 as amended; lane 4 asks Jev nothing; (5) context relevance, driving lesson
 credit (ships armed, ADR 0034 1.6). Lane 1 is I–J; lane 2 (model routing by
 judged complexity) is H2 on ADR 0032's roles, and resolving the reader cross-family is ADR 0032's D10.
 
@@ -260,7 +261,7 @@ judged complexity) is H2 on ADR 0032's roles, and resolving the reader cross-fam
 | 2026-11-05 | No off switch, no shadow: front-door shadow, HOUGE_JEV_LANES_OFF and HOUGE_JEV_TRIAGE_ENABLED removed; HOUGE_JEV_ENABLED is the front door's STOP flag; F7's live-shadow-stats clause named a reader no code had | [no off switch](../superpowers/specs/2026-11-05-jev-no-off-switch-no-shadow-design.md) | 2026-11-06 |
 | 2026-11-06 | Drift rewording, no change of meaning: golden sets run as ticks, not in the sweep (A3); `TREE_THRESHOLD_VERSION` no longer pinned to a stage-B value (I8) | — | 2026-11-06 |
 | 2026-11-09 | SP2 mail triage: lane 4 redefined as `mail.triage` (K); the mail egress class `MailJevState` approved by Paco (D2, his D3); mail outages page through the Jev incidents plus `mail_jev_failing` (E5); run-less entries write no `jev_decisions` row (A3) | [sp2-mail-triage](../superpowers/specs/2026-11-09-sp2-mail-triage-design.md) (Rev 1.3.1) | awaiting Paco's signature |
-| 2026-11-26 | Jev leaves the mail path: D2's mail egress class withdrawn (mail goes to the mail judge seat, ADR 0034 2.6); E5 mail outages page mail_judge_failing; K lane 4 asks Jev nothing | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) (Rev 0.2) | 2026-11-26 (spec approval) |
+| 2026-11-26 | Jev leaves the mail path: D2's mail egress class withdrawn (mail goes to the mail judge seat, ADR 0034 2.6); E5 mail outages page mail_judge_failing; A3 and K: mail.triage makes no Jev request, lane 4 asks Jev nothing | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) (Rev 0.2) | 2026-11-26 (spec approval) |
 
 ## Reference map
 

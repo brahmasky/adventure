@@ -51,6 +51,27 @@ describe("the retry queue and the page's inputs", () => {
     expect(s.dueMailJudgeItems(at(30), 2).map((r) => r.item_id)).toEqual(["mi_1", "mi_2"]);
     s.close();
   });
+  it("dueMailJudgeItems splits fresh (never attempted, unbounded) from retries (attempted, bounded): fresh mail never waits behind a backlog", () => {
+    const s = RunStore.openInMemory();
+    s.insertMailItem(item(1, { judge_attempts: 2 }));
+    s.insertMailItem(item(2, { judge_attempts: 1 }));
+    s.insertMailItem(item(3));
+    s.insertMailItem(item(4));
+    expect(s.dueMailJudgeItems(at(10), -1, "fresh").map((r) => r.item_id)).toEqual(["mi_3", "mi_4"]);
+    expect(s.dueMailJudgeItems(at(10), 1, "retry").map((r) => r.item_id)).toEqual(["mi_1"]);
+    s.close();
+  });
+  it("expireMailJudgeItems marks every pending item stored at or before the cutoff judge_failed, whatever its next try", () => {
+    const s = RunStore.openInMemory();
+    s.insertMailItem(item(1, { judge_attempts: 6, judge_next_at: at(500) }));
+    s.insertMailItem(item(20));
+    s.insertMailItem(item(2, { reason_code: "judge_notify", judge_next_at: null }));
+    expect(s.expireMailJudgeItems(at(10))).toBe(1);
+    expect(s.getMailItem("mi_1")).toMatchObject({ reason_code: "judge_failed", judge_next_at: null, lane: "inbox" });
+    expect(s.getMailItem("mi_20")?.reason_code).toBe("judge_pending");
+    expect(s.getMailItem("mi_2")?.reason_code).toBe("judge_notify");
+    s.close();
+  });
   it("countMailJudgeOverdue counts pending items stored before the cutoff; mailJudgeCounts splits pending and failed", () => {
     const s = RunStore.openInMemory();
     s.insertMailItem(item(1));

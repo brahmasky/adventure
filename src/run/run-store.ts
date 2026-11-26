@@ -8041,9 +8041,17 @@ export class RunStore {
       .run(decision_id, item_id).changes === 1;
   }
 
-  dueMailJudgeItems(nowIso: string, limit: number): MailItemRow[] {
-    return this.db.prepare(`SELECT ${MAIL_ITEM_COLUMNS} FROM mail_items WHERE reason_code = 'judge_pending' AND (judge_next_at IS NULL OR judge_next_at <= ?)
+  /** Due pending items, oldest received first; `which` keeps the never-attempted (`fresh`) or the attempted (`retry`) ones; a limit of -1 is none. */
+  dueMailJudgeItems(nowIso: string, limit: number, which?: "fresh" | "retry"): MailItemRow[] {
+    const only = which === "fresh" ? " AND judge_attempts = 0" : which === "retry" ? " AND judge_attempts > 0" : "";
+    return this.db.prepare(`SELECT ${MAIL_ITEM_COLUMNS} FROM mail_items WHERE reason_code = 'judge_pending' AND (judge_next_at IS NULL OR judge_next_at <= ?)${only}
       ORDER BY received_at ASC, item_id ASC LIMIT ?`).all<MailItemDbRow>(nowIso, limit).map(toMailItem);
+  }
+
+  /** Spec 2026-11-25 §3.5: every pending item stored at or before the cutoff (24 h ago) is `judge_failed`, whatever its next try. */
+  expireMailJudgeItems(cutoffIso: string): number {
+    return this.db.prepare(`UPDATE mail_items SET reason_code = 'judge_failed', judge_next_at = NULL WHERE reason_code = 'judge_pending' AND created_at <= ?`)
+      .run(cutoffIso).changes;
   }
 
   countMailJudgeOverdue(cutoffIso: string): number {
