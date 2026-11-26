@@ -157,7 +157,7 @@ Rungs run left to right; "code rule" is a single deterministic function. Locked 
 | `lookup.thin` | code rule | tool | fetch more of the top list when the first read left the objective unanswered | live |
 | `turn.model` | code rule | tool | which leg of the role the planner is pinned to | live |
 | `attach.path` | code rule | tool | refuses an `[[attach:]]` file whose marker resolves outside the chat's workspace (parse), or that fails the send-time re-check (send) | live, locked |
-| `mail.triage` | rule `mail_floors` (own address, sender rules, backfill) → Jev `mail_urgency` (ping ≥ 0.6, inbox ≥ 0.85, else ping) → `fail` = ping | tool (`perItemRouting`, ADR 0034 2.6) | ping: a mail card now; inbox: list the mail in /inbox (reversible); the fold and thread follow-up are code after the verdict | built (branch `sp2-mail`): the mail poller calls it per new mail, stage `inbound`, `alwaysRecord` |
+| `mail.triage` | rule `mail_floors` (own address, already read, sender rules, backfill) → model `mail_judge` (one one-shot per mail on the `mail_judge` seat; `{notify, reason}` checked per leg) → `fail` = inbox (`judge_pending`, retried) | tool (`perItemRouting`, ADR 0034 2.6) | ping: a mail card now with the judge's inert reason line; inbox: list the mail in /inbox (reversible); a failed judge lists it as not checked and pages `mail_judge_failing`; the fold and thread follow-up are code after the verdict | built (branch `sp2-mail`): the mail poller calls it per new mail, stage `inbound`, `alwaysRecord` |
 
 ## Paths that skip the ladder
 

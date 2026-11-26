@@ -279,13 +279,14 @@ lane question), then Jev judges inside the planner loop (the next spec).
 Paco's signature)** (spec `2026-11-09-sp2-mail-triage-design.md` Rev 1.3.1, Paco's D1–D5). Jev lane 4 is re-scoped from
 "Houge's own notifications + a digest tick" to **untrusted inbound mail**: a code poller over Paco's own `gmail.readonly`
 grant (`account: "paco"`, a second auth client; `houge mail auth`), the `mail.triage` entry (new stage `inbound`; code floors →
-sender rules → one Jev request `mail_urgency`/`mail_kind`; ping at ≥ 0.6, `/inbox` only at ≥ 0.85, unsure or Jev down pings), one
-card now or a listing in `/inbox` (`/inbox`, `/mail on|off|status`, `/mail_undo`), the Wrong-urgency tap making a sender
+sender rules → (until 2026-11-26) one Jev request `mail_urgency`/`mail_kind`, since replaced by the mail judge, see below), one
+card now or a listing in `/inbox` (`/inbox`, `/mail on|off|status`, `/mail_undo`), the Wrong-urgency tap (now Not needed) making a sender
 rule with undo, a storm fold, silent thread follow-ups, 30-day text retention, `mail_auth_lost` / `mail_poll_failing` /
-`mail_jev_failing` pages. ADR 0034 gains rule 2.6 (the second named allowance: per-item routing between two delivering lanes, a
-change of meaning approved with the spec), with amendments to 0033, 0025, 0015, 0031. **Next:** live gate on the mini
-(`scripts/live-gate-mail-triage.mjs`), merge, kickstart, `HOUGE_MAIL_ENABLED=1` + `/mail on` (armed at ship); then SP2's later
+`mail_jev_failing` (now `mail_judge_failing`) pages. ADR 0034 gains rule 2.6 (the second named allowance: per-item routing between two delivering lanes, a
+change of meaning approved with the spec), with amendments to 0033, 0025, 0015, 0031. **Shipped; later slices:** SP2's later
 slices (sending `/approve`-gated, Calendar, reminders, files).
+
+**2026-11-26 — mail judged by a model** (spec 2026-11-25-mail-judged-by-model): Jev leaves the mail path; a model judges each new unread mail against Paco's memory (four preference facts seeded at deploy) and his taps; failures stay listed, retry and page `mail_judge_failing`. **Next:** the live gate (`scripts/live-gate-mail-judge.mjs`), merge, kickstart, `houge mail seed-prefs`; Gemini joins the seat with the google-via-agy merge.
 
 **Next SP2 slice (decided 2026-11-09, not specced): Google Workspace MCP in omp.** Toward a Houge on omp that is as capable as Claude Code, on-demand Gmail/Calendar/Drive breadth comes from Google's Workspace MCP servers rather than one hand-built bridge tool per API; the slice-1 poller and `mail.triage` stay, because MCP cannot push new mail. Probe first (omp MCP support under the policy hook, approvals for writes, reader wall on reads), then spec; it needs a new OAuth client marked agentic. Calendar, reminders and files fold into this slice where MCP covers them.
 

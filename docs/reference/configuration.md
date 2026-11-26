@@ -344,26 +344,21 @@ takes the client id and secret above from `.env`, refuses any signed-in account 
 exactly one `HOUGE_PACO_GMAIL_REFRESH_TOKEN=` line and never prints the token; restart the daemon to load it. The poller
 (`src/mail/poller.ts`) runs only while `HOUGE_MAIL_ENABLED` **and** the stored `/mail on` switch are both on, a token is
 present and the daemon is neither killed nor parked: every `HOUGE_MAIL_POLL_MIN` minutes, single-flight, a 90 s tick
-deadline, at most 3 `messages.get` in flight, `format=metadata` only (never a body or attachment), ids from `history.list`
+deadline, at most 3 `messages.get` in flight, `format=metadata` for the envelope, plus one best-effort `format=full` read per judged mail whose first 2,000 characters go to the judge and are never stored (never an attachment), ids from `history.list`
 behind a stored cursor that advances only when every id of the range is stored (a partial history read resumes from the
-last record). Each new mail is triaged by `mail.triage` (code floors → Paco's sender rules → one Jev request, `mail_urgency`
-and `mail_kind`): a ping is one card (`mail_card`, with an Open link and a Wrong urgency tap; silent in the
-`HOUGE_MAIL_QUIET` window and for a thread follow-up; more than 6 pings in 60 min fold into one hourly card), anything else
-waits in `/inbox`. Jev down → the mail pings, the card says `(Jev unavailable)`.
+last record). Each new mail is triaged by `mail.triage`: code floors first (Houge's own address, already read, Paco's `never`/`always` sender rules, the first-run backfill), otherwise the mail is stored at once in `/inbox` as `judge_pending` and the mail judge (`src/mail/judge-seat.ts`, seat `mail_judge`, `HOUGE_MAIL_JUDGE_CHAIN`, one tool-less one-shot per mail) reads Paco's active memory facts (core first), his last 20 taps (address and tap only) and the redacted mail with its body excerpt, and answers `{notify, reason}`. A notify is one card (`mail_card`: `📧 <sender> · <reason>`, an Open link and a Not needed tap; silent in the `HOUGE_MAIL_QUIET` window and for a thread follow-up; more than 6 cards in 60 min fold into one hourly card), anything else waits in `/inbox`. A failed judge never cards and never files a mail away: the item stays listed as not checked and is retried each tick (up to 10 due items; 5, 10, 20, 40, 60 min, then hourly), and becomes `judge_failed` after 24 h.
 `/mail on` refuses unless `HOUGE_PACO_GMAIL_ADDRESS` holds a valid address, and clears a paused auth error; `/mail off`
 stops the poller, invalidates Paco's cached access token and makes `account: "paco"` reads refuse at `turn.preflight`
 with `Paco's mail is off (/mail on to allow)`; `/mail status` shows the switches, the last successful poll, the last 24 h
-in counts (items, pings), folded this hour, unseen in `/inbox`, and the Jev state over the last hour (`ok`, `degraded` with
-the fail and answered counts, or `fused` when the ADR 0019 cap has latched). Gmail errors: a 401 or
+in counts (items, pings), folded this hour, unseen in `/inbox`, and the judge's backlog (`judge: N waiting · M not checked (24h)`). Gmail errors: a 401 or
 `invalid_grant` pauses the poller (cursor kept, no retry until `/mail on` or a restart — a daemon boot with the env switch on clears the stored pause once; while paused, no `mail_poll_failing` is added) and opens one `mail_auth_lost`
 page (in the daily reminder); a 403 is a Gmail rate limit, treated as temporary like a 5xx — backoff 1, 2, 4 … 30 min;
-no successful poll for 2 h while on opens `mail_poll_failing` (poller and sweep share one `mailStale` predicate); a
-Jev outage on mail pages through the Jev incidents plus the sweep's `mail_jev_failing`. Retention, two clocks (`src/mail/retention.ts`): a mail
-item's text (redacted sender name, subject, snippet) and its `mail_card` outbox copy are cleared `HOUGE_MAIL_TEXT_DAYS`
+no successful poll for 2 h while on opens `mail_poll_failing` (poller and sweep share one `mailStale` predicate); a failing judge pages `mail_judge_failing` (a judge outage — mail on, at least one failed judge attempt and no success in the last 60 min, and some mail pending over 60 min; the poller and the sweep share one predicate; once per fault; the next successful judge resolves it; daemon downtime and `/mail off` never page). Retention, two clocks (`src/mail/retention.ts`): a mail
+item's text (redacted sender name, subject, snippet, the judge's reason line) and its `mail_card` outbox copy are cleared `HOUGE_MAIL_TEXT_DAYS`
 after the mail's `received_at`; an `/inbox` reply row (key prefix `mail:inbox:`) is stripped `HOUGE_MAIL_TEXT_DAYS` after
 the reply's own `created_at`, so a subject shown in `/inbox` on day 29 persists in that reply row until the reply itself
 is 30 days old. `houge mail purge --yes` does all of the sweep now, for every item, and clears the known-sender cache. Logs, `/status`,
-decision rows and the live gate (`scripts/live-gate-mail-triage.mjs`) carry ids, counts and codes only.
+decision rows and the live gate (`scripts/live-gate-mail-judge.mjs`) carry ids, counts and codes only.
 
 ## Deterministic timezone tool (`to_local_time`, loop tool)
 
@@ -805,7 +800,7 @@ one-shots; the panel no longer spawns `codex`.
 ## Introspection — the invariant sweep (slice A, ADR 0024)
 
 A deterministic, zero-LLM sweep on the daemon signal path: reads Houge's own flight recorder
-(schedules, runs, outbox, heartbeat, LLM attempts), checks seven invariants (plus the Jev rate kinds `jev_skip_rate`, also per decision entry, and `lane_fallthrough_rate`, and the mail kinds `mail_poll_failing` and `mail_jev_failing`, below), and records violations as
+(schedules, runs, outbox, heartbeat, LLM attempts), checks seven invariants (plus the Jev rate kinds `jev_skip_rate`, also per decision entry, and `lane_fallthrough_rate`, and the mail kinds `mail_poll_failing` and `mail_judge_failing`, below), and records violations as
 **incidents** with an open→resolve lifecycle. Pure SQL reads plus incident bookkeeping — no LLM,
 no capability, no run creation, so it can never act on what it finds.
 
@@ -1103,9 +1098,7 @@ sweep adds two rate kinds:
   switch-on time when no poll ever succeeded — is older than 2 h. The poller's own tick opens it the same way (one `mailStale`
   predicate, `src/mail/poller.ts`); the sweep is the backstop for a poller that silently stopped ticking, so detection is
   within one sweep interval. It reads the poll timestamp, never mail cards. The next successful poll resolves it.
-- `mail_jev_failing` (subject `paco`; pages): at least 5 `mail.triage` decisions with rung `fail` and none with rung
-  `system_one` in 24 h — a Jev timeout storm opens no per-call Jev incident and `jev_skip_rate` reads the front door's point
-  only. Every mail still pings meanwhile. One answered mail decision resolves it.
+- `mail_judge_failing` (subject `paco`; pages): a judge outage: both mail switches on and no auth pause, at least one failed `mail.triage` judge attempt and no successful one in the last 60 min, and some item `judge_pending` for more than 60 min (`src/mail/judge-health.ts`, shared by the poller and the sweep). Paged once per fault; the next successful judge resolves it. Daemon downtime and `/mail off` never page (no failed attempt recorded).
 
 Jev is excluded from `llm_leg_failing`; its failures surface as these instead. `LlmErrorKind` gains `rate_limited`,
 `overloaded`, `malformed_question`. The cascade's `llm_attempt` rows use `role` `cascade` and count toward

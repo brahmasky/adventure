@@ -138,7 +138,7 @@ the live DB.
 
 ## 4. What Paco signs
 
-**Mail text goes to Anthropic (Opus) and Moonshot (Kimi)**, and later to Google (agy): the first 2,000 characters of each
+**Mail text goes to Anthropic (Opus, directly and via `google-antigravity`) and Moonshot (Kimi)**, by the default chain (ruling R1): the first 2,000 characters of each
 new unread mail's body, redacted. Today Jev (TypeSafe) receives sender, subject and snippet, and the planner already
 sends mail to Opus and Kimi when you ask about mail in chat. This is what you asked for ("can you, or agy, or kimi…").
 
