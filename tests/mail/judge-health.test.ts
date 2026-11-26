@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { mailJudgeFailing, pageJudgeFailing, resolveJudgeFailing } from "../../src/mail/judge-health.js";
 import { RunStore, type MailItemInsert } from "../../src/run/run-store.js";
@@ -15,6 +16,7 @@ const attempt = (s: RunStore, rung: "model" | "fail", min: number) => s.insertDe
   armed_mode: "on", latency_ms: 1, created_at: at(min).toISOString() });
 const ENV = { HOUGE_TELEGRAM_CHAT_ID: "555", HOUGE_MAIL_ENABLED: "1" } as NodeJS.ProcessEnv;
 const on = (s: RunStore) => { s.setMailState({ enabled: true, enabled_at: at(-600).toISOString() }); return s; };
+const pages = (s: RunStore) => ((s as unknown as { db: DatabaseSync }).db.prepare("SELECT COUNT(*) AS n FROM notification_outbox").get() as { n: number }).n;
 const open = (s: RunStore) => s.listOpenIncidents().map((i) => [i.kind, i.subject]);
 
 describe("mailJudgeFailing (R2)", () => {
@@ -26,6 +28,14 @@ describe("mailJudgeFailing (R2)", () => {
     expect(mailJudgeFailing(s, ENV, at(61))).toBe(1);
     attempt(s, "model", 62);
     expect(mailJudgeFailing(s, ENV, at(63))).toBeNull(); // a success in the window: recovering, the backlog drains without a page
+    s.close();
+  });
+  it("a success older than the window does not mask a fresh failure (the no-success window is real)", () => {
+    const s = on(RunStore.openInMemory());
+    s.insertMailItem(pending(1, 0));
+    attempt(s, "model", 10); // 120 min before `now`: outside the 60 min window
+    attempt(s, "fail", 100);
+    expect(mailJudgeFailing(s, ENV, at(130))).toBe(1);
     s.close();
   });
   it("silence is not an outage: no failed attempt in the window (daemon down) never pages", () => {
@@ -55,6 +65,7 @@ describe("mailJudgeFailing (R2)", () => {
     attempt(s, "fail", 4);
     expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(4), windowMs: 2 * 60_000 })).toBe(false);
     expect(open(s)).toEqual([["mail_judge_failing", "paco"]]);
+    expect(pages(s)).toBe(1); // one page per fault, not per trigger
     expect(resolveJudgeFailing(s, at(5))).toBe(1);
     expect(open(s)).toEqual([]);
     s.close();

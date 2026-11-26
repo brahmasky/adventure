@@ -389,13 +389,16 @@ function alertViolation(input: InvariantSweepInput, v: InvariantViolation, incid
   return "sent";
 }
 
+/** Kinds the sweep may open but never resolves: R2 — only a successful judge ends a judge outage (resolveJudgeFailing), a quiet window (backoff) does not. */
+const OPEN_ONLY_KINDS: ReadonlySet<string> = new Set(["mail_judge_failing"]);
+
 /** Resolve the sweep's own open kinds that were not seen this round; a page kind's fix is told in chat once it was open an hour (a log kind's is written by resolveIncident). */
 function resolveStale(input: InvariantSweepInput, seen: ReadonlySet<string>): number {
   let resolved = 0;
   for (const open of input.store.listOpenIncidents()) {
     // Only the sweep's own kinds: an incident opened elsewhere (omp_unavailable, …) is never
     // re-detected here, so "not seen this sweep" says nothing about it being over.
-    if (seen.has(open.fingerprint) || !SWEEP_KINDS.has(open.kind)) continue;
+    if (seen.has(open.fingerprint) || !SWEEP_KINDS.has(open.kind) || OPEN_ONLY_KINDS.has(open.kind)) continue;
     if (!input.store.resolveIncident(open.incident_id, input.now)) continue;
     const open_minutes = Math.floor((Date.parse(input.now) - Date.parse(open.first_seen_at)) / 60000);
     if (input.chat_id && routeOf(open.kind) === "page" && open_minutes * 60000 >= INCIDENT_RESOLVE_NOTIFY_MIN_MS) {

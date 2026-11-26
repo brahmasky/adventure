@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { GoogleApiDeps } from "../../src/capabilities/google-api.js";
 import type { GoogleAuthClient } from "../../src/capabilities/google-auth.js";
@@ -77,17 +78,35 @@ describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5, ruling R2)", (
     expect(kinds(store)).toEqual([]);
     store.close();
   });
-  it("never with mail off, and Jev-era fail rows never count; the sweep opens and resolves it", () => {
+  it("the sweep never resolves it: an open incident stays open, silently, while no failure is in the window (backoff); only a judge success resolves it", () => {
+    const store = RunStore.openInMemory();
+    on(store, { last_ok_at: ago(1) });
+    pendingItem(store, 120);
+    judged(store, "fail", 5);
+    expect(runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" }).opened).toBe(1);
+    const later = new Date(Date.parse(NOW) + 90 * 60_000).toISOString(); // the failure is 95 min old: the predicate is false
+    store.setMailState({ last_ok_at: later });
+    const r = runInvariantSweep({ store, now: later, env: ENV, chat_id: "555" });
+    expect(r.resolved).toBe(0);
+    expect(store.listOpenIncidents().map((i) => i.kind)).toEqual(["mail_judge_failing"]);
+    const resolvedMsgs = ((store as unknown as { db: DatabaseSync }).db.prepare("SELECT COUNT(*) AS n FROM notification_outbox WHERE idempotency_key LIKE 'incident_resolved:%'").get() as { n: number }).n;
+    expect(resolvedMsgs).toBe(0);
+    store.close();
+  });
+  it("never with mail off, and Jev-era fail rows never count; the sweep opens it on a judge failure", () => {
     const store = RunStore.openInMemory();
     pendingItem(store, 90);
     judged(store, "fail", 2);
     expect(kinds(store)).toEqual([]); // the stored switch is off
     on(store, { last_ok_at: ago(1) });
-    for (let i = 0; i < 5; i++) decide(store, "fail"); // entry_version 1: the retired mail_jev_failing condition is gone
     expect(runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" }).opened).toBe(1);
-    judged(store, "model", 1);
-    const later = new Date(Date.parse(NOW) + 10 * 60_000).toISOString();
-    expect(runInvariantSweep({ store, now: later, env: ENV, chat_id: "555" }).resolved).toBe(1);
     store.close();
+    const v1 = RunStore.openInMemory();
+    on(v1, { last_ok_at: ago(1) });
+    pendingItem(v1, 90);
+    for (let i = 0; i < 5; i++) decide(v1, "fail"); // entry_version 1 rows only: no v2 failure in the window
+    expect(kinds(v1)).toEqual([]);
+    expect(runInvariantSweep({ store: v1, now: NOW, env: ENV, chat_id: "555" }).opened).toBe(0);
+    v1.close();
   });
 });
