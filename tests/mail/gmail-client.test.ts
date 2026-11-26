@@ -12,7 +12,7 @@ function setup(responder: (u: URL) => Response) {
     const u = new URL(String(i));
     expect(init?.method ?? "GET").toBe("GET");
     expect(u.pathname.startsWith("/gmail/v1/users/me/")).toBe(true);
-    expect(["full", "raw"]).not.toContain(u.searchParams.get("format"));
+    expect(u.searchParams.get("format")).not.toBe("raw");
     urls.push(u);
     return responder(u);
   }) as typeof fetch;

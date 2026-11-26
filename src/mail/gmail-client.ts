@@ -1,6 +1,8 @@
 import { googleApiGetJson, type GoogleApiDeps, type GoogleApiQuery } from "../capabilities/google-api.js";
 import type { GoogleAuthClient } from "../capabilities/google-auth.js";
+import { decodeMessageBody } from "../capabilities/gmail-read.js";
 import { ADDRESS_RE, type GmailMetadata } from "./envelope.js";
+import { MAIL_BODY_EXCERPT_CHARS } from "./judge.js";
 
 export type GmailErr = { ok: false; kind: "auth" | "not_found" | "unavailable"; status?: number };
 type Ref = { id: string; threadId: string };
@@ -100,4 +102,20 @@ export async function sentTo(address: string, deps: GoogleApiDeps, auth: GoogleA
   if (!r.ok) return classify(r);
   const msgs = rec(r.json)?.messages;
   return { ok: true, found: Array.isArray(msgs) && msgs.length > 0 };
+}
+
+/**
+ * Spec 2026-11-25 §3.3: the start of one message's body for the mail judge, best effort — the one `format=full` read on the mail path
+ * (ADR 0034 2.6 as amended). Decoded by gmail-read's decodeMessageBody (text/plain first, else tag-stripped html), cut at 2,000
+ * characters, held in memory for the call only. An HTTP error, a body over the response cap, no text part or a throw is null.
+ */
+export async function getBodyExcerpt(id: string, deps: GoogleApiDeps, auth: GoogleAuthClient, cap = MAIL_BODY_EXCERPT_CHARS): Promise<string | null> {
+  try {
+    const r = await googleApiGetJson(`${BASE}/messages/${id}`, [["format", "full"]], deps, auth);
+    if (!r.ok) return null;
+    const text = decodeMessageBody(rec(r.json)?.payload).trim();
+    return text.length > 0 ? text.slice(0, cap) : null;
+  } catch {
+    return null;
+  }
 }
