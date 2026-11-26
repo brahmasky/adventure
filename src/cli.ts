@@ -623,8 +623,8 @@ if (command === "run") {
 } else if (command === "mail") {
   // SP2 mail triage (spec 2026-11-09 §3.1, §4): `auth` runs Paco's one-time consent (browser, operator-side); `purge --yes` clears every mail text now.
   const sub = rest[0];
-  if ((sub !== "auth" && sub !== "purge") || (sub === "purge" && !rest.includes("--yes"))) {
-    console.error("Usage: houge mail auth | houge mail purge --yes");
+  if ((sub !== "auth" && sub !== "purge" && sub !== "seed-prefs") || (sub === "purge" && !rest.includes("--yes"))) {
+    console.error("Usage: houge mail auth | houge mail purge --yes | houge mail seed-prefs");
     process.exit(1);
   }
   if (readTombstone()) {
@@ -635,6 +635,23 @@ if (command === "run") {
     const { spawnSync } = await import("node:child_process");
     const script = fileURLToPath(new URL("../scripts/gmail-auth.mjs", import.meta.url));
     process.exit(spawnSync(process.execPath, [script, "--account", "paco"], { stdio: "inherit" }).status ?? 1);
+  }
+  if (sub === "seed-prefs") {
+    // Spec 2026-11-25 §3.4: run once at deploy; idempotent; each fact is announced on /changes with its /forget_memory undo.
+    const chat = process.env.HOUGE_TELEGRAM_CHAT_ID?.trim();
+    if (!chat) { console.error("mail seed-prefs: HOUGE_TELEGRAM_CHAT_ID is not set"); process.exit(1); }
+    const { seedMailPreferences } = await import("./mail/prefs.js");
+    const prefsStore = RunStore.open("houge.sqlite", storeOptions);
+    try {
+      const r = seedMailPreferences(prefsStore, chat, new Date());
+      console.log(`mail seed-prefs: ${r.saved.length} saved (fact ids ${r.saved.join(", ") || "none"}), ${r.already} already seeded`);
+    } catch (error) {
+      console.error(`mail seed-prefs failed: ${errorCode(error)}`);
+      process.exitCode = 1;
+    } finally {
+      prefsStore.close();
+    }
+    process.exit(process.exitCode ?? 0);
   }
   const { purgeMail } = await import("./mail/retention.js");
   const store = RunStore.open("houge.sqlite", storeOptions);

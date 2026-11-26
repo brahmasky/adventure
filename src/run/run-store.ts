@@ -7617,6 +7617,11 @@ export class RunStore {
     return { status: "logged", change_id };
   }
 
+  /** True when a change-log line with this key exists (a one-time seed checks it before writing anything). */
+  hasChangeLogKey(idempotency_key: string): boolean {
+    return this.db.prepare(`SELECT 1 AS x FROM change_log WHERE idempotency_key = ?`).get(idempotency_key) !== undefined;
+  }
+
   listChangeLog(sinceIso: string, limit: number): ChangeLogRow[] {
     return this.db.prepare(`SELECT change_id, topic, text, created_at FROM change_log WHERE created_at >= ? ORDER BY created_at DESC, change_id DESC LIMIT ?`)
       .all<ChangeLogRow>(sinceIso, limit);
