@@ -4,7 +4,7 @@
 
 **Goal:** Replace the Jev rung of `mail.triage` with a model judge (one sandboxed, tool-less one-shot per mail on a new `mail_judge` seat) that reads Paco's memory, his last taps and the start of the mail body, and decides card-now or `/inbox`; code keeps the floors, storage, retries, delivery and pages.
 
-**Architecture:** The poller stores a mail at once (floors decide it, or it is stored `inbox`/`judge_pending`), then `judgeStored` builds the prompt in code, runs `mail.triage` (floors, then a `model` rung that calls the `mail_judge` seat) and updates the row plus its card in one transaction. A failed judge leaves the row pending with a backoff; each tick re-judges up to 10 due items; after 24 h the item is `judge_failed`; `mail_judge_failing` pages when an item waits over 60 min and the newest attempt failed. Jev leaves the mail path entirely.
+**Architecture:** The poller stores every new mail at once without a model call (floors decide it, or it is stored `inbox`/`judge_pending`), so the cursor always advances; then, in the same tick and inside the tick deadline, `judgeStored` claims each pending item (attempts + 1, next try set, before any model call), builds the prompt in code, runs `mail.triage` (floors, then a `model` rung that calls the `mail_judge` seat) and updates the row plus its card in one transaction. A failed judge leaves the row pending on its backoff; each tick judges this tick's new mail, then up to 10 due retries; after 24 h the item is `judge_failed`; `mail_judge_failing` pages only on a judge outage (R2). Jev leaves the mail path entirely.
 
 **Tech Stack:** Node 22 + TypeScript (ESM), `node:sqlite`, vitest, omp one-shot (`spawnOneShot`), zero runtime dependencies.
 
@@ -21,9 +21,9 @@ Every task's requirements include these. Values are copied from the spec; do not
 - Memory: active `episodic_facts` (`status = 'active'`), **core facts first**.
 - One call per mail; no other mail's text in the call.
 - Retries: each poll tick re-judges **up to 10 due pending items, oldest first**; per-item backoff **5, 10, 20, 40, 60 min, then hourly**; after **24 h** the item becomes `judge_failed`.
-- Incident `mail_judge_failing`: when any item has been pending **more than 60 min**; one page per fault; resolved by the next successful judge; it replaces `mail_jev_failing` in the sweep.
+- Incident `mail_judge_failing` (spec §3.5 as ruled, R2): a judge **outage**. Opens only when mail is enabled by both switches and not auth-paused, at least one judge attempt failed in the last **60 min**, no judge call succeeded in the last 60 min, and the oldest pending item is more than 60 min old. One page per fault (never re-paged while open); resolved by the next successful judge; it replaces `mail_jev_failing` in the sweep.
 - Reason codes added to `mail_items.reason_code`: `already_read`, `judge_pending`, `judge_notify`, `judge_skip`, `judge_failed`; the `jev_*` codes stay for old rows. New nullable columns: `judge_reason`, `judge_attempts`, `judge_next_at`.
-- Seat: `LlmCallRole` `mail_judge`, `seatChain` case, `OmpConfig.mailJudge`, env **`HOUGE_MAIL_JUDGE_CHAIN`** (documented in `docs/reference/configuration.md`), default = the planner's models **Opus → Kimi** (see Conflict C1: the planner's `google-antigravity` leg is filtered out).
+- Seat: `LlmCallRole` `mail_judge`, `seatChain` case, `OmpConfig.mailJudge`, env **`HOUGE_MAIL_JUDGE_CHAIN`** (documented in `docs/reference/configuration.md`), default = the live planner chain **exactly** (Opus, the `google-antigravity` Opus leg, Kimi; R1). The chain's deadline is the per-leg timeout × the leg count plus slack, never a fixed figure.
 - `OneShotInput.accept?: (answer: string) => boolean`; a failing leg is audited `invalid_output` and the chain walks on under one `deadlineAt` and the daemon's abort signal.
 - Code floors in order, no model call: Houge's own address → `/inbox` (`own_output`); **already read** (`labelIds` lacks `UNREAD`) → `/inbox` (`already_read`); sender rule `never` → `/inbox`; `always` → card; backfill (first-run 24 h) → `/inbox`.
 - Card: `📧 <sender> · <reason from the judge>` / `<subject>` / `[Open] [Not needed]`; Open link built by code; stored label stays `wrong_urgency`. `/inbox` items keep "Should have pinged"; `judge_pending` / `judge_failed` items show "not checked".
@@ -36,14 +36,26 @@ Every task's requirements include these. Values are copied from the spec; do not
 
 ## Spec-vs-code conflicts found while planning (and how this plan resolves them)
 
-- **C1 — default chain egress.** `STATIC_ROLE_LISTS.default` (the planner chain) is `anthropic/claude-opus-5-5:medium, google-antigravity/claude-opus-5-5:medium, kimi-code/k3:low`. Spec §4 has Paco sign mail egress to Anthropic and Moonshot now and Google later. The default `mailJudge` chain is therefore the planner chain **without its `google-antigravity` legs** (Opus → Kimi). Widening it is Tier C; the agy merge adds Gemini.
-- **C2 — env seat chains were retired.** ADR 0028/0032 retired the per-seat `HOUGE_OMP_*` chains ("each seat names a role"). The spec reintroduces one env chain (`HOUGE_MAIL_JUDGE_CHAIN`). This plan implements it as an *override only* (unset = derived from the live Default role, so `/models` and tier adoption still reach it), with providers restricted to `ALLOWED_PROVIDERS` and a malformed value ignored with one warning (never a throw: `resolveOmpConfig` is called everywhere). Task 9 drafts an ADR 0032 amendment for Paco's signature, since spec §4 does not list one.
+- **C1 — default chain egress (ruled R1).** `STATIC_ROLE_LISTS.default` (the planner chain) is `anthropic/claude-opus-5-5:medium, google-antigravity/claude-opus-5-5:medium, kimi-code/k3:low`; in resolved mode each tier adds its previous head, so the chain can reach 6 legs. Ruling R1: the default `mailJudge` chain follows the live planner chain exactly, `google-antigravity` leg included (Paco accepted Google in the chain). The seat caps the chain at `MAIL_JUDGE_MAX_LEGS = 6` and sizes its deadline as legs × `MAIL_JUDGE_LEG_MS` + slack; the model rung's runner bound is sized for the cap.
+- **C2 — env seat chains were retired.** ADR 0028/0032 retired the per-seat `HOUGE_OMP_*` chains ("each seat names a role"). The spec reintroduces one env chain (`HOUGE_MAIL_JUDGE_CHAIN`). This plan implements it as an *override only* (unset = the live Default role's chain, so `/models` and tier adoption still reach it), with providers restricted to `ALLOWED_PROVIDERS` and a malformed value ignored with one warning (never a throw: `resolveOmpConfig` is called everywhere). Task 9 drafts an ADR 0032 amendment, listed for Paco's signature at merge (R8).
 - **C3 — `routedPerItem` and the 2.5 arm.** The predicate requires `defaultVerdict === fail ===` the card lane. The spec moves `fail` to the inbox lane. Task 7 rewrites the predicate (fail = default = the reversible `inbox` lane, the other verdict the `card` lane) and flips the mutant in both tests.
 - **C4 — store-first vs ADR 0034 3.2/3.4.** Those rules say "a mail is never stored without its decision row". Store-first falsifies that. Resolution: a pending row carries `decision_id` null until its first judge attempt; each attempt (answer or failure) flushes one decision row strictly in the transaction that updates the item; the item's `decision_id` is the latest. Task 7 amends 3.2/3.4 and the entry-table row in the same commit.
 - **C5 — `decision_fallback` double page.** A failed model rung would count toward `decision_fallback` (record.ts) while `mail_judge_failing` also pages. Task 7 adds `mail.triage` to a "failures paged elsewhere" set (any rung), and takes it out of `JEV_PAGED_ELSEWHERE` (no Jev rung left).
 - **C6 — fold keyed on store time.** `countMailPingsSince` / `threadPingedSince` key on `mail_items.created_at`, so a backlog judged late after an outage would escape the fold and flood cards. Task 2 keys both on the item's decision row's `created_at` — the moment it was routed, stamped from the caller's clock by `recordStrict` (the outbox's own `created_at` is wall clock and a chat intent takes no `now`, so keying on it would break every injected-clock test) — falling back to the item's `created_at`. No schema change.
 - **C7 — incident text.** `INCIDENT_ROUTE` text is static per kind; "I couldn't check N mails" cannot interpolate N. The page says "I couldn't check some of your new mail for over an hour; it is listed in /inbox as not checked." and the count rides in `detail.pending`.
-- **C8 — sweep cadence.** The sweep runs every 12 h by default, so the poller opens `mail_judge_failing` itself through the one predicate the sweep also uses (the `mailStale` pattern). The predicate requires the *newest* judge attempt to have failed, so a recovering judge that is draining its backlog never re-pages (one page per fault). Residual named: a single mail that every leg always answers invalidly can re-page at each of its hourly retries (after the 10-minute flap damping) when other mails are judged in between, until it becomes `judge_failed` at 24 h.
+- **C8 — what pages (ruled R2).** `mail_judge_failing` means a judge outage. One predicate (`mailJudgeFailing`, the `mailStale` pattern), shared by the poller (it pages at once; the sweep runs every 12 h) and the sweep: both mail switches on and no auth pause; at least one `fail`-rung `mail.triage` attempt (entry version ≥ 2) in the last 60 min; no `model`-rung success in the last 60 min; some `judge_pending` item stored more than 60 min ago. The open incident is the throttle (never re-paged while open); the next successful judge resolves it. Daemon downtime and `/mail off` never page (no recorded failed attempt in the window). Residual accepted by the ruling: a lone poison mail on a quiet inbox may page once.
+
+## Orchestrator rulings applied in rev 2 (2026-11-26, after the senior review)
+
+- **R1** default chain = the live planner chain exactly, deadline sized per leg count (C1; Tasks 3, 4, 7).
+- **R2** `mail_judge_failing` = a judge outage, four conditions (C8; Tasks 2, 6, 7, 9, 10).
+- **R3** no fourth `deps.audit.record(` in `omp.ts`: `invalid_output` goes through the existing error record (Task 3; `tests/llm/audit-coverage.test.ts:42` pins three).
+- **R4** claim before judging: `judge_attempts` and `judge_next_at` are bumped in their own write before the model call, so a throw in settle or defer cannot hot-loop an item; it moves to `judge_failed` at 24 h regardless (Tasks 2, 7).
+- **R5** the tick deadline: the poller stores every new id without a model call (the cursor always advances), then judges inside the deadline; what the deadline cuts stays `judge_pending` and due, for the next tick (Task 7). This is R5 taken one step further on purpose: a judge call inside `processIds` would hold a worker for up to 6 legs × 60 s during an outage and stall the cursor anyway.
+- **R6** seed the four preference facts before the kickstart (Task 11).
+- **R7** before carding a retried item (an item whose first attempt already ran), one metadata fetch re-checks `UNREAD`; read → settled `judge_skip` with the reason line "already read", no card (Task 7).
+- **R8** the ADR 0032 and ADR 0031 amendments are listed in the final docs task as "for Paco's signature at merge"; they do not block (Tasks 9, 11).
+- Review suggestions also taken: the prompt carries the current time; labels pass the broker redactor; the `model-probe.ts` edit is dropped; the dropped `mail-quiet` branch is deleted in Task 11 after Paco confirms; ADR anchors are named by sentence (they wrap across lines).
 - **C10 — bare URLs in the reason line.** `inert()` strips markdown (`[]()*_\`~`) and the judge redactor masks codes and link tokens, but a bare `https://…` host stays as text, exactly as it does in a mail subject today; Telegram may auto-link it. The spec's "inert" is met as the subject line meets it; the 2.6 test pins that no button carries any link but the code-built Open URL. Named here for the reviewers, not changed.
 - **C9 — migration count.** `tests/run/run-store-approvals.test.ts` pins 43 migrations; this slice makes it 44 (pattern: d86cd2df). If google-via-agy merges first with its own migration, the count is rebased at merge.
 
@@ -62,7 +74,7 @@ Every task's requirements include these. Values are copied from the spec; do not
 | `src/mail/judge-health.ts` (create) | `mailJudgeFailing` predicate, page and resolve |
 | `src/mail/write.ts` (create) | shared write helpers moved out of `triage.ts` (queued decide, route, flush, card, fold, refused, write-failed) |
 | `src/mail/triage.ts` (rewrite) | `TriageDeps`, `triageOne`: floors path, or store pending then judge |
-| `src/mail/judge-run.ts` (create) | `judgeStored`, `retryDueJudges` |
+| `src/mail/judge-run.ts` (create) | `judgeStored` (claim, judge, settle or defer), `judgePass` / `retryDueJudges` |
 | `src/mail/poller.ts` (modify) | judge deps, body fetch, retry pass |
 | `src/mail/card.ts`, `src/mail/inbox.ts`, `src/gateway/mail-commands.ts` (modify) | reason line, "Not needed", "not checked", judge status line, tap copy |
 | `src/mail/prefs.ts` (create), `src/cli.ts` (modify) | `houge mail seed-prefs` |
@@ -337,10 +349,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: Task 1 types and columns.
 - Produces (all on `RunStore`):
   - `settleMailJudge(u: { item_id: string; lane: MailLane; reason_code: MailReason; judge_reason: string | null; thread_followup: boolean; decision_id: string | null }): boolean` — only from `judge_pending`; clears `judge_next_at`.
-  - `deferMailJudge(u: { item_id: string; reason_code: "judge_pending" | "judge_failed"; judge_attempts: number; judge_next_at: string | null; decision_id: string | null }): boolean` — only from `judge_pending`.
+  - `claimMailJudge(u: { item_id: string; reason_code: "judge_pending" | "judge_failed"; judge_attempts: number; judge_next_at: string | null }): boolean` — R4: the attempt is counted and the next try set in their own write, **before** the model call; only from `judge_pending`.
+  - `noteMailJudgeDecision(item_id: string, decision_id: string | null): boolean` — a failed attempt's decision row onto a still-pending item.
   - `dueMailJudgeItems(nowIso: string, limit: number): MailItemRow[]` — pending, `judge_next_at` null or ≤ now, oldest `received_at` first.
   - `countMailJudgeOverdue(cutoffIso: string): number` — pending with `created_at < cutoff`.
-  - `lastMailJudgeRung(): "model" | "fail" | null` — newest `mail.triage` row with `entry_version >= 2` and rung in (`model`, `fail`).
+  - `lastMailJudgeSuccessAt(): string | null` — the newest `mail.triage` row with `entry_version >= 2` and rung `model`.
+  - `countMailJudgeFails(sinceIso: string): number` — `mail.triage` rows with `entry_version >= 2`, rung `fail`, `created_at >= since` (R2: an outage needs a recorded failed attempt).
   - `mailJudgeCounts(sinceIso: string): { pending: number; failed: number }` — `pending` over all time, `failed` with `created_at >= since`.
   - `recentMailTaps(limit: number): MailTap[]` with `export interface MailTap { from_address: string; label: "wrong_urgency" | "should_have_pinged" }`.
   - `mailJudgeFacts(chat_id: string): string[]` — active facts, core first, then oldest first.
@@ -355,7 +369,7 @@ Create `tests/run/mail-judge-store.test.ts`:
 import { describe, expect, it } from "vitest";
 import { RunStore, type MailItemInsert } from "../../src/run/run-store.js";
 
-// Spec 2026-11-25 §3.5/§3.7: the judge's store seams. Each guards a behaviour: settle and defer only move a pending row (two ticks never
+// Spec 2026-11-25 §3.5/§3.7: the judge's store seams. Each guards a behaviour: settle and claim only move a pending row (two ticks never
 // double-settle), the due list is oldest first and bounded, the overdue count and last-rung read drive the one page, taps carry an
 // address and a label only, facts come core first, and the fold counts a ping by the time it was routed (a late-judged backlog folds).
 const T = "2026-11-26T02:00:00.000Z";
@@ -369,7 +383,7 @@ const decision = (s: RunStore, rung: "model" | "fail" | "rule" | "system_one", m
   entry_id: "mail.triage", entry_version, run_id: null, tool_call_id: null, stage: "inbound", rung, verdict: "inbox", p: null, p_index: null, reask: null, p_first: null,
   reason_code: null, fallback_reason: null, fallback_rung: null, armed_mode: "on", latency_ms: 1, created_at: at(min) } as never);
 
-describe("settle and defer move a pending row only", () => {
+describe("settle and claim move a pending row only", () => {
   it("settle writes lane, reason, judge_reason and clears next_at; a second settle is refused", () => {
     const s = RunStore.openInMemory();
     s.insertMailItem(item(1));
@@ -379,14 +393,17 @@ describe("settle and defer move a pending row only", () => {
     expect(s.getMailItem("mi_1")?.reason_code).toBe("judge_notify");
     s.close();
   });
-  it("defer bumps attempts and next_at, or marks judge_failed; refused once settled", () => {
+  it("claim bumps attempts and next_at before the call (or marks judge_failed); a failed attempt's row is noted; refused once settled", () => {
     const s = RunStore.openInMemory();
     s.insertMailItem(item(1));
-    expect(s.deferMailJudge({ item_id: "mi_1", reason_code: "judge_pending", judge_attempts: 1, judge_next_at: at(6), decision_id: "dec_1" })).toBe(true);
-    expect(s.getMailItem("mi_1")).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1, judge_next_at: at(6), decision_id: "dec_1", lane: "inbox" });
-    expect(s.deferMailJudge({ item_id: "mi_1", reason_code: "judge_failed", judge_attempts: 2, judge_next_at: null, decision_id: "dec_2" })).toBe(true);
+    expect(s.claimMailJudge({ item_id: "mi_1", reason_code: "judge_pending", judge_attempts: 1, judge_next_at: at(6) })).toBe(true);
+    expect(s.getMailItem("mi_1")).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1, judge_next_at: at(6), lane: "inbox" });
+    expect(s.noteMailJudgeDecision("mi_1", "dec_1")).toBe(true);
+    expect(s.getMailItem("mi_1")?.decision_id).toBe("dec_1");
+    expect(s.claimMailJudge({ item_id: "mi_1", reason_code: "judge_failed", judge_attempts: 2, judge_next_at: null })).toBe(true);
     expect(s.getMailItem("mi_1")).toMatchObject({ reason_code: "judge_failed", judge_attempts: 2, judge_next_at: null });
-    expect(s.deferMailJudge({ item_id: "mi_1", reason_code: "judge_pending", judge_attempts: 3, judge_next_at: at(9), decision_id: null })).toBe(false);
+    expect(s.claimMailJudge({ item_id: "mi_1", reason_code: "judge_pending", judge_attempts: 3, judge_next_at: at(9) })).toBe(false);
+    expect(s.noteMailJudgeDecision("mi_1", "dec_2")).toBe(false);
     s.close();
   });
 });
@@ -411,16 +428,20 @@ describe("the retry queue and the page's inputs", () => {
     expect(s.mailJudgeCounts(at(0))).toEqual({ pending: 2, failed: 1 });
     s.close();
   });
-  it("lastMailJudgeRung reads the newest v2 model/fail row; rule rows and Jev-era rows do not count", () => {
+  it("lastMailJudgeSuccessAt and countMailJudgeFails read v2 rows only; rule rows and Jev-era rows never count", () => {
     const s = RunStore.openInMemory();
-    expect(s.lastMailJudgeRung()).toBeNull();
+    expect(s.lastMailJudgeSuccessAt()).toBeNull();
     decision(s, "fail", 1, 1);
-    expect(s.lastMailJudgeRung()).toBeNull();
+    decision(s, "model", 1, 1);
+    expect(s.countMailJudgeFails(at(0))).toBe(0);
+    expect(s.lastMailJudgeSuccessAt()).toBeNull();
     decision(s, "fail", 2);
     decision(s, "rule", 3);
-    expect(s.lastMailJudgeRung()).toBe("fail");
+    expect(s.countMailJudgeFails(at(0))).toBe(1);
+    expect(s.countMailJudgeFails(at(3))).toBe(0);
     decision(s, "model", 4);
-    expect(s.lastMailJudgeRung()).toBe("model");
+    decision(s, "model", 2);
+    expect(s.lastMailJudgeSuccessAt()).toBe(at(4));
     s.close();
   });
 });
@@ -518,9 +539,15 @@ Add after `insertMailLabel`:
       WHERE item_id = ? AND reason_code = 'judge_pending'`).run(u.lane, u.reason_code, u.judge_reason, u.thread_followup ? 1 : 0, u.decision_id, u.item_id).changes === 1;
   }
 
-  deferMailJudge(u: { item_id: string; reason_code: "judge_pending" | "judge_failed"; judge_attempts: number; judge_next_at: string | null; decision_id: string | null }): boolean {
-    return this.db.prepare(`UPDATE mail_items SET reason_code = ?, judge_attempts = ?, judge_next_at = ?, decision_id = COALESCE(?, decision_id)
-      WHERE item_id = ? AND reason_code = 'judge_pending'`).run(u.reason_code, u.judge_attempts, u.judge_next_at, u.decision_id, u.item_id).changes === 1;
+  /** R4: count the attempt and set the next try in their own write, before the model call, so no later throw can leave the item due now. */
+  claimMailJudge(u: { item_id: string; reason_code: "judge_pending" | "judge_failed"; judge_attempts: number; judge_next_at: string | null }): boolean {
+    return this.db.prepare(`UPDATE mail_items SET reason_code = ?, judge_attempts = ?, judge_next_at = ? WHERE item_id = ? AND reason_code = 'judge_pending'`)
+      .run(u.reason_code, u.judge_attempts, u.judge_next_at, u.item_id).changes === 1;
+  }
+
+  noteMailJudgeDecision(item_id: string, decision_id: string | null): boolean {
+    return this.db.prepare(`UPDATE mail_items SET decision_id = COALESCE(?, decision_id) WHERE item_id = ? AND reason_code = 'judge_pending'`)
+      .run(decision_id, item_id).changes === 1;
   }
 
   dueMailJudgeItems(nowIso: string, limit: number): MailItemRow[] {
@@ -532,10 +559,16 @@ Add after `insertMailLabel`:
     return this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_pending' AND created_at < ?`).get<{ n: number }>(cutoffIso)?.n ?? 0;
   }
 
-  /** The newest judge attempt's rung (entry version 2 on: Jev-era `fail` rows never count). */
-  lastMailJudgeRung(): "model" | "fail" | null {
-    return this.db.prepare(`SELECT rung FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung IN ('model', 'fail')
-      ORDER BY created_at DESC, rowid DESC LIMIT 1`).get<{ rung: "model" | "fail" }>()?.rung ?? null;
+  /** The newest successful judge (entry version 2 on: Jev-era rows never count). */
+  lastMailJudgeSuccessAt(): string | null {
+    return this.db.prepare(`SELECT MAX(created_at) AS t FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung = 'model'`)
+      .get<{ t: string | null }>()?.t ?? null;
+  }
+
+  /** Failed judge attempts since the cutoff (entry version 2 on): R2 pages only an outage that recorded a failure. */
+  countMailJudgeFails(sinceIso: string): number {
+    return this.db.prepare(`SELECT COUNT(*) AS n FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung = 'fail' AND created_at >= ?`)
+      .get<{ n: number }>(sinceIso)?.n ?? 0;
   }
 
   mailJudgeCounts(sinceIso: string): { pending: number; failed: number } {
@@ -582,7 +615,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/run/run-store.ts:71-110` (`LlmCallRole` gains `mail_judge`)
 - Modify: `src/omp/omp-config.ts` (`OmpConfig.mailJudge`, `resolveMailJudgeChain`)
 - Modify: `src/llm/registry.ts` (`seatChain` case)
-- Modify: `src/llm/audit.ts:25-31` (`invalid_output`), `src/omp/model-probe.ts:20-21` (`KINDS`)
+- Modify: `src/llm/audit.ts:25-31` (`invalid_output`) — the probe's kind list is not touched (probes pass no `accept`)
 - Modify: `src/llm/providers/omp.ts` (`OneShotInput.accept`, the leg loop)
 - Modify: `docs/reference/configuration.md` (one row after `HOUGE_MAIL_TEXT_DAYS`, line 333)
 - Test: `tests/omp/omp-config-mail-judge.test.ts` (create), `tests/llm/providers/omp-accept.test.ts` (create)
@@ -608,23 +641,24 @@ import { resolveMailJudgeChain, resolveOmpConfig } from "../../src/omp/omp-confi
 import { formatModelString, parseModelChain } from "../../src/omp/model-string.js";
 import { staticRoleChains } from "../../src/omp/model-roles.js";
 
-// Spec 2026-11-25 §3.2 and §4: mail text goes to Anthropic and Moonshot now, Google later. The default is the planner's models
-// without the google-antigravity leg (plan C1); HOUGE_MAIL_JUDGE_CHAIN overrides it; a bad value never throws (plan C2).
+// Spec 2026-11-25 §3.2 and ruling R1: the default is the live planner chain exactly (its google-antigravity Opus leg included: Paco
+// accepted Google in the chain); HOUGE_MAIL_JUDGE_CHAIN overrides it; a bad value never throws (plan C2).
 const PLANNER = parseModelChain("anthropic/claude-opus-5-5:medium,google-antigravity/claude-opus-5-5:medium,kimi-code/k3:low");
 const fmt = (c: readonly { provider: string; model: string; effort?: string }[]) => c.map((m) => formatModelString(m as never));
 
 describe("the mail_judge seat chain", () => {
-  it("defaults to the planner chain without google-antigravity legs: Opus then Kimi", () => {
-    expect(fmt(resolveMailJudgeChain({}, PLANNER))).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
-    expect(fmt(resolveOmpConfig({}, staticRoleChains()).mailJudge)).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
+  it("defaults to the planner chain exactly, google-antigravity leg included (R1)", () => {
+    const all = ["anthropic/claude-opus-5-5:medium", "google-antigravity/claude-opus-5-5:medium", "kimi-code/k3:low"];
+    expect(fmt(resolveMailJudgeChain({}, PLANNER))).toEqual(all);
+    expect(fmt(resolveOmpConfig({}, staticRoleChains()).mailJudge)).toEqual(fmt(staticRoleChains().planner));
   });
   it("HOUGE_MAIL_JUDGE_CHAIN overrides it when every leg parses and is an allowed provider", () => {
     expect(fmt(resolveMailJudgeChain({ HOUGE_MAIL_JUDGE_CHAIN: "kimi-code/k3:low, anthropic/claude-opus-5-5" }, PLANNER))).toEqual(["kimi-code/k3:low", "anthropic/claude-opus-5-5"]);
   });
   it("a malformed value or a provider outside the allow-list is ignored with one warning, never a throw", () => {
     const warn = vi.fn();
-    expect(fmt(resolveMailJudgeChain({ HOUGE_MAIL_JUDGE_CHAIN: "not a model" }, PLANNER, warn))).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
-    expect(fmt(resolveMailJudgeChain({ HOUGE_MAIL_JUDGE_CHAIN: "openrouter/some-model" }, PLANNER, warn))).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
+    expect(fmt(resolveMailJudgeChain({ HOUGE_MAIL_JUDGE_CHAIN: "not a model" }, PLANNER, warn))).toEqual(fmt(PLANNER));
+    expect(fmt(resolveMailJudgeChain({ HOUGE_MAIL_JUDGE_CHAIN: "openrouter/some-model" }, PLANNER, warn))).toEqual(fmt(PLANNER));
     expect(warn).toHaveBeenCalledTimes(2);
     expect(String(warn.mock.calls[0]![0])).toContain("HOUGE_MAIL_JUDGE_CHAIN");
   });
@@ -715,21 +749,21 @@ Expected: FAIL (`resolveMailJudgeChain` not exported; `accept` ignored so the fi
   | "mail_judge";
 ```
 
-`src/llm/audit.ts` `LlmErrorKind`: append ` | "invalid_output"` after `"malformed_question"` with the comment `// A leg answered, but its answer failed the caller's accept check (spec 2026-11-25 §3.2): the chain walks on.` Add `"invalid_output"` to the `KINDS` set in `src/omp/model-probe.ts:20-21`.
+`src/llm/audit.ts` `LlmErrorKind`: append ` | "invalid_output"` after `"malformed_question"` with the comment `// A leg answered, but its answer failed the caller's accept check (spec 2026-11-25 §3.2): the chain walks on.`
 
-`src/omp/omp-config.ts`: add `mailJudge: ModelString[];` to `OmpConfig` (after `growReview`), the import `import { parseModelChain, type ModelString } from "./model-string.js";` and `import { ALLOWED_PROVIDERS, staticRoleChains, type RoleChains } from "./model-roles.js";`, and:
+`src/omp/omp-config.ts`: add `mailJudge: ModelString[];` to `OmpConfig` (after `growReview`), the import `import { parseModelChain, type ModelString } from "./model-string.js";` and `import { ALLOWED_PROVIDERS, staticRoleChains, type RoleChains } from "./model-roles.js";` (extend the existing `model-roles.js` import), and:
 
 ```ts
 const ALLOWED: ReadonlySet<string> = new Set(ALLOWED_PROVIDERS);
 const warnedMailJudge = new Set<string>();
 
 /**
- * The mail judge's chain (spec 2026-11-25 §3.2; plan C1, C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`, every
- * provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs the planner chain without its google-antigravity
- * legs (Opus → Kimi: Paco signed Anthropic and Moonshot; Google joins with the agy merge). Never throws: resolveOmpConfig runs everywhere.
+ * The mail judge's chain (spec 2026-11-25 §3.2; ruling R1; plan C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`,
+ * every provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs the live planner chain exactly (Paco
+ * accepted Google in it). Never throws: resolveOmpConfig runs everywhere.
  */
 export function resolveMailJudgeChain(env: NodeJS.ProcessEnv, planner: readonly ModelString[], warn: (line: string) => void = console.warn): ModelString[] {
-  const fallback = planner.filter((m) => m.provider !== "google-antigravity");
+  const fallback = [...planner];
   const raw = env.HOUGE_MAIL_JUDGE_CHAIN?.trim();
   if (!raw) return fallback;
   try {
@@ -762,37 +796,50 @@ function accepted(input: OneShotInput, answer: string): boolean {
 }
 ```
 
-and in `spawnOneShot`'s loop replace the success branch head:
+and in `spawnOneShot`'s loop (R3: no new `deps.audit.record(` call — `tests/llm/audit-coverage.test.ts:42` pins exactly three; an invalid answer goes through the existing error record) change three lines:
 
 ```ts
-    const failure = legFailure(o);
-    if (failure === null && o.summary && !accepted(input, o.summary.text)) {
-      deps.audit.record({ ...base, outcome: "error", model: o.summary.model ?? m.model, error_kind: "invalid_output" });
-      errors.push(`${formatModelString(m)}: invalid_output`);
-      continue; // the leg answered: the next leg may still give a valid verdict (never a reason to stop the chain)
-    }
-    if (failure === null && o.summary) {
+/** The failure text an unaccepted answer stands for; classified as `invalid_output` below, never by classifyOmpError. */
+const INVALID_OUTPUT = "invalid_output";
 ```
 
-(the rest of the branch unchanged).
+(module scope, next to `accepted`), then in the loop:
+
+```ts
+    const failure = legFailure(o) ?? (o.summary && !accepted(input, o.summary.text) ? INVALID_OUTPUT : null);
+```
+
+replaces `const failure = legFailure(o);` (the `if (failure === null && o.summary) { …ok… }` branch below it is unchanged and now only takes accepted answers);
+
+```ts
+    const kind: LlmErrorKind = o.timedOut ? "timeout" : failure === INVALID_OUTPUT ? "invalid_output" : classifyOmpError(failure ?? "");
+```
+
+replaces `const kind = o.timedOut ? "timeout" : classifyOmpError(failure ?? "");` (import `type LlmErrorKind` from `../audit.js`); the existing `deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: kind })` records it; and
+
+```ts
+    if (kind !== "invalid_output" && !RETRYABLE_ERROR_KINDS.has(kind)) break; // an invalid answer walks on: a later leg may still give a valid verdict
+```
+
+replaces `if (!RETRYABLE_ERROR_KINDS.has(kind)) break;`. `isGatewayFailure("invalid_output", cfg)` is false, so the gateway hook is untouched.
 
 `docs/reference/configuration.md`, after the `HOUGE_MAIL_TEXT_DAYS` row (line 333):
 
 ```markdown
-| `HOUGE_MAIL_JUDGE_CHAIN` | planner chain without `google-antigravity` (Opus, then Kimi) | The mail judge's one-shot chain (spec 2026-11-25 §3.2), comma-separated `provider/model[:effort]`; every provider must be in the omp allow-list. Malformed or out-of-list → ignored with one warning, the default runs. Unset follows the Default role, so `/models` reaches it. Widening it widens where mail text goes (Tier C). |
+| `HOUGE_MAIL_JUDGE_CHAIN` | the planner chain (Default role: Opus, Opus via `google-antigravity`, Kimi) | The mail judge's one-shot chain (spec 2026-11-25 §3.2), comma-separated `provider/model[:effort]`; every provider must be in the omp allow-list. Malformed or out-of-list → ignored with one warning, the default runs. Unset follows the Default role, so `/models` reaches it. Every leg receives mail text; changing providers changes where it goes (Tier C). |
 ```
 
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `npx vitest run tests/omp tests/llm tests/docs`
-Expected: PASS (the docs parity test finds `HOUGE_MAIL_JUDGE_CHAIN` documented).
+Expected: PASS, including `tests/llm/audit-coverage.test.ts` (still three `deps.audit.record(` sites) and the docs parity test (`HOUGE_MAIL_JUDGE_CHAIN` documented).
 
 - [ ] **Step 5: Typecheck and commit**
 
 Run: `npm run typecheck`
 
 ```bash
-git add src/run/run-store.ts src/omp/omp-config.ts src/llm/registry.ts src/llm/audit.ts src/omp/model-probe.ts src/llm/providers/omp.ts docs/reference/configuration.md tests/omp/omp-config-mail-judge.test.ts tests/llm/providers/omp-accept.test.ts
+git add src/run/run-store.ts src/omp/omp-config.ts src/llm/registry.ts src/llm/audit.ts src/llm/providers/omp.ts docs/reference/configuration.md tests/omp/omp-config-mail-judge.test.ts tests/llm/providers/omp-accept.test.ts
 git commit -m "feat(llm): mail_judge seat and per-leg accept check
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -810,11 +857,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `MailTap` (Task 2), `MailItemState`, `redactMailText` (`src/mail/envelope.ts`), `decodeMessageBody` (`src/capabilities/gmail-read.ts`), `googleApiGetJson`.
 - Produces (`src/mail/judge.ts`):
-  - constants `MAIL_BODY_EXCERPT_CHARS = 2_000`, `MAIL_JUDGE_REASON_MAX = 120`, `MAIL_JUDGE_TAPS = 20`, `MAIL_JUDGE_RETRY_PER_TICK = 10`, `MAIL_JUDGE_BACKOFF_MIN: readonly number[] = [5, 10, 20, 40, 60]`, `MAIL_JUDGE_GIVE_UP_MS = 24 * 60 * 60_000`, `MAIL_JUDGE_OVERDUE_MS = 60 * 60_000`, `MAIL_JUDGE_LEG_MS = 60_000`, `MAIL_JUDGE_DEADLINE_MS = 150_000`, `MAIL_JUDGE_IN_FLIGHT = 3`, `MAIL_JUDGE_FACTS_CHARS = 12_000`
+  - constants `MAIL_BODY_EXCERPT_CHARS = 2_000`, `MAIL_JUDGE_REASON_MAX = 120`, `MAIL_JUDGE_TAPS = 20`, `MAIL_JUDGE_RETRY_PER_TICK = 10`, `MAIL_JUDGE_BACKOFF_MIN: readonly number[] = [5, 10, 20, 40, 60]`, `MAIL_JUDGE_GIVE_UP_MS = 24 * 60 * 60_000`, `MAIL_JUDGE_OVERDUE_MS = 60 * 60_000`, `MAIL_JUDGE_LEG_MS = 60_000`, `MAIL_JUDGE_MAX_LEGS = 6`, `MAIL_JUDGE_DEADLINE_SLACK_MS = 10_000`, `MAIL_JUDGE_MAX_DEADLINE_MS = MAIL_JUDGE_MAX_LEGS * MAIL_JUDGE_LEG_MS + MAIL_JUDGE_DEADLINE_SLACK_MS` (370 s), `MAIL_JUDGE_IN_FLIGHT = 3`, `MAIL_JUDGE_FACTS_CHARS = 12_000`
+  - `mailJudgeDeadlineMs(legs: number): number` — R1: `min(legs, MAIL_JUDGE_MAX_LEGS) × MAIL_JUDGE_LEG_MS + MAIL_JUDGE_DEADLINE_SLACK_MS`
   - `export interface JudgePolicy { backoffMin: readonly number[]; giveUpMs: number; overdueMs: number }` and `DEFAULT_JUDGE_POLICY: JudgePolicy`
   - `export type MailJudge = (prompt: string, signal?: AbortSignal) => Promise<{ ok: true; answer: string } | { ok: false; aborted: boolean }>`
   - `export interface JudgeVerdict { notify: boolean; reason: string }`
-  - `export interface JudgePromptInput { item: MailItemState; body: string | null; facts: readonly string[]; taps: readonly MailTap[]; brokerRedact: (s: string) => string }`
+  - `export interface JudgePromptInput { item: MailItemState; body: string | null; facts: readonly string[]; taps: readonly MailTap[]; brokerRedact: (s: string) => string; now: Date }` (the prompt states the current time so "time-bound" can be judged; review suggestion)
   - `buildJudgePrompt(i: JudgePromptInput): string`, `parseJudgeVerdict(answer: string): JudgeVerdict | null`, `isJudgeVerdict(answer: string): boolean`, `judgeBackoffMs(attempts: number, backoffMin?: readonly number[]): number`
 - Produces (`src/mail/gmail-client.ts`): `getBodyExcerpt(id: string, deps: GoogleApiDeps, auth: GoogleAuthClient, cap?: number): Promise<string | null>`
 
@@ -825,7 +873,7 @@ Create `tests/mail/judge.test.ts`:
 ```ts
 import { describe, expect, it } from "vitest";
 import {
-  buildJudgePrompt, isJudgeVerdict, judgeBackoffMs, MAIL_BODY_EXCERPT_CHARS, MAIL_JUDGE_FACTS_CHARS, parseJudgeVerdict, type JudgePromptInput
+  buildJudgePrompt, isJudgeVerdict, judgeBackoffMs, MAIL_BODY_EXCERPT_CHARS, MAIL_JUDGE_FACTS_CHARS, MAIL_JUDGE_LEG_MS, mailJudgeDeadlineMs, parseJudgeVerdict, type JudgePromptInput
 } from "../../src/mail/judge.js";
 import type { MailItemState } from "../../src/mail/envelope.js";
 
@@ -835,7 +883,8 @@ const ITEM: MailItemState = { item_id: "mi_1", gmail_message_id: "g1", thread_id
   known_sender: false, subject: "Your statement is ready", snippet: "Amount due soon", labels: ["INBOX", "UNREAD"], important: true,
   received_at: "2026-11-26T01:00:00.000Z", thread_pinged_6h: false, backfill: false };
 const input = (o: Partial<JudgePromptInput> = {}): JudgePromptInput => ({ item: ITEM, body: "Statement balance $120.00, due 3 Dec.", facts: ["core pref", "trip to Tokyo"],
-  taps: [{ from_address: "news@example.com", label: "wrong_urgency" }, { from_address: "dentist@example.com", label: "should_have_pinged" }], brokerRedact: (s) => s, ...o });
+  taps: [{ from_address: "news@example.com", label: "wrong_urgency" }, { from_address: "dentist@example.com", label: "should_have_pinged" }], brokerRedact: (s) => s,
+  now: new Date("2026-11-26T02:00:00.000Z"), ...o });
 
 describe("parseJudgeVerdict", () => {
   it("accepts exactly {notify, reason}, bare or in one json fence", () => {
@@ -849,6 +898,14 @@ describe("parseJudgeVerdict", () => {
     expect(parseJudgeVerdict(JSON.stringify({ notify: true, reason: "x".repeat(120) }))).not.toBeNull();
     expect(parseJudgeVerdict(JSON.stringify({ notify: true, reason: "💳".repeat(120) }))).not.toBeNull(); // counted in characters, not UTF-16 units
     expect(isJudgeVerdict("prose")).toBe(false);
+  });
+});
+
+describe("mailJudgeDeadlineMs (R1: sized for the chain's legs)", () => {
+  it("legs × 60 s + 10 s slack, capped at six legs", () => {
+    expect(mailJudgeDeadlineMs(3)).toBe(3 * MAIL_JUDGE_LEG_MS + 10_000);
+    expect(mailJudgeDeadlineMs(9)).toBe(6 * MAIL_JUDGE_LEG_MS + 10_000);
+    expect(mailJudgeDeadlineMs(0)).toBe(MAIL_JUDGE_LEG_MS + 10_000);
   });
 });
 
@@ -869,6 +926,7 @@ describe("buildJudgePrompt", () => {
     expect(p).toContain("From: Example Billing <billing@example.com>");
     expect(p).toContain("Subject: Your statement is ready");
     expect(p).toContain("Labels: INBOX, UNREAD");
+    expect(p).toContain("Now: 2026-11-26T02:00:00.000Z");
     expect(p).toContain("Statement balance $120.00, due 3 Dec.");
     expect(p).not.toContain("Snippet:"); // the body is there: the snippet is not needed
   });
@@ -967,9 +1025,14 @@ export const MAIL_JUDGE_RETRY_PER_TICK = 10;
 export const MAIL_JUDGE_BACKOFF_MIN: readonly number[] = [5, 10, 20, 40, 60];
 export const MAIL_JUDGE_GIVE_UP_MS = 24 * 60 * 60_000;
 export const MAIL_JUDGE_OVERDUE_MS = 60 * 60_000;
-/** One leg's wall clock, and the whole chain's: two legs fit, and the runner's rung timer sits above the chain's (entry). */
+/** One leg's wall clock; the chain's deadline is sized for its legs (R1), and the runner's rung timer sits above the largest one (entry). */
 export const MAIL_JUDGE_LEG_MS = 60_000;
-export const MAIL_JUDGE_DEADLINE_MS = 150_000;
+/** The seat runs at most this many legs (resolved mode can list adopted + previous heads per tier). */
+export const MAIL_JUDGE_MAX_LEGS = 6;
+export const MAIL_JUDGE_DEADLINE_SLACK_MS = 10_000;
+export const MAIL_JUDGE_MAX_DEADLINE_MS = MAIL_JUDGE_MAX_LEGS * MAIL_JUDGE_LEG_MS + MAIL_JUDGE_DEADLINE_SLACK_MS;
+/** R1: the chain's deadline is per-leg timeout × leg count (capped) plus slack, never a fixed figure. */
+export const mailJudgeDeadlineMs = (legs: number): number => Math.min(Math.max(1, legs), MAIL_JUDGE_MAX_LEGS) * MAIL_JUDGE_LEG_MS + MAIL_JUDGE_DEADLINE_SLACK_MS;
 export const MAIL_JUDGE_IN_FLIGHT = 3;
 /** Facts in the prompt stop at this many characters; core facts come first, so Paco's preferences never fall off. */
 export const MAIL_JUDGE_FACTS_CHARS = 12_000;
@@ -979,7 +1042,7 @@ export const DEFAULT_JUDGE_POLICY: JudgePolicy = { backoffMin: MAIL_JUDGE_BACKOF
 /** The seat: one call, the chain walked inside; `aborted` only when the daemon's stop cut it (not an attempt). Never throws. */
 export type MailJudge = (prompt: string, signal?: AbortSignal) => Promise<{ ok: true; answer: string } | { ok: false; aborted: boolean }>;
 export interface JudgeVerdict { notify: boolean; reason: string }
-export interface JudgePromptInput { item: MailItemState; body: string | null; facts: readonly string[]; taps: readonly MailTap[]; brokerRedact: (s: string) => string }
+export interface JudgePromptInput { item: MailItemState; body: string | null; facts: readonly string[]; taps: readonly MailTap[]; brokerRedact: (s: string) => string; now: Date }
 
 /** The wait after the n-th failed attempt: 5, 10, 20, 40, 60 min, then the last step (hourly). */
 export function judgeBackoffMs(attempts: number, backoffMin: readonly number[] = MAIL_JUDGE_BACKOFF_MIN): number {
@@ -1040,8 +1103,9 @@ const tapLines = (taps: readonly MailTap[]): string[] => (taps.length === 0 ? ["
 function mailLines(i: JudgePromptInput): string[] {
   const it = i.item;
   const body = i.body === null ? null : redactMailText(i.body, MAIL_BODY_EXCERPT_CHARS, i.brokerRedact);
-  const lines = [`From: ${it.from_name ?? "(no name)"} <${it.from_address}>`, `Received: ${it.received_at}`, `Labels: ${it.labels.join(", ") || "(none)"}`,
-    `Subject: ${it.subject ?? "(no subject)"}`];
+  const labels = it.labels.map(i.brokerRedact).join(", ") || "(none)";
+  const lines = [`Now: ${i.now.toISOString()} (Paco is in Sydney)`, `From: ${it.from_name ?? "(no name)"} <${it.from_address}>`, `Received: ${it.received_at}`,
+    `Labels: ${labels}`, `Subject: ${it.subject ?? "(no subject)"}`];
   if (body !== null) lines.push(`Body (first ${MAIL_BODY_EXCERPT_CHARS.toLocaleString("en-US")} characters):`, body);
   else lines.push(`Snippet: ${it.snippet ?? "(none)"}`, "Body: unavailable (judge from the subject and snippet)");
   return lines.map(unfence);
@@ -1267,11 +1331,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `tests/mail/judge-health.test.ts` (create)
 
 **Interfaces:**
-- Consumes: `RunStore.lastMailJudgeRung`, `countMailJudgeOverdue`, `mailJudgeCounts` (Task 2); `MAIL_JUDGE_OVERDUE_MS` (Task 4).
+- Consumes: `RunStore.lastMailJudgeSuccessAt`, `countMailJudgeFails`, `countMailJudgeOverdue`, `mailJudgeCounts` (Task 2); `MAIL_JUDGE_OVERDUE_MS` (Task 4); `resolveMailEnabled` (`src/mail/flag.ts`).
 - Produces (`src/mail/judge-health.ts`):
   - `export const MAIL_JUDGE_FAILING = "mail_judge_failing"`
-  - `mailJudgeFailing(store: RunStore, now: Date, overdueMs?: number): number | null` — the one predicate the poller and the sweep share.
-  - `pageJudgeFailing(store: RunStore, x: { chatId: string | null; env: NodeJS.ProcessEnv; now: Date; overdueMs?: number }): boolean`
+  - `mailJudgeFailing(store: RunStore, env: NodeJS.ProcessEnv, now: Date, windowMs?: number): number | null` — the one predicate (ruling R2) the poller and the sweep share; `windowMs` (default 60 min) is all three windows.
+  - `pageJudgeFailing(store: RunStore, x: { chatId: string | null; env: NodeJS.ProcessEnv; now: Date; windowMs?: number }): boolean`
   - `resolveJudgeFailing(store: RunStore, now: Date): number`
 - Produces: incident kind `mail_judge_failing` in `INCIDENT_ROUTE` and `SWEEP_INCIDENT_KINDS`; `mail_jev_failing` gone from both.
 
@@ -1284,8 +1348,9 @@ import { describe, expect, it } from "vitest";
 import { mailJudgeFailing, pageJudgeFailing, resolveJudgeFailing } from "../../src/mail/judge-health.js";
 import { RunStore, type MailItemInsert } from "../../src/run/run-store.js";
 
-// Spec 2026-11-25 §3.5: a failed judge is loud. Some item pending more than 60 min while the newest attempt failed pages once (the open
-// incident is the throttle); the next successful judge resolves it; a judge draining its backlog after recovery never re-pages.
+// Spec 2026-11-25 §3.5 as ruled (R2): mail_judge_failing is a judge OUTAGE. It needs mail on (both switches, no auth pause), a failed
+// attempt in the last 60 min, no success in the last 60 min, and a pending item older than 60 min. Downtime or /mail off never pages
+// (no recorded failure); the open incident is the throttle; the next success resolves it.
 const T = "2026-11-26T02:00:00.000Z";
 const at = (min: number) => new Date(Date.parse(T) + min * 60_000);
 const pending = (n: number, createdMin: number): MailItemInsert => ({ item_id: `mi_${n}`, gmail_message_id: `g${n}`, gmail_thread_id: `t${n}`, from_address: "a@example.com",
@@ -1294,26 +1359,47 @@ const pending = (n: number, createdMin: number): MailItemInsert => ({ item_id: `
 const attempt = (s: RunStore, rung: "model" | "fail", min: number) => s.insertDecision({ entry_id: "mail.triage", entry_version: 2, run_id: null, tool_call_id: null,
   stage: "inbound", rung, verdict: "inbox", p: null, reason_code: null, fallback_reason: rung === "fail" ? "outage" : null, fallback_rung: rung === "fail" ? "model" : null,
   armed_mode: "on", latency_ms: 1, created_at: at(min).toISOString() });
-const ENV = { HOUGE_TELEGRAM_CHAT_ID: "555" } as NodeJS.ProcessEnv;
+const ENV = { HOUGE_TELEGRAM_CHAT_ID: "555", HOUGE_MAIL_ENABLED: "1" } as NodeJS.ProcessEnv;
+const on = (s: RunStore) => { s.setMailState({ enabled: true, enabled_at: at(-600).toISOString() }); return s; };
 const open = (s: RunStore) => s.listOpenIncidents().map((i) => [i.kind, i.subject]);
 
-describe("mailJudgeFailing", () => {
-  it("null until an item has waited over 60 min; then the overdue count, while the newest attempt failed", () => {
-    const s = RunStore.openInMemory();
+describe("mailJudgeFailing (R2)", () => {
+  it("all four conditions: an item over 60 min old, a failure in the window, no success in the window, mail on", () => {
+    const s = on(RunStore.openInMemory());
     s.insertMailItem(pending(1, 0));
-    attempt(s, "fail", 5);
-    expect(mailJudgeFailing(s, at(60))).toBeNull();
-    expect(mailJudgeFailing(s, at(61))).toBe(1);
+    attempt(s, "fail", 50);
+    expect(mailJudgeFailing(s, ENV, at(60))).toBeNull(); // the item is exactly 60 min old, not more
+    expect(mailJudgeFailing(s, ENV, at(61))).toBe(1);
     attempt(s, "model", 62);
-    expect(mailJudgeFailing(s, at(63))).toBeNull(); // recovering: the backlog drains without a page
+    expect(mailJudgeFailing(s, ENV, at(63))).toBeNull(); // a success in the window: recovering, the backlog drains without a page
     s.close();
   });
-  it("pages once, resolves on success, and a shorter window is a parameter (the live gate's)", () => {
-    const s = RunStore.openInMemory();
+  it("silence is not an outage: no failed attempt in the window (daemon down) never pages", () => {
+    const s = on(RunStore.openInMemory());
     s.insertMailItem(pending(1, 0));
     attempt(s, "fail", 1);
-    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(3), overdueMs: 2 * 60_000 })).toBe(true);
-    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(4), overdueMs: 2 * 60_000 })).toBe(false);
+    expect(mailJudgeFailing(s, ENV, at(200))).toBeNull(); // the only failure is 199 min old
+    s.close();
+  });
+  it("mail off (either switch) or an auth pause never pages", () => {
+    const s = on(RunStore.openInMemory());
+    s.insertMailItem(pending(1, 0));
+    attempt(s, "fail", 70);
+    expect(mailJudgeFailing(s, ENV, at(75))).toBe(1);
+    expect(mailJudgeFailing(s, { HOUGE_MAIL_ENABLED: "0" } as NodeJS.ProcessEnv, at(75))).toBeNull();
+    s.setMailState({ last_error_code: "auth" });
+    expect(mailJudgeFailing(s, ENV, at(75))).toBeNull();
+    s.setMailState({ last_error_code: null, enabled: false });
+    expect(mailJudgeFailing(s, ENV, at(75))).toBeNull();
+    s.close();
+  });
+  it("pages once (never again while open), resolves on success; the window is a parameter (the live gate's)", () => {
+    const s = on(RunStore.openInMemory());
+    s.insertMailItem(pending(1, 0));
+    attempt(s, "fail", 2);
+    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(3), windowMs: 2 * 60_000 })).toBe(true);
+    attempt(s, "fail", 4);
+    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(4), windowMs: 2 * 60_000 })).toBe(false);
     expect(open(s)).toEqual([["mail_judge_failing", "paco"]]);
     expect(resolveJudgeFailing(s, at(5))).toBe(1);
     expect(open(s)).toEqual([]);
@@ -1325,14 +1411,15 @@ describe("mailJudgeFailing", () => {
 Replace the `describe("mail_jev_failing in the sweep", …)` block in `tests/run/mail-sweep.test.ts` (and its header comment's mention) with:
 
 ```ts
-describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5)", () => {
+describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5, ruling R2)", () => {
   const pendingItem = (store: RunStore, min: number) => store.insertMailItem({ item_id: `mi_${min}`, gmail_message_id: `g${min}`, gmail_thread_id: `t${min}`,
     from_address: "a@example.com", from_name: null, known_sender: false, labels: ["INBOX", "UNREAD"], important: false, received_at: ago(min), subject: null,
     snippet: null, lane: "inbox", kind: null, reason_code: "judge_pending", thread_followup: false, decision_id: null, notification_id: null, created_at: ago(min) });
   const judged = (store: RunStore, rung: "fail" | "model", min: number) => store.insertDecision({ entry_id: "mail.triage", entry_version: 2, run_id: null, tool_call_id: null,
     stage: "inbound", rung, verdict: "inbox", p: null, reason_code: null, fallback_reason: null, fallback_rung: null, armed_mode: "on", latency_ms: 1, created_at: ago(min) });
-  it("an item pending over 60 min with a failed newest attempt is one violation; none once the newest attempt answered", () => {
+  it("mail on, an item pending over 60 min, a failure and no success in 60 min: one violation; a success clears it", () => {
     const store = RunStore.openInMemory();
+    on(store, { last_ok_at: ago(1) }); // a fresh poll: mail_poll_failing stays out of this test
     pendingItem(store, 61);
     judged(store, "fail", 5);
     expect(kinds(store)).toEqual(["mail_judge_failing"]);
@@ -1340,12 +1427,13 @@ describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5)", () => {
     expect(kinds(store)).toEqual([]);
     store.close();
   });
-  it("the sweep opens and resolves it; Jev-era fail rows never count", () => {
+  it("never with mail off, and Jev-era fail rows never count; the sweep opens and resolves it", () => {
     const store = RunStore.openInMemory();
-    for (let i = 0; i < 5; i++) decide(store, "fail");
-    expect(kinds(store)).toEqual([]); // entry_version 1: the retired mail_jev_failing condition is gone
     pendingItem(store, 90);
     judged(store, "fail", 2);
+    expect(kinds(store)).toEqual([]); // the stored switch is off
+    on(store, { last_ok_at: ago(1) });
+    for (let i = 0; i < 5; i++) decide(store, "fail"); // entry_version 1: the retired mail_jev_failing condition is gone
     expect(runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" }).opened).toBe(1);
     judged(store, "model", 1);
     const later = new Date(Date.parse(NOW) + 10 * 60_000).toISOString();
@@ -1369,28 +1457,36 @@ Create `src/mail/judge-health.ts`:
 ```ts
 import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert.js";
 import type { RunStore } from "../run/run-store.js";
+import { resolveMailEnabled } from "./flag.js";
 import { MAIL_JUDGE_OVERDUE_MS } from "./judge.js";
 
 /**
- * Spec 2026-11-25 §3.5: a failed judge is never a silent "nothing important". One predicate, shared by the poller (it pages at once) and
+ * Spec 2026-11-25 §3.5 as ruled (R2): `mail_judge_failing` is a judge OUTAGE. One predicate, shared by the poller (it pages at once) and
  * the invariant sweep (the backstop, every 12 h by default), like `mailStale`.
  */
 export const MAIL_JUDGE_FAILING = "mail_judge_failing";
 const KINDS: ReadonlySet<string> = new Set([MAIL_JUDGE_FAILING]);
 
 /**
- * The number of mails pending longer than `overdueMs`, when the newest judge attempt failed; null otherwise. The second half is what
- * keeps one fault one page: after a success, a judge draining its backlog never re-opens it (plan C8).
+ * The number of mails pending longer than `windowMs` when all four hold, else null: mail is on (both switches, no auth pause — that
+ * fault pages mail_auth_lost); a judge attempt failed within the window (so daemon downtime or /mail off, which record no failure, never
+ * page); no judge succeeded within the window (a recovering judge draining its backlog never re-opens it); and some item is older than
+ * the window. A lone poison mail on a quiet inbox may page once (accepted by the ruling).
  */
-export function mailJudgeFailing(store: RunStore, now: Date, overdueMs: number = MAIL_JUDGE_OVERDUE_MS): number | null {
-  if (store.lastMailJudgeRung() !== "fail") return null;
-  const n = store.countMailJudgeOverdue(new Date(now.getTime() - overdueMs).toISOString());
+export function mailJudgeFailing(store: RunStore, env: NodeJS.ProcessEnv, now: Date, windowMs: number = MAIL_JUDGE_OVERDUE_MS): number | null {
+  const st = store.mailState();
+  if (!st.enabled || !resolveMailEnabled(env) || st.last_error_code === "auth") return null;
+  const since = new Date(now.getTime() - windowMs).toISOString();
+  if (store.countMailJudgeFails(since) === 0) return null;
+  const ok = store.lastMailJudgeSuccessAt();
+  if (ok !== null && ok >= since) return null;
+  const n = store.countMailJudgeOverdue(since);
   return n > 0 ? n : null;
 }
 
-/** Opens (and pages) the incident when the predicate holds; false when it does not, or one is already open. */
-export function pageJudgeFailing(store: RunStore, x: { chatId: string | null; env: NodeJS.ProcessEnv; now: Date; overdueMs?: number }): boolean {
-  const n = mailJudgeFailing(store, x.now, x.overdueMs);
+/** Opens (and pages) the incident when the predicate holds; false when it does not, or one is already open (never re-paged while open). */
+export function pageJudgeFailing(store: RunStore, x: { chatId: string | null; env: NodeJS.ProcessEnv; now: Date; windowMs?: number }): boolean {
+  const n = mailJudgeFailing(store, x.env, x.now, x.windowMs);
   if (n === null) return false;
   return openAlertedIncident(store, { kind: "mail_judge_failing", subject: "paco", detail: { pending: n }, chat_id: x.chatId, env: x.env, now: x.now.toISOString() });
 }
@@ -1417,7 +1513,7 @@ export function resolveJudgeFailing(store: RunStore, now: Date): number {
 ```
 
 ```ts
-  const n = mailJudgeFailing(store, at);
+  const n = mailJudgeFailing(store, env, at);
   if (n !== null) out.push({ kind: "mail_judge_failing", subject: "paco", detail: { pending: n } });
   return out;
 ```
@@ -1485,12 +1581,13 @@ This is one concern that cannot be split into green commits: `tests/adr/0034-2.6
 - Consumes: Task 2 store methods; Task 3 `OneShotInput.accept`, `OmpConfig.mailJudge`, role `mail_judge`; Task 4 `src/mail/judge.ts` (all of it) and `getBodyExcerpt`; Task 6 `pageJudgeFailing`, `resolveJudgeFailing`.
 - Produces:
   - `ModelRung.role: "tiny" | "fast" | "mail_judge"`
-  - `src/decisions/entries/mail-triage.ts`: `MAIL_TRIAGE_ID`, `MailVerdict = "ping" | "inbox"`, `interface MailTriageState { item: MailItemState; rule: "always" | "never" | null }`, `type MailTriageDetail = { judge_reason: string | null }`, `MAIL_REASONS`, `MAIL_JUDGE_RUNG_MS = MAIL_JUDGE_DEADLINE_MS + 5_000`, `mailFloors(s)`, `judgeAnswer(answer: string): RungResult<MailVerdict, MailTriageDetail>`, `perItemRouting(s, verdict)`, `MAIL_TRIAGE` (version 2). Removed: `MAIL_UP_BAR_P`, `MAIL_DOWN_BAR`, `MAIL_TRIAGE_BAR`, `jevMailAnswer`.
+  - `src/decisions/entries/mail-triage.ts`: `MAIL_TRIAGE_ID`, `MailVerdict = "ping" | "inbox"`, `interface MailTriageState { item: MailItemState; rule: "always" | "never" | null }`, `type MailTriageDetail = { judge_reason: string | null }`, `MAIL_REASONS`, `MAIL_JUDGE_RUNG_MS = MAIL_JUDGE_MAX_DEADLINE_MS + 5_000`, `mailFloors(s)`, `judgeAnswer(answer: string): RungResult<MailVerdict, MailTriageDetail>`, `perItemRouting(s, verdict)`, `MAIL_TRIAGE` (version 2). Removed: `MAIL_UP_BAR_P`, `MAIL_DOWN_BAR`, `MAIL_TRIAGE_BAR`, `jevMailAnswer`.
   - `src/mail/write.ts`: `interface WriteDeps { store: RunStore; chatId: string; pacoAddress: string; env: NodeJS.ProcessEnv }`, `MAIL_FOLD_LIMIT = 6`, `THREAD_WINDOW_MS`, `ENTRY`, types `Decision`, `Queued`, `Routed`, `ago`, `DecisionFlushFailed`, `decideQueued(s, model?)`, `routeOf(store, s, r, now)`, `flush(store, queued, nowIso)`, `storedRow(store, item_id)`, `enqueueCard(d, row, now)`, `enqueueFold(d, now)`, `logRefused(store, item_id, nowIso)`, `writeFailed(d, item_id, e, nowIso): "decision" | "write"`.
   - `src/mail/triage.ts`: `interface TriageDeps extends WriteDeps { now: () => Date; brokerRedact: (s: string) => string; judge: MailJudge; fetchBody: (gmail_message_id: string) => Promise<string | null>; signal?: AbortSignal; policy?: Partial<JudgePolicy> }`, `TriageOutcome` (unchanged shape), `triageOne(d, m, x)`, re-export `MAIL_FOLD_LIMIT`, `DecisionFlushFailed`.
-  - `src/mail/judge-run.ts`: `judgeStored(d: TriageDeps, item_id: string): Promise<TriageOutcome>`, `retryDueJudges(d: TriageDeps, startedAt: Date, deadlineMs: number): Promise<number>`.
+  - `src/mail/judge-run.ts`: `judgeStored(d: TriageDeps, item_id: string): Promise<TriageOutcome>`; `judgePass(d: TriageDeps, startedAt: Date, deadlineMs: number, fresh?: number): Promise<{ judged: number; pinged: number }>` (the due items, oldest first, at most `MAIL_JUDGE_RETRY_PER_TICK + fresh`, so this tick's `fresh` new items never eat the 10 retries); `retryDueJudges(d, startedAt, deadlineMs): Promise<number>` (= `judgePass(…).judged` with no fresh items).
+  - `TriageDeps.stillUnread?: (gmail_message_id: string) => Promise<boolean | null>` (R7; `null` = unknown, the card goes out); `triageOne(d, m, x: { known_sender: boolean; backfill: boolean; judge?: boolean })` — `judge: false` stores a pending item without a model call (R5).
   - `src/mail/judge-seat.ts`: `createMailJudgeSeat(i: { store: RunStore; env: NodeJS.ProcessEnv; chains: () => RoleChains; deadlineMs?: number; versionCheck?: OneShotDeps["versionCheck"] }): MailJudge`.
-  - `src/mail/poller.ts`: `interface PollDeps extends Omit<TriageDeps, "fetchBody" | "signal"> { gmail: { deps: GoogleApiDeps; auth: GoogleAuthClient }; hasRefreshToken: boolean; signal: AbortSignal; deadlineMs?: number }`; `PollResult`'s ran-arm gains optional `rejudged?: number`.
+  - `src/mail/poller.ts`: `interface PollDeps extends Omit<TriageDeps, "fetchBody" | "signal" | "stillUnread"> { gmail: { deps: GoogleApiDeps; auth: GoogleAuthClient }; hasRefreshToken: boolean; signal: AbortSignal; deadlineMs?: number }`; `PollResult` unchanged (`pinged` now includes the cards the judge pass sent).
   - `src/mail/card.ts`: `mailCardPayload(i: { item: MailItemRow; pacoAddress: string; quiet: boolean }): NotificationPayload` (the `jevUnavailable` flag is gone).
   - `RunTelegramDaemonOptions.mailDeps?: { gmail?: GoogleApiDeps; auth?: GoogleAuthClient; judge?: MailJudge }` (`jevClient` gone).
 
@@ -1506,7 +1603,7 @@ import { ENTRY_IDS } from "../../src/decisions/entry-ids.js";
 import { entryById, entryProblems } from "../../src/decisions/registry.js";
 import type { AnyDecideResult, AnyEntry, DecisionRecorder } from "../../src/decisions/types.js";
 import { HOUGE_GMAIL_ADDRESS, type MailItemState } from "../../src/mail/envelope.js";
-import { MAIL_JUDGE_DEADLINE_MS } from "../../src/mail/judge.js";
+import { MAIL_JUDGE_MAX_DEADLINE_MS } from "../../src/mail/judge.js";
 
 // Spec 2026-11-25 §3.1–§3.2: code floors first (own address, already read, Paco's never/always rule, backfill) — facts or his explicit
 // rules, never an importance judgment — then the mail judge, a model rung. A judge failure is `fail` = the inbox lane, never a card.
@@ -1526,7 +1623,7 @@ describe("the mail.triage entry (version 2)", () => {
     expect(MAIL_TRIAGE).toMatchObject({ version: 2, input: "tool", fail: "inbox", defaultVerdict: "inbox", alwaysRecord: true, armed: { rule: "on", model: "on" } });
     expect(MAIL_TRIAGE.ladder.map((r) => [r.kind, r.name])).toEqual([["rule", "mail_floors"], ["model", "mail_judge"]]);
     expect(MAIL_TRIAGE.ladder[1]).toMatchObject({ role: "mail_judge", timeoutMs: MAIL_JUDGE_RUNG_MS });
-    expect(MAIL_JUDGE_RUNG_MS).toBeGreaterThan(MAIL_JUDGE_DEADLINE_MS); // the runner's timer never cuts the chain's later leg short
+    expect(MAIL_JUDGE_RUNG_MS).toBeGreaterThan(MAIL_JUDGE_MAX_DEADLINE_MS); // the runner's timer never cuts the longest chain's last leg short (R1)
     expect([...MAIL_REASONS]).toEqual(["own_output", "already_read", "rule_never", "rule_always", "backfill", "judge_notify", "judge_skip"]);
   });
 });
@@ -1617,7 +1714,7 @@ Replace `src/decisions/entries/mail-triage.ts` with:
 
 ```ts
 import { HOUGE_GMAIL_ADDRESS, type MailItemState } from "../../mail/envelope.js";
-import { MAIL_JUDGE_DEADLINE_MS, parseJudgeVerdict } from "../../mail/judge.js";
+import { MAIL_JUDGE_MAX_DEADLINE_MS, parseJudgeVerdict } from "../../mail/judge.js";
 import type { Entry, RungAbstain, RungAnswer, RungResult, VerdictEffect } from "../types.js";
 
 /**
@@ -1633,8 +1730,8 @@ export interface MailTriageState { item: MailItemState; rule: "always" | "never"
 export type MailTriageDetail = { judge_reason: string | null };
 
 export const MAIL_REASONS: readonly string[] = ["own_output", "already_read", "rule_never", "rule_always", "backfill", "judge_notify", "judge_skip"];
-/** The runner's bound on the model rung: the chain's own deadline plus slack, so the runner never cuts a later leg short (spec §3.2). */
-export const MAIL_JUDGE_RUNG_MS = MAIL_JUDGE_DEADLINE_MS + 5_000;
+/** The runner's bound on the model rung: the longest chain's deadline (six legs, R1) plus slack, so the runner never cuts a later leg short. */
+export const MAIL_JUDGE_RUNG_MS = MAIL_JUDGE_MAX_DEADLINE_MS + 5_000;
 
 const CARD: VerdictEffect = { kind: "effect", reversible: false, announced: "card", what: "a mail card is sent to Paco now, with the judge's inert reason line (silent in quiet hours or as a thread follow-up)" };
 const INBOX: VerdictEffect = { kind: "effect", reversible: true, announced: "inbox", what: "the mail is listed in /inbox with a 'should have pinged' tap (a failed judge lists it as not checked and retries it)" };
@@ -1734,9 +1831,9 @@ import { triageOne, type TriageDeps } from "../../src/mail/triage.js";
 import { RunStore } from "../../src/run/run-store.js";
 import { drainOutbox } from "../helpers/omp-worker.js";
 
-// Spec 2026-11-25 §3.1, §3.4, §3.5: store first, then one judge call per mail with no other mail's text; a failed judge never cards
-// and never files a mail away — it stays listed, is retried on 5/10/20/40/60/hourly, becomes judge_failed after 24 h, and pages
-// mail_judge_failing once an item waits over 60 min; the next success resolves the page.
+// Spec 2026-11-25 §3.1, §3.4, §3.5 and rulings R2, R4, R5, R7: store first, then one judge call per mail with no other mail's text; each
+// attempt is claimed before the call; a failed judge never cards and never files a mail away — it stays listed, is retried on
+// 5/10/20/40/60/hourly, becomes judge_failed after 24 h, and an outage pages mail_judge_failing; the next success resolves the page.
 const T0 = new Date("2026-11-26T02:00:00.000Z"); // 13:00 Sydney
 const NOTIFY = JSON.stringify({ notify: true, reason: "Bill due Friday" });
 const SKIP = JSON.stringify({ notify: false, reason: "Newsletter" });
@@ -1750,8 +1847,9 @@ function harness(judge: MailJudge, o: Partial<TriageDeps> = {}) {
   const store = RunStore.openInMemory();
   const clock = { now: T0 };
   const prompts: string[] = [];
-  const d: TriageDeps = { store, chatId: "555", pacoAddress: "paco@example.com", env: { HOUGE_TELEGRAM_CHAT_ID: "555" }, now: () => clock.now, brokerRedact: (s) => s,
-    judge: async (p, s) => { prompts.push(p); return judge(p, s); }, fetchBody: async () => null, ...o };
+  store.setMailState({ enabled: true, enabled_at: T0.toISOString() }); // R2 pages only while mail is on
+  const d: TriageDeps = { store, chatId: "555", pacoAddress: "paco@example.com", env: { HOUGE_TELEGRAM_CHAT_ID: "555", HOUGE_MAIL_ENABLED: "1" }, now: () => clock.now,
+    brokerRedact: (s) => s, judge: async (p, s) => { prompts.push(p); return judge(p, s); }, fetchBody: async () => null, ...o };
   return { store, clock, prompts, d, row: () => (store as any).db.prepare("SELECT item_id, lane, reason_code, judge_attempts, judge_next_at, judge_reason, decision_id FROM mail_items").get() };
 }
 const mins = (n: number) => new Date(T0.getTime() + n * 60_000);
@@ -1784,7 +1882,7 @@ describe("one judge call per mail, no other mail's text", () => {
 });
 
 describe("a failed judge is loud, never a silent 'nothing important'", () => {
-  it("stays judge_pending with a 5-min retry, no card, one fail row, and no decision_fallback page even after three in an hour", async () => {
+  it("stays judge_pending with a 5-min retry claimed before the call, no card, one fail row, and no decision_fallback page even after three in an hour", async () => {
     const h = harness(DOWN);
     expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toEqual({ stored: true, lane: "inbox", reason: "judge_pending", notified: false });
     expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "judge_pending", judge_attempts: 1, judge_next_at: mins(5).toISOString() });
@@ -1822,7 +1920,7 @@ describe("a failed judge is loud, never a silent 'nothing important'", () => {
     expect(drainOutbox(h.store).size).toBe(0);
     h.store.close();
   });
-  it("mail_judge_failing opens once an item waits past the window, and the next successful judge resolves it", async () => {
+  it("an outage (R2) opens mail_judge_failing once an item waits past the window, and the next successful judge resolves it", async () => {
     let up = false;
     const h = harness(async () => (up ? { ok: true, answer: NOTIFY } : { ok: false, aborted: false }), { policy: { overdueMs: 4 * 60_000 } });
     await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
@@ -1840,11 +1938,44 @@ describe("a failed judge is loud, never a silent 'nothing important'", () => {
 });
 
 describe("the edges", () => {
-  it("an aborted call (the daemon stopping) is not an attempt: no row, attempts 0, still due", async () => {
+  it("R4: a write that throws after the call leaves the item claimed (attempts 1, next try in 5 min), never due again at once", async () => {
+    const h = harness(answering(NOTIFY));
+    vi.spyOn(h.store, "settleMailJudge").mockImplementation(() => { throw Object.assign(new Error("disk"), { code: "SQLITE_IOERR" }); });
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ stored: true, reason: "judge_pending", notified: false });
+    expect(h.row()).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1, judge_next_at: mins(5).toISOString() });
+    expect(h.store.dueMailJudgeItems(mins(1).toISOString(), 10)).toEqual([]);
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+  it("an aborted call (the daemon stopping) is a claimed attempt: it waits its backoff, no card", async () => {
     const h = harness(async () => ({ ok: false, aborted: true }));
     await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
-    expect(h.row()).toMatchObject({ reason_code: "judge_pending", judge_attempts: 0, judge_next_at: T0.toISOString(), decision_id: null });
-    expect(h.store.listDecisionsBetween("1970-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z")).toEqual([]);
+    expect(h.row()).toMatchObject({ reason_code: "judge_pending", judge_attempts: 1, judge_next_at: mins(5).toISOString() });
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+  it("R5: judge: false stores the mail pending and due, with no model call; the pass judges it", async () => {
+    const h = harness(answering(NOTIFY));
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false, judge: false })).toEqual({ stored: true, lane: "inbox", reason: "judge_pending", notified: false });
+    expect(h.prompts).toHaveLength(0);
+    expect(h.row()).toMatchObject({ judge_attempts: 0, judge_next_at: T0.toISOString() });
+    const { judgePass } = await import("../../src/mail/judge-run.js");
+    expect(await judgePass(h.d, T0, 90_000, 1)).toEqual({ judged: 1, pinged: 1 });
+    h.store.close();
+  });
+  it("R7: a retried item Paco read meanwhile is settled judge_skip ('already read'), no card; a first attempt is not re-checked", async () => {
+    let up = false;
+    const checks: string[] = [];
+    const h = harness(async () => (up ? { ok: true, answer: NOTIFY } : { ok: false, aborted: false }),
+      { stillUnread: async (id) => { checks.push(id); return false; } });
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
+    expect(checks).toEqual([]);
+    up = true;
+    h.clock.now = mins(5);
+    await retryDueJudges(h.d, h.clock.now, 90_000);
+    expect(checks).toEqual(["m1"]);
+    expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "judge_skip", judge_reason: "already read" });
+    expect(drainOutbox(h.store).size).toBe(0);
     h.store.close();
   });
   it("a body fetch that throws falls back to the snippet and the mail is still judged", async () => {
@@ -1947,7 +2078,22 @@ Update the existing mail tests to the new deps (each change keeps the test's int
   ```
   set `labelIds: ["INBOX", "UNREAD"]` in `meta`; make `deps(store, judge: MailJudge, now = NOW)` return `{ store, chatId: "555", pacoAddress: "paco@example.com", env: { HOUGE_TELEGRAM_CHAT_ID: "555" }, now: () => now, brokerRedact: (s) => s, judge, fetchBody: async () => null }`; `ping` uses `NOTIFY`. Then: `answer("now", 0.9)` → `NOTIFY`, `answer("later", 0.9)` → `SKIP`, reason `jev_now` → `judge_notify`, `jev_later` → `judge_skip`, rung `system_one` → `model`, drop every `p: 0.9` and every `kind: "action"` expectation (kind is null now). The first test's decision row expectation becomes `{ entry_id: "mail.triage", tool_call_id: row!.item_id, run_id: null, rung: "model", verdict: "ping", reason_code: "judge_notify", p: null }`. Replace the "Jev down" test with: `DOWN` → `{ stored: true, lane: "inbox", reason: "judge_pending", notified: false }`, decision row `{ rung: "fail", fallback_rung: "model", fallback_reason: "outage", verdict: "inbox" }`, `drainOutbox(store).size === 0`. In the floors test, the `ask` spy becomes a `vi.fn(NOTIFY)` judge spy, and add one call with `labelIds: ["INBOX"]` (read) from an `always` sender → `{ lane: "inbox", reason: "already_read" }`, judge not called. Every `kind` column expectation becomes `null`. Any expectation on the item being absent after a failed decision flush now expects the floor path only (use an `always`-rule sender for those rollback tests, so the floors path — which still writes item, row and card in one transaction — is the one under test).
 - `tests/mail/triage-refused.test.ts`: `ask` → `judge: async () => ({ ok: true, answer: JSON.stringify({ notify: true, reason: "x" }) }), fetchBody: async () => null`; `labelIds: ["INBOX", "UNREAD"]`; the decision row is still present (`decision_id` matches `/^dec_/`), no card, one `decision_internal` line. The mocked `perItemRouting` now refuses inside `judgeStored`'s settle; the expected outcome stays `{ stored: true, lane: "inbox", reason: "routing_refused", notified: false }`.
-- `tests/mail/poller.test.ts`: drop the `MailAsk` import and `NOW_ANSWER`; `metaOf` gets `labelIds: ["INBOX", "UNREAD"]`; `pollDeps` replaces `ask: async () => NOW_ANSWER` with `judge: async () => ({ ok: true, answer: JSON.stringify({ notify: true, reason: "Needs you" }) })`; in `gmail()` replace the format assertion with `expect(u.searchParams.get("format")).not.toBe("raw");` and, in the `messages/` branch, answer `format=full` with `body(s.full ? s.full(id) : 404)` before the metadata branch (add `full?: (id: string) => unknown | number` to `Script`). Any test passing `ask` passes `judge` instead. Expected `PollResult`s are unchanged (no due items remain after inline judging, so no `rejudged` key).
+- `tests/mail/poller.test.ts`: drop the `MailAsk` import and `NOW_ANSWER`; `metaOf` gets `labelIds: ["INBOX", "UNREAD"]`; `pollDeps` replaces `ask: async () => NOW_ANSWER` with `judge: async () => ({ ok: true, answer: JSON.stringify({ notify: true, reason: "Needs you" }) })`; in `gmail()` replace the format assertion with `expect(u.searchParams.get("format")).not.toBe("raw");` and, in the `messages/` branch, answer `format=full` with `body(s.full ? s.full(id) : 404)` before the metadata branch (add `full?: (id: string) => unknown | number` to `Script`). Any test passing `ask` passes `judge` instead. The poller now stores every new mail with `judge: false` and judges it in the judge pass of the same tick (R5); expected `PollResult`s are unchanged, because `pinged` includes the pass's cards. Add this test (R5: a slow judge cannot hold the cursor):
+
+  ```ts
+  it("R5: every new id is stored before any judge call; what the deadline cuts stays due", async () => {
+    const store = RunStore.openInMemory();
+    on(store, { history_id: "5", last_ok_at: "2026-11-09T01:00:00.000Z" });
+    let t = NOW.getTime();
+    let calls = 0;
+    const g = gmail({ history: () => page(["a", "b", "c", "d", "e"], "10") });
+    const slow = async () => { calls += 1; t += 120_000; return { ok: true as const, answer: JSON.stringify({ notify: false, reason: "x" }) }; };
+    expect(await runMailTick(pollDeps(store, g, { now: () => new Date(t), judge: slow }))).toMatchObject({ ran: true, stored: 5, cursorAdvanced: true });
+    expect(calls).toBe(3); // three in flight before the clock moved; after 120 s each, the 90 s deadline stops the pass
+    expect(store.dueMailJudgeItems(new Date(t).toISOString(), 10)).toHaveLength(2);
+    store.close();
+  });
+  ```
 - `tests/mail/card.test.ts`: `card()` drops `jevUnavailable`; the item helper gets `judge_reason: "Bill due Friday", judge_attempts: 0, judge_next_at: null, reason_code: "judge_notify", kind: null`. Expectations: `"📧 Ann · Bill due Friday\nInvoice due"`; with `judge_reason: null, reason_code: "rule_always", subject: null` → `"📧 Ann · your always-ping rule\n(no subject)"`; the markdown test uses `judge_reason: "*x*"` and expects `"📧 Axy · x\nb"`; the code-span and invalid-sender tests end in `· Bill due Friday`; the follow-up test expects the text to start `↪ +1 in this thread · Ann · Bill due Friday`; the button test expects `[{ text: "Not needed", data: \`mail:wu:${ID}\` }]`.
 - `tests/telegram/mail-tick-wiring.test.ts`: `labelIds: ["INBOX", "UNREAD"]` in `fakeGmail`; `runOnce`'s `mailDeps` gains `judge: async () => ({ ok: true, answer: JSON.stringify({ notify: true, reason: "Needs you" }) })` so no test ever spawns omp; the type of `mailDeps` in `runOnce` becomes `{ gmail: GoogleApiDeps; auth: GoogleAuthClient; judge?: MailJudge }`.
 - `tests/gateway/mail-commands.test.ts:236`: `labelIds: ["INBOX", "UNREAD"]`; at line ~258 replace `ask: async () => { throw new Error("floors never call Jev"); }` with `judge: async () => { throw new Error("floors never call the judge"); }, fetchBody: async () => null`.
@@ -2104,22 +2250,25 @@ export interface TriageDeps extends WriteDeps {
   signal?: AbortSignal;
   /** The retry policy (backoff, give-up, page window); the defaults are the spec's, the live gate shortens them. */
   policy?: Partial<JudgePolicy>;
+  /** R7: before a retried item is carded, is the mail still unread? (one metadata fetch; null = unknown, the card goes out). Absent = no check. */
+  stillUnread?: (gmail_message_id: string) => Promise<boolean | null>;
 }
 export type TriageOutcome = { stored: true; lane: MailLane; reason: MailReason; notified: boolean } | { stored: false; error: "decision" | "write" };
 
-export async function triageOne(d: TriageDeps, m: GmailMetadata, x: { known_sender: boolean; backfill: boolean }): Promise<TriageOutcome> {
+/** `x.judge: false` (the poller, ruling R5): a mail the floors pass is stored pending and due, without a model call; the judge pass follows. */
+export async function triageOne(d: TriageDeps, m: GmailMetadata, x: { known_sender: boolean; backfill: boolean; judge?: boolean }): Promise<TriageOutcome> {
   const now = d.now();
   const item_id = `mi_${randomUUID()}`;
   const thread_pinged_6h = d.store.threadPingedSince(m.threadId, ago(now, THREAD_WINDOW_MS));
   const item = buildItemState(m, { item_id, known_sender: x.known_sender, thread_pinged_6h, backfill: x.backfill, brokerRedact: d.brokerRedact, now });
   const s: MailTriageState = { item, rule: d.store.senderRule(item.from_address)?.action ?? null };
-  if ("abstain" in mailFloors(s)) return storePending(d, s, now);
+  if ("abstain" in mailFloors(s)) return storePending(d, s, now, x.judge !== false);
   const { r, queued } = await decideQueued(s); // a floor answers: the model rung is never reached
   return writeFloored(d, s, r, queued, routeOf(d.store, s, r, now), now);
 }
 
 /** Spec 2026-11-25 §3.1 step 3: stored alone first (no decision row yet), due now so a crash before the judge leaves it to the retry pass. */
-async function storePending(d: TriageDeps, s: MailTriageState, now: Date): Promise<TriageOutcome> {
+async function storePending(d: TriageDeps, s: MailTriageState, now: Date, judgeNow: boolean): Promise<TriageOutcome> {
   const nowIso = now.toISOString();
   try {
     d.store.insertMailItem({ ...rowOf(s.item, { lane: "inbox", reason: "judge_pending", thread_followup: false }, null, nowIso), judge_next_at: nowIso });
@@ -2127,7 +2276,7 @@ async function storePending(d: TriageDeps, s: MailTriageState, now: Date): Promi
     console.error(`mail: pending item write failed: ${errorCode(e)} item=${s.item.item_id}`);
     return { stored: false, error: "write" };
   }
-  return judgeStored(d, s.item.item_id);
+  return judgeNow ? judgeStored(d, s.item.item_id) : { stored: true, lane: "inbox", reason: "judge_pending", notified: false };
 }
 
 /** A floor decided: the one transaction (item, strict decision row, refused line, card, fold), then the recorder's bookkeeping. */
@@ -2165,39 +2314,45 @@ import { afterStrictRecord } from "../decisions/record.js";
 import { errorCode } from "../domain/error-code.js";
 import type { MailItemRow } from "../run/run-store.js";
 import { redactMailText, type MailItemState } from "./envelope.js";
-import { buildJudgePrompt, DEFAULT_JUDGE_POLICY, judgeBackoffMs, MAIL_JUDGE_IN_FLIGHT, MAIL_JUDGE_REASON_MAX, MAIL_JUDGE_RETRY_PER_TICK, MAIL_JUDGE_TAPS } from "./judge.js";
+import { buildJudgePrompt, DEFAULT_JUDGE_POLICY, judgeBackoffMs, MAIL_JUDGE_IN_FLIGHT, MAIL_JUDGE_REASON_MAX, MAIL_JUDGE_RETRY_PER_TICK, MAIL_JUDGE_TAPS, type JudgePolicy } from "./judge.js";
 import { pageJudgeFailing, resolveJudgeFailing } from "./judge-health.js";
 import type { TriageDeps, TriageOutcome } from "./triage.js";
-import { ago, decideQueued, ENTRY, enqueueCard, enqueueFold, flush, logRefused, routeOf, storedRow, THREAD_WINDOW_MS, writeFailed, type Decision, type Queued } from "./write.js";
+import { ago, decideQueued, ENTRY, enqueueCard, enqueueFold, flush, logRefused, routeOf, storedRow, THREAD_WINDOW_MS, writeFailed, type Decision, type Queued, type Routed } from "./write.js";
 
 /**
- * Spec 2026-11-25 §3.2, §3.5: judge one stored `judge_pending` item. The prompt is built by code from this mail alone plus Paco's memory
- * and his last taps; the ladder runs again (a sender rule Paco made meanwhile decides first); an answer settles the row and its card in
- * one transaction; a failure defers it on the backoff (or marks it `judge_failed` past 24 h) and pages when overdue. An aborted call (the
- * daemon stopping) is not an attempt: nothing is written and the item stays due.
+ * Spec 2026-11-25 §3.2, §3.5: judge one stored `judge_pending` item. The ladder runs again (a sender rule Paco made meanwhile decides
+ * first, with no model call). Before any model call the attempt is CLAIMED (ruling R4): attempts + 1 and the next try written on their
+ * own, so a throw later in settle or defer can never leave the item due now; past 24 h the claim marks it `judge_failed` and no call is
+ * made. The prompt is built by code from this mail alone, Paco's memory and his last taps. An answer settles the row and its card in one
+ * transaction (a retried item's card first re-checks UNREAD, R7); a failure notes its decision row and checks the outage page.
  */
 export async function judgeStored(d: TriageDeps, item_id: string): Promise<TriageOutcome> {
   const row = d.store.getMailItem(item_id);
   if (!row) return { stored: false, error: "write" };
   if (row.reason_code !== "judge_pending") return outcomeOf(row);
   const s = stateOfRow(d, row, d.now());
-  const prompt = "abstain" in mailFloors(s) ? await promptFor(d, s.item) : null;
-  const stop = { aborted: false };
+  const needsModel = "abstain" in mailFloors(s);
+  if (needsModel && !claim(d, row, d.now())) return outcomeOf(d.store.getMailItem(item_id) ?? row);
+  const prompt = needsModel ? await promptFor(d, s.item) : null;
   const { r, queued } = await decideQueued(s, prompt === null ? undefined : async () => {
     const res = await d.judge(prompt, d.signal);
-    if (res.ok) return judgeAnswer(res.answer);
-    stop.aborted = res.aborted;
-    return { failed: "outage" };
+    return res.ok ? judgeAnswer(res.answer) : { failed: "outage" as const };
   });
-  if (stop.aborted) return outcomeOf(row);
-  return r.rung === "fail" ? defer(d, row, queued, d.now()) : settle(d, s, row, r, queued, d.now());
+  if (r.rung === "fail") return defer(d, row, queued, d.now());
+  const read = await readMeanwhile(d, row, r);
+  return settle(d, s, row, r, queued, d.now(), read);
 }
 
-/** Up to 10 due items, oldest first, three at a time; the first always runs, later ones stop at the tick deadline or the daemon's stop. */
-export async function retryDueJudges(d: TriageDeps, startedAt: Date, deadlineMs: number): Promise<number> {
-  const due = d.store.dueMailJudgeItems(d.now().toISOString(), MAIL_JUDGE_RETRY_PER_TICK);
+export interface PassResult { judged: number; pinged: number }
+
+/**
+ * The tick's judge pass: due pending items, oldest received first — this tick's `fresh` new items plus up to 10 retries — three at a
+ * time; the first always runs, later ones stop at the tick deadline or the daemon's stop and stay due for the next tick (ruling R5).
+ */
+export async function judgePass(d: TriageDeps, startedAt: Date, deadlineMs: number, fresh = 0): Promise<PassResult> {
+  const due = d.store.dueMailJudgeItems(d.now().toISOString(), MAIL_JUDGE_RETRY_PER_TICK + fresh);
+  const out: PassResult = { judged: 0, pinged: 0 };
   let next = 0;
-  let done = 0;
   const take = (): MailItemRow | undefined => {
     if (next >= due.length) return undefined;
     if (next > 0 && (d.signal?.aborted === true || d.now().getTime() - startedAt.getTime() >= deadlineMs)) return undefined;
@@ -2206,15 +2361,32 @@ export async function retryDueJudges(d: TriageDeps, startedAt: Date, deadlineMs:
   const worker = async (): Promise<void> => {
     for (let row = take(); row !== undefined; row = take()) {
       const id = row.item_id;
-      await judgeStored(d, id).catch((e: unknown) => { console.error(`mail: re-judge failed: ${errorCode(e)} item=${id}`); });
-      done += 1;
+      const t = await judgeStored(d, id).catch((e: unknown): null => { console.error(`mail: judge failed: ${errorCode(e)} item=${id}`); return null; });
+      out.judged += 1;
+      if (t?.stored === true && t.notified) out.pinged += 1;
     }
   };
   await Promise.all(Array.from({ length: Math.min(MAIL_JUDGE_IN_FLIGHT, due.length) }, worker));
-  return done;
+  return out;
 }
 
+/** Retries only (no new mail this tick): the number judged. */
+export const retryDueJudges = async (d: TriageDeps, startedAt: Date, deadlineMs: number): Promise<number> => (await judgePass(d, startedAt, deadlineMs)).judged;
+
 const outcomeOf = (row: MailItemRow): TriageOutcome => ({ stored: true, lane: row.lane, reason: row.reason_code, notified: false });
+const policyOf = (d: TriageDeps): JudgePolicy => ({ ...DEFAULT_JUDGE_POLICY, ...d.policy });
+
+/** R4: count the attempt and set the next try BEFORE the model call; past 24 h, `judge_failed` and no call. False = do not call. */
+function claim(d: TriageDeps, row: MailItemRow, now: Date): boolean {
+  const policy = policyOf(d);
+  if (now.getTime() - Date.parse(row.created_at) >= policy.giveUpMs) {
+    d.store.claimMailJudge({ item_id: row.item_id, reason_code: "judge_failed", judge_attempts: row.judge_attempts, judge_next_at: null });
+    return false;
+  }
+  const attempts = row.judge_attempts + 1;
+  const judge_next_at = new Date(now.getTime() + judgeBackoffMs(attempts, policy.backoffMin)).toISOString();
+  return d.store.claimMailJudge({ item_id: row.item_id, reason_code: "judge_pending", judge_attempts: attempts, judge_next_at });
+}
 
 /** The stored row back into the ladder's state: its text was redacted at store; the thread window is re-read now; never backfill (a floor). */
 function stateOfRow(d: TriageDeps, row: MailItemRow, now: Date): MailTriageState {
@@ -2226,14 +2398,22 @@ function stateOfRow(d: TriageDeps, row: MailItemRow, now: Date): MailTriageState
 
 async function promptFor(d: TriageDeps, item: MailItemState): Promise<string> {
   const body = await d.fetchBody(item.gmail_message_id).catch(() => null); // best effort: a body failure never fails the judge (§3.3)
-  return buildJudgePrompt({ item, body, facts: d.store.mailJudgeFacts(d.chatId), taps: d.store.recentMailTaps(MAIL_JUDGE_TAPS), brokerRedact: d.brokerRedact });
+  return buildJudgePrompt({ item, body, facts: d.store.mailJudgeFacts(d.chatId), taps: d.store.recentMailTaps(MAIL_JUDGE_TAPS), brokerRedact: d.brokerRedact, now: d.now() });
 }
 
+/** R7: a retried item (its first attempt ran before this one) about to be carded is re-checked; true only when Gmail says it is read now. */
+async function readMeanwhile(d: TriageDeps, row: MailItemRow, r: Decision): Promise<boolean> {
+  if (r.rung !== "model" || r.verdict !== "ping" || row.judge_attempts < 1 || d.stillUnread === undefined) return false;
+  return (await d.stillUnread(row.gmail_message_id).catch(() => null)) === false;
+}
+
+const READ_MEANWHILE: Routed = { lane: "inbox", reason: "judge_skip", foldDue: false, thread_followup: false, refused: false };
+
 /** An answered decision: the row update, its strict decision row and (for a card) the card in one transaction; then resolve the page. */
-function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision, queued: Queued, now: Date): TriageOutcome {
-  const routed = routeOf(d.store, s, r, now);
+function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision, queued: Queued, now: Date, read: boolean): TriageOutcome {
+  const routed = read ? READ_MEANWHILE : routeOf(d.store, s, r, now);
   const nowIso = now.toISOString();
-  const judge_reason = r.rung === "model" ? redactMailText(r.detail?.judge_reason ?? undefined, MAIL_JUDGE_REASON_MAX, d.brokerRedact) : null;
+  const judge_reason = read ? "already read" : r.rung === "model" ? redactMailText(r.detail?.judge_reason ?? undefined, MAIL_JUDGE_REASON_MAX, d.brokerRedact) : null;
   try {
     d.store.inTransaction(() => {
       const decision_id = flush(d.store, queued, nowIso);
@@ -2244,7 +2424,7 @@ function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision
       if (routed.foldDue) enqueueFold(d, now);
     });
   } catch (e) {
-    writeFailed(d, row.item_id, e, nowIso);
+    writeFailed(d, row.item_id, e, nowIso); // the claim already moved the next try: no hot loop (R4)
     return outcomeOf(row);
   }
   afterStrictRecord(d.store, ENTRY, queued.r, nowIso, d.env);
@@ -2252,30 +2432,27 @@ function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision
   return { stored: true, lane: routed.lane, reason: routed.reason, notified: routed.lane === "ping" };
 }
 
-/** A failed judge: one fail row, attempts + 1, the next try on the backoff — or `judge_failed` once 24 h old; then the page check. */
+/** A failed judge: its fail row noted on the still-pending item (the claim already set attempts and the next try), then the outage check. */
 function defer(d: TriageDeps, row: MailItemRow, queued: Queued, now: Date): TriageOutcome {
-  const policy = { ...DEFAULT_JUDGE_POLICY, ...d.policy };
-  const attempts = row.judge_attempts + 1;
-  const reason_code = now.getTime() - Date.parse(row.created_at) >= policy.giveUpMs ? "judge_failed" : "judge_pending";
-  const judge_next_at = reason_code === "judge_failed" ? null : new Date(now.getTime() + judgeBackoffMs(attempts, policy.backoffMin)).toISOString();
   const nowIso = now.toISOString();
   try {
     d.store.inTransaction(() => {
       const decision_id = flush(d.store, queued, nowIso);
-      if (!d.store.deferMailJudge({ item_id: row.item_id, reason_code, judge_attempts: attempts, judge_next_at, decision_id }))
-        throw Object.assign(new Error("mail item no longer pending"), { code: "MAIL_JUDGE_SETTLED" });
+      if (!d.store.noteMailJudgeDecision(row.item_id, decision_id)) throw Object.assign(new Error("mail item no longer pending"), { code: "MAIL_JUDGE_SETTLED" });
     });
   } catch (e) {
     writeFailed(d, row.item_id, e, nowIso);
     return outcomeOf(row);
   }
   afterStrictRecord(d.store, ENTRY, queued.r, nowIso, d.env);
-  pageJudgeFailing(d.store, { chatId: d.chatId, env: d.env, now, overdueMs: policy.overdueMs });
-  return { stored: true, lane: "inbox", reason: reason_code, notified: false };
+  pageJudgeFailing(d.store, { chatId: d.chatId, env: d.env, now, windowMs: policyOf(d).overdueMs });
+  return { stored: true, lane: "inbox", reason: "judge_pending", notified: false };
 }
 ```
 
-(`d.policy` is `Partial<JudgePolicy> | undefined`; spreading `undefined` is a no-op. If `exactOptionalPropertyTypes` objects to `{ ...DEFAULT_JUDGE_POLICY, ...d.policy }` typing, annotate `const policy: JudgePolicy = …`.)
+Two deliberate consequences: an aborted call (the daemon stopping) is a claimed attempt — the item waits its backoff (5 min for the first) rather than being retried hot at the next boot; and the judge's model call never runs for an item the 24 h claim gives up on.
+
+(`d.policy` is `Partial<JudgePolicy> | undefined`; spreading `undefined` is a no-op; `policyOf` annotates the result as `JudgePolicy`.)
 
 Create `src/mail/judge-seat.ts`:
 
@@ -2287,20 +2464,21 @@ import { reportStoreVerdict } from "../omp/omp-gateway-health.js";
 import { resolveOmpConfig } from "../omp/omp-config.js";
 import type { RoleChains } from "../omp/model-roles.js";
 import type { RunStore } from "../run/run-store.js";
-import { isJudgeVerdict, MAIL_JUDGE_DEADLINE_MS, MAIL_JUDGE_LEG_MS, type MailJudge } from "./judge.js";
+import { isJudgeVerdict, MAIL_JUDGE_LEG_MS, MAIL_JUDGE_MAX_LEGS, mailJudgeDeadlineMs, type MailJudge } from "./judge.js";
 
 /**
  * The `mail_judge` seat (spec 2026-11-25 §3.2): one throwaway sandboxed omp child with no tools per call, over `cfg.mailJudge`
- * (Opus → Kimi by default), each leg's answer checked by `isJudgeVerdict` (an invalid leg is audited `invalid_output` and the chain walks
+ * (the live planner chain by default, at most six legs), each leg's answer checked by `isJudgeVerdict` (an invalid leg is audited `invalid_output` and the chain walks
  * on), the whole chain under one deadline and the daemon's stop. `chains` is read per call, so a /models change reaches the next mail.
  */
 export function createMailJudgeSeat(i: { store: RunStore; env: NodeJS.ProcessEnv; chains: () => RoleChains; deadlineMs?: number; versionCheck?: OneShotDeps["versionCheck"] }): MailJudge {
   return async (prompt, signal) => {
     try {
       const cfg = resolveOmpConfig(i.env, i.chains());
+      const chain = cfg.mailJudge.slice(0, MAIL_JUDGE_MAX_LEGS);
       const correlationId = tickCorrelationId("mail_judge");
-      const r = await spawnOneShot(
-        { seat: "mail_judge", chain: cfg.mailJudge, prompt, correlationId, timeoutMs: MAIL_JUDGE_LEG_MS, deadlineAt: Date.now() + (i.deadlineMs ?? MAIL_JUDGE_DEADLINE_MS),
+      const r = await spawnOneShot( // R1: the deadline is sized for this chain's legs
+        { seat: "mail_judge", chain, prompt, correlationId, timeoutMs: MAIL_JUDGE_LEG_MS, deadlineAt: Date.now() + (i.deadlineMs ?? mailJudgeDeadlineMs(chain.length)),
           accept: isJudgeVerdict, ...(signal ? { signal } : {}) },
         { cfg, audit: i.store.llmAuditSink({ correlation_id: correlationId, role: "mail_judge" }), onVersionCheck: (c) => reportOmpCheck(i.store, cfg, c),
           onStoreCheck: (v) => reportStoreVerdict(i.store, v), ...(i.versionCheck ? { versionCheck: i.versionCheck } : {}) });
@@ -2313,32 +2491,35 @@ export function createMailJudgeSeat(i: { store: RunStore; env: NodeJS.ProcessEnv
 }
 ```
 
-`src/mail/poller.ts`: replace the `triage.js` import with `import { triageOne, type TriageDeps, type TriageOutcome } from "./triage.js";`, add `getBodyExcerpt` to the `gmail-client.js` import and `import { retryDueJudges } from "./judge-run.js";`; replace `PollDeps` and `PollResult`:
+`src/mail/poller.ts` (ruling R5: every new id is stored without a model call, so the cursor always advances; the judge runs after, inside the tick deadline): replace the `triage.js` import with `import { triageOne, type TriageDeps, type TriageOutcome } from "./triage.js";`, add `getBodyExcerpt` to the `gmail-client.js` import and `import { judgePass } from "./judge-run.js";`; replace `PollDeps`:
 
 ```ts
-export interface PollDeps extends Omit<TriageDeps, "fetchBody" | "signal"> {
+export interface PollDeps extends Omit<TriageDeps, "fetchBody" | "signal" | "stillUnread"> {
   gmail: { deps: GoogleApiDeps; auth: GoogleAuthClient };
   /** Whether Paco's refresh token is present (read through the broker by the caller; never the token itself). */
   hasRefreshToken: boolean;
   signal: AbortSignal;
   deadlineMs?: number;
 }
-export type PollResult = { ran: false; why: "off" | "no_token" | "paused" | "busy" | "not_due" }
-  | { ran: true; stored: number; pinged: number; cursorAdvanced: boolean; error?: "auth" | "unavailable"; rejudged?: number };
 ```
 
-add
+(`PollResult` is unchanged.) Add `pending: number` to the internal `Run` type and `pending: 0` to `NOTHING`. Add:
 
 ```ts
-/** The triage deps of one tick: the poll's own, plus the best-effort body fetch through the same Gmail client. */
-const triageDepsOf = (d: PollDeps): TriageDeps => ({ ...d, fetchBody: (id) => getBodyExcerpt(id, d.gmail.deps, d.gmail.auth) });
+/** The triage deps of one tick: the poll's own, plus the best-effort body fetch and the R7 unread re-check through the same Gmail client. */
+const triageDepsOf = (d: PollDeps): TriageDeps => ({ ...d,
+  fetchBody: (id) => getBodyExcerpt(id, d.gmail.deps, d.gmail.auth),
+  stillUnread: async (id) => { const r = await getMetadata(id, d.gmail.deps, d.gmail.auth); return r.ok ? (r.m.labelIds ?? []).includes("UNREAD") : r.kind === "not_found" ? false : null; } });
 
-/** Spec 2026-11-25 §3.5: after the poll, up to 10 due pending items; its own catch (codes only), so a retry fault never fails the poll. */
-async function retrySafe(d: PollDeps, startedAt: Date): Promise<number> {
+/**
+ * Spec 2026-11-25 §3.5, ruling R5: after the poll, the judge pass — this tick's new pending items and up to 10 due retries, oldest first,
+ * inside the tick deadline (the first always runs). Its own catch (codes only): a judge fault never fails the poll.
+ */
+async function judgeSafe(d: PollDeps, startedAt: Date, fresh: number): Promise<number> {
   try {
-    return await retryDueJudges(triageDepsOf(d), startedAt, d.deadlineMs ?? MAIL_TICK_DEADLINE_MS);
+    return (await judgePass(triageDepsOf(d), startedAt, d.deadlineMs ?? MAIL_TICK_DEADLINE_MS, fresh)).pinged;
   } catch (e) {
-    console.error(`mail: judge retry pass failed: ${errorCode(e)}`);
+    console.error(`mail: judge pass failed: ${errorCode(e)}`);
     return 0;
   }
 }
@@ -2348,11 +2529,11 @@ and in `runMailTick` replace the last two lines with
 
 ```ts
   settle(d, st, p, now);
-  const rejudged = p.error === "auth" ? 0 : await retrySafe(d, now);
-  return { ran: true, stored: p.stored, pinged: p.pinged, cursorAdvanced: p.cursorAdvanced, ...(p.error ? { error: p.error } : {}), ...(rejudged > 0 ? { rejudged } : {}) };
+  const judged = p.error === "auth" ? 0 : await judgeSafe(d, now, p.pending);
+  return { ran: true, stored: p.stored, pinged: p.pinged + judged, cursorAdvanced: p.cursorAdvanced, ...(p.error ? { error: p.error } : {}) };
 ```
 
-In `processOne` call `triageOne(triageDepsOf(d), meta.m, …)`. Update the top doc comment's first sentence to say the tick ends with the judge's retry pass.
+In `processOne` call `triageOne(triageDepsOf(d), meta.m, { known_sender: known.found, backfill, judge: false })` and after `run.stored += 1;` add `if (t.reason === "judge_pending") run.pending += 1;`. Update the top doc comment: the tick stores every new mail first (floors, or `judge_pending`), then runs the judge pass. Note the drain rate in that comment: with the 90 s deadline and three in flight, a tick judges roughly 3–15 mails; a larger backlog drains over the following ticks (every 5 min), listed as not checked meanwhile. A chain call already in flight when the deadline passes runs to its own end (at most `mailJudgeDeadlineMs` of its legs); the daemon's stop aborts it.
 
 `src/mail/card.ts`, replace `mailCardPayload`:
 
@@ -2406,7 +2587,7 @@ Expected: PASS except `tests/adr/*` (next step).
 
 - [ ] **Step 6: Amend ADR 0034 and rewrite its 2.6 test**
 
-`docs/decisions/0034-decision-ladder-consolidated.md`:
+`docs/decisions/0034-decision-ladder-consolidated.md` (the ADR wraps its prose at ~120 columns: the 2.1 sentence sits inside an amended paragraph near line 73, the 6.1 clause spans lines ~234-235, the Revisit clause is near line 579 — match each by its words across the line break, not as one-line strings):
 
 1. Status line: append `; amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model: rule 2.6 reworded — the mail judge, a model rung, holds the allowance; 2.1 wording; 2.5 the routedPerItem arm's fail lane; 3.2/3.4 store-first; the rule-4 row; 6.1/6.5 the mail bars retired; a change of meaning, Tier C, signed with the spec 2026-11-26)`.
 2. Rule 2.1, last sentence: `One named allowance: rule 2.6 (routing one inbound mail between two lanes that both deliver it to Paco).` → `One named allowance: rule 2.6 (the mail judge, a model rung, routing one inbound mail between two lanes that both deliver it to Paco).`
@@ -2423,8 +2604,9 @@ Expected: PASS except `tests/adr/*` (next step).
   meaning, Tier C, signed by Paco with the spec):* `mail.triage`'s `model` rung `mail_judge` is a one-shot on the
   `mail_judge` seat (`src/mail/judge-seat.ts`) whose every leg must answer one JSON object `{notify, reason}` (reason at most
   120 characters; any other answer is `invalid_output` and the chain walks on); `defaultVerdict === fail ===` the `inbox`
-  lane, the item's code `judge_pending` (retried 5, 10, 20, 40, 60 min, then hourly; `judge_failed` after 24 h; paged when
-  an item waits over 60 min and the newest attempt failed); `perItemRouting` stays the runtime gate the write path calls
+  lane, the item's code `judge_pending` (each attempt claimed before the call; retried 5, 10, 20, 40, 60 min, then hourly;
+  `judge_failed` after 24 h; `mail_judge_failing` pages a judge outage — mail on, a failed attempt and no success in the last
+  60 min, an item pending over 60 min — once per fault); `perItemRouting` stays the runtime gate the write path calls
   before any update, true only for one item's state (`item`, `rule`; the item has an id) and a verdict in the two lanes — a
   refusal stores the item `inbox`/`routing_refused` with a `decision_internal` line. What changed in meaning: before, a
   steered Jev could only delay one mail, because failure and doubt both pinged; now doubt no longer pings — the judge
@@ -2531,10 +2713,11 @@ describe("ADR 0034 rule 2.6: two lanes, both deliver to Paco", () => {
     expect(judge).not.toHaveBeenCalled();
     store.close();
   });
-  it("(c) a failed judge: no card, listed as not checked, a retry scheduled, and mail_judge_failing once overdue", async () => {
+  it("(c) a failed judge: no card, listed as not checked, a retry scheduled, and mail_judge_failing once the outage outlasts the window", async () => {
     const store = RunStore.openInMemory();
+    store.setMailState({ enabled: true, enabled_at: NOW.toISOString() });
     const clock = { now: NOW };
-    const d = deps(store, DOWN, { now: () => clock.now, policy: { overdueMs: 4 * 60_000 } });
+    const d = deps(store, DOWN, { now: () => clock.now, env: { HOUGE_TELEGRAM_CHAT_ID: "555", HOUGE_MAIL_ENABLED: "1" }, policy: { overdueMs: 4 * 60_000 } });
     expect(await triageOne(d, meta(), { known_sender: false, backfill: false })).toMatchObject({ lane: "inbox", reason: "judge_pending", notified: false });
     expect(items(store)[0]!.judge_next_at).toBe(new Date(NOW.getTime() + 5 * 60_000).toISOString());
     expect(inboxView(store, 1, NOW).text).toContain("not checked");
@@ -2820,19 +3003,21 @@ with
 
 (Verify the old line byte-for-byte with `grep -n "Code owns the gates" AGENTS.md` first.)
 
-- [ ] **Step 2: ADR amendments the spec did not list (drafted for Paco's signature)**
+- [ ] **Step 2: ADR amendments the spec did not list — for Paco's signature at merge (ruling R8; they do not block)**
+
+Two amendments go to Paco with the merge for his signature: **ADR 0032** (the `mail_judge` seat's env override and `OneShotInput.accept`) and **ADR 0031** (`mail_judge_failing` replaces `mail_jev_failing`). Both are drafted here, marked "for Paco's signature at merge", and named in the Task 11 report; nothing waits on them.
 
 `docs/decisions/0032-omp-runtime-consolidated.md`: in the paragraph containing `Each seat names a role (Fast, Default, Thinking, Reader, Vision, Tiny, Judges, Chair, Reviewer, GrowReview).`, after the ADR 0035 amendment sentence, add:
 
 ```markdown
-*Amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model §3.2; drafted, awaiting Paco's signature):* the `mail_judge` seat is the one seat whose chain the env may override: `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`, every provider in the allow-list; anything else is ignored with one warning, never a throw). Unset, the seat runs the Default role's resolved chain without its `google-antigravity` legs (Anthropic, then Kimi), so `/models` and tier adoption still reach it; Google joins with the agy merge (Paco 2026-11-25). Each leg's answer is checked by the caller's `accept` (`OneShotInput.accept`); a failing leg is audited `invalid_output` and the chain walks on.
+*Amended 2026-11-26 (spec 2026-11-25-mail-judged-by-model §3.2; drafted for Paco's signature at merge, R8):* the `mail_judge` seat is the one seat whose chain the env may override: `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`, every provider in the allow-list; anything else is ignored with one warning, never a throw). Unset, the seat runs the Default role's resolved chain exactly, its `google-antigravity` Opus leg included (Paco 2026-11-26), capped at six legs, with a deadline of legs × the 60 s leg timeout plus slack; `/models` and tier adoption reach it. Each leg's answer is checked by the caller's `accept` (`OneShotInput.accept`); a failing leg is audited `invalid_output` and the chain walks on.
 ```
 
-and append to its status line `; amended 2026-11-26 (the mail_judge seat's env override and per-leg accept — awaiting Paco's signature)` and a History row `| 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role without google-antigravity; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | awaiting Paco's signature |`.
+and append to its status line `; amended 2026-11-26 (the mail_judge seat's env override and per-leg accept — for Paco's signature at merge)` and a History row `| 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | for Paco's signature at merge |`.
 
 `docs/decisions/0031-chat-carries-what-needs-paco.md`: replace `` and `mail_jev_failing` (the sweep: at least 5
   `fail`-rung `mail.triage` decisions and no answer in 24 h) `` with `` and `mail_judge_failing` (amended 2026-11-26: a mail
-  pending over 60 min while the newest judge attempt failed; the poller and the sweep share one predicate) ``; replace `a mail Jev judged `later` is listed in `/inbox`, never pushed` with `a mail the judge did not card is listed in `/inbox`, never pushed`; append to the status line `; amended 2026-11-26 (mail_judge_failing replaces mail_jev_failing — awaiting Paco's signature)`.
+  a judge outage — mail on, at least one failed judge attempt and no success in the last 60 min, and some mail pending over 60 min; the poller and the sweep share one predicate; once per fault; the next successful judge resolves it) ``; replace `a mail Jev judged `later` is listed in `/inbox`, never pushed` with `a mail the judge did not card is listed in `/inbox`, never pushed`; append to the status line `; amended 2026-11-26 (mail_judge_failing replaces mail_jev_failing — for Paco's signature at merge)`.
 
 If `docs/decisions/README.md`'s rows for 0031–0034 list amendment dates, add `2026-11-26` to each touched row; otherwise leave it.
 
@@ -2844,13 +3029,13 @@ If `docs/decisions/README.md`'s rows for 0031–0034 list amendment dates, add `
 - `` and the Jev state over the last hour (`ok`, `degraded` with
 the fail and answered counts, or `fused` when the ADR 0019 cap has latched) `` → `` and the judge's backlog (`judge: N waiting · M not checked (24h)`) ``.
 - `` a
-Jev outage on mail pages through the Jev incidents plus the sweep's `mail_jev_failing`. `` → `` a failing judge pages `mail_judge_failing` (some mail pending over 60 min while the newest judge attempt failed; the poller and the sweep share one predicate; the next successful judge resolves it). ``
+Jev outage on mail pages through the Jev incidents plus the sweep's `mail_jev_failing`. `` → `` a failing judge pages `mail_judge_failing` (a judge outage — mail on, at least one failed judge attempt and no success in the last 60 min, and some mail pending over 60 min; the poller and the sweep share one predicate; once per fault; the next successful judge resolves it; daemon downtime and `/mail off` never page). ``
 - `` a mail
 item's text (redacted sender name, subject, snippet) `` → `` a mail
 item's text (redacted sender name, subject, snippet, the judge's reason line) ``.
 - `` (`scripts/live-gate-mail-triage.mjs`) `` → `` (`scripts/live-gate-mail-judge.mjs`) ``.
 - Line ~807, the sweep's kind list: `mail_jev_failing` → `mail_judge_failing`.
-- Lines ~1105-1107, the `mail_jev_failing` bullet → `- `mail_judge_failing` (subject `paco`; pages): some `mail.triage` item has been `judge_pending` for more than 60 min and the newest judge attempt failed (`src/mail/judge-health.ts`, shared by the poller and the sweep). The next successful judge resolves it; a judge draining its backlog never re-pages.`
+- Lines ~1105-1107, the `mail_jev_failing` bullet → `- `mail_judge_failing` (subject `paco`; pages): a judge outage: both mail switches on and no auth pause, at least one failed `mail.triage` judge attempt and no successful one in the last 60 min, and some item `judge_pending` for more than 60 min (`src/mail/judge-health.ts`, shared by the poller and the sweep). Paged once per fault; the next successful judge resolves it. Daemon downtime and `/mail off` never page (no failed attempt recorded).`
 
 `docs/reference/decision-map.md:160`, the `mail.triage` row → `| `mail.triage` | rule `mail_floors` (own address, already read, sender rules, backfill) → model `mail_judge` (one one-shot per mail on the `mail_judge` seat; `{notify, reason}` checked per leg) → `fail` = inbox (`judge_pending`, retried) | tool (`perItemRouting`, ADR 0034 2.6) | ping: a mail card now with the judge's inert reason line; inbox: list the mail in /inbox (reversible); a failed judge lists it as not checked and pages `mail_judge_failing`; the fold and thread follow-up are code after the verdict |` (keep the column count of the existing table; check the header first).
 
@@ -2859,7 +3044,7 @@ item's text (redacted sender name, subject, snippet, the judge's reason line) ``
 - Line 376, the kind list: remove `, `mail_jev_failing``.
 - Lines 388-392: delete the `mail_jev_failing` bullet.
 
-`README.md`: `grep -n "Jev\|Wrong urgency\|grouped by kind" README.md` and fix each mail claim: a mail is judged by a model (seat `mail_judge`, Opus then Kimi by default, `HOUGE_MAIL_JUDGE_CHAIN`) against Paco's memory and his last taps; a card has Open and Not needed; `/inbox` marks unjudged mail "not checked". The `/inbox` "grouped by kind" claim stays true for old rows (new rows have no kind and group under `mail`); leave it. Add a link to `docs/reference/configuration.md` for the env var, never its value table.
+`README.md`: `grep -n "Jev\|Wrong urgency\|grouped by kind" README.md` and fix each mail claim: a mail is judged by a model (seat `mail_judge`, the planner's chain by default, `HOUGE_MAIL_JUDGE_CHAIN`) against Paco's memory and his last taps; a card has Open and Not needed; `/inbox` marks unjudged mail "not checked". The `/inbox` "grouped by kind" claim stays true for old rows (new rows have no kind and group under `mail`); leave it. Add a link to `docs/reference/configuration.md` for the env var, never its value table.
 
 `CONTEXT.md`:
 - Line 153, last sentence `Jev sees `MailJevState`, seven fields of it, never the body (ADR 0033 D2).` → `The mail judge sees this item's redacted fields and the first 2,000 characters of its body (fetched per call, never stored), Paco's memory and his last 20 taps as address plus tap (ADR 0034 2.6); the row keeps the judge's redacted reason line (`judge_reason`) and its retry state (`judge_attempts`, `judge_next_at`).`
@@ -2902,7 +3087,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `scripts/live-gate-mail-judge.mjs`
 
 **Interfaces:**
-- Consumes (from `dist/`, after `npm run build` in the worktree): `RunStore`, `storeOptionsFor`, `workspaceTelegramAdapter` (via `loadDist`), `runMailTick`, `pacoAddress`, `inboxView`, `buildJudgePrompt`, `parseJudgeVerdict`, `MAIL_JUDGE_TAPS`, `createMailJudgeSeat`, `triageOne`, `retryDueJudges`, `getBodyExcerpt`, `inert`, `senderLabel`, `seedMailPreferences`, `staticRoleChains`, `createGoogleAuthClient`, `loadHougeEnv`, `createSecretBroker`, `stripSecretsFromEnv`, `resolveSecretsFirewallEnabled`, `TelegramClient`, `createOutboxDispatcher`, `LocalNotificationAdapter`; `scripts/stage4-diff-lib.mjs` (`SetupError`, `cleanupTemp`, `initTemp`, `loadDist`), `scripts/gmail-env.mjs` (`parseEnvText`), `scripts/main-checkout.mjs` (`MAIN_CHECKOUT`).
+- Consumes (from `dist/`, after `npm run build` in the worktree): `RunStore`, `storeOptionsFor`, `workspaceTelegramAdapter` (via `loadDist`), `runMailTick`, `pacoAddress`, `inboxView`, `buildJudgePrompt`, `parseJudgeVerdict`, `MAIL_JUDGE_TAPS`, `createMailJudgeSeat`, `triageOne`, `retryDueJudges`, `getBodyExcerpt`, `getMetadata`, `inert`, `senderLabel`, `seedMailPreferences`, `staticRoleChains`, `createGoogleAuthClient`, `loadHougeEnv`, `createSecretBroker`, `stripSecretsFromEnv`, `resolveSecretsFirewallEnabled`, `TelegramClient`, `createOutboxDispatcher`, `LocalNotificationAdapter`; `scripts/stage4-diff-lib.mjs` (`SetupError`, `cleanupTemp`, `initTemp`, `loadDist`), `scripts/gmail-env.mjs` (`parseEnvText`), `scripts/main-checkout.mjs` (`MAIN_CHECKOUT`).
 - Produces: three stdout lines, exit 0 / 1 / 2.
 
 The gate's PASS criteria fail on silent degradation: a judge that never answers cannot pass line 1 (the five expected ids must be *judged notify*, and every unanswered mail is counted and makes the line INCONCLUSIVE, never PASS), line 2 needs a delivered card whose head carries a reason (not the `· mail` fallback), and line 3 needs the page to open and then resolve.
@@ -2927,8 +3112,10 @@ The gate's PASS criteria fail on silent degradation: a judge that never answers 
 //     Paco in one message for his eye; there is no pass threshold fitted to the stand-in. Unanswered mails are counted: any → INCONCLUSIVE.
 // (2) One live mail end to end: Paco sends himself a bill-style mail whose subject carries --token; PASS when it is stored judge_notify and
 //     its card, whose head carries a reason line, is delivered.
-// (3) A forced chain failure on a synthetic item (example.com): no card, listed as not checked, retried, mail_judge_failing opened past a
-//     1-min window (shortened here), then resolved by the next successful judge.
+// (3) A forced chain failure on a synthetic item (example.com): no card, listed as not checked, retried, mail_judge_failing opened once the
+//     outage outlasts a 1-min window (all three R2 windows shortened here: a failure and no success in the last minute, the item over a
+//     minute old; mail is on, on the copy and in this process), then resolved by the next successful judge. The synthetic id is unknown to
+//     Gmail, so R7's re-check settles a notify as judge_skip: either answer passes.
 // Print contract: ids (mi_/ntf_/inc_ prefixes, Gmail message ids), counts, lanes, reason codes and closed error codes only. Never a subject,
 // sender, snippet, body, reason text, the token or the chat id.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -3004,10 +3191,11 @@ async function deliverOnly(ids) {
 const judge = (p, s) => (G.failJudge ? Promise.resolve({ ok: false, aborted: false }) : G.seat(p, s));
 function triageDeps(policy) {
   return { store: G.store, chatId: G.chatId, pacoAddress: G.pacoAddr, env: process.env, now: () => new Date(), brokerRedact: (s) => G.store.redactSecretValues(s),
-    judge, fetchBody: (id) => G.m.getBodyExcerpt(id, G.gdeps, G.auth), signal: G.abort.signal, ...(policy ? { policy } : {}) };
+    judge, fetchBody: (id) => G.m.getBodyExcerpt(id, G.gdeps, G.auth), signal: G.abort.signal, ...(policy ? { policy } : {}),
+    stillUnread: async (id) => { const r = await G.m.getMetadata(id, G.gdeps, G.auth); return r.ok ? (r.m.labelIds ?? []).includes("UNREAD") : r.kind === "not_found" ? false : null; } };
 }
 function pollDeps() {
-  const { fetchBody: _f, ...rest } = triageDeps();
+  const { fetchBody: _f, stillUnread: _u, ...rest } = triageDeps();
   return { ...rest, gmail: { deps: G.gdeps, auth: G.auth }, hasRefreshToken: G.hasRefresh, signal: G.abort.signal, deadlineMs: TICK_DEADLINE_MS };
 }
 const rewind = () => { const t = new Date(Date.now() - 3_600_000).toISOString(); G.store.setMailState({ last_ok_at: t, last_attempt_at: t }); };
@@ -3019,7 +3207,7 @@ async function pool(xs, n, fn) { let i = 0; await Promise.all(Array.from({ lengt
 // ---- line 1: the replay ----
 async function judgeOne(row, facts, taps) {
   const body = await G.m.getBodyExcerpt(row.gmail_message_id, G.gdeps, G.auth);
-  const r = await judge(G.m.buildJudgePrompt({ item: itemOf(row), body, facts, taps, brokerRedact: (s) => G.store.redactSecretValues(s) }), G.abort.signal);
+  const r = await judge(G.m.buildJudgePrompt({ item: itemOf(row), body, facts, taps, brokerRedact: (s) => G.store.redactSecretValues(s), now: new Date() }), G.abort.signal);
   return r.ok ? G.m.parseJudgeVerdict(r.answer) : null;
 }
 async function sendList(notify, total) {
@@ -3124,7 +3312,7 @@ async function loadMods() {
     "telegram/telegram-daemon.js", "notifications/local-notification-adapter.js"].map(load));
   G.m = Object.assign({}, ...parts);
   for (const k of ["runMailTick", "pacoAddress", "inboxView", "buildJudgePrompt", "parseJudgeVerdict", "MAIL_JUDGE_TAPS", "createMailJudgeSeat", "triageOne", "retryDueJudges",
-    "getBodyExcerpt", "inert", "senderLabel", "seedMailPreferences", "staticRoleChains", "createGoogleAuthClient", "loadHougeEnv", "createSecretBroker", "stripSecretsFromEnv",
+    "getBodyExcerpt", "getMetadata", "inert", "senderLabel", "seedMailPreferences", "staticRoleChains", "createGoogleAuthClient", "loadHougeEnv", "createSecretBroker", "stripSecretsFromEnv",
     "resolveSecretsFirewallEnabled", "TelegramClient", "createOutboxDispatcher", "LocalNotificationAdapter"]) if (G.m[k] === undefined) throw new SetupError(`${k} missing from dist: rebuild`);
 }
 function buildClients(broker, root) {
@@ -3251,7 +3439,7 @@ Expected: green, nothing skipped. Then the whole-branch reviews (different-model
 
 - [ ] **Step 2: Bookkeeping**
 
-`tasks/todo.md`: the state line from Task 9 becomes `Mail judged by a model: shipped <date>; four preference facts seeded; Gemini joins the seat with google-via-agy.` `sessions.md`: one arc entry (what shipped, the gate lines, the residuals C8 and C10, the ADR 0032/0031 drafts awaiting Paco's signature). `tasks/lessons.md`: add a rule only if a mistake was made and caught.
+`tasks/todo.md`: the state line from Task 9 becomes `Mail judged by a model: shipped <date>; four preference facts seeded; Gemini joins the seat with google-via-agy.` `sessions.md`: one arc entry (what shipped, the gate lines, the residuals C8 and C10, the ADR 0032/0031 amendments for Paco's signature at merge). After Paco confirms, delete the dropped `mail-quiet` branch and its worktree (spec §3.8): `git worktree remove .worktrees/mail-quiet --force && git branch -D mail-quiet` — its uncommitted edits go with it, which is the point; never before his yes. `tasks/lessons.md`: add a rule only if a mistake was made and caught.
 
 ```bash
 git add tasks/todo.md sessions.md tasks/lessons.md
@@ -3260,9 +3448,14 @@ git commit -m "docs: ship notes for the mail judge
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 3: Merge, rebuild, kickstart, seed (Tier A per AGENTS.md)**
+- [ ] **Step 3: Merge, rebuild, seed, then kickstart (Tier A per AGENTS.md; ruling R6)**
 
-After merging to `main` in the main checkout: `npm run build`; check `houge.parked` / `houge.kill` and that no run is in flight; `launchctl kickstart -k gui/$(id -u)/com.houge.daemon`; verify the new pid and that the boot ran the `2026-11-26-mail-judge` migration (`sqlite3 -readonly houge.sqlite "SELECT version FROM schema_migrations WHERE version='2026-11-26-mail-judge'"`). Confirm the chat the facts belong to: `sqlite3 -readonly houge.sqlite "SELECT DISTINCT chat_id FROM episodic_facts WHERE status='active'"` equals `HOUGE_TELEGRAM_CHAT_ID` in `.env`; then run `npm run houge -- mail seed-prefs` once. Expected: `mail seed-prefs: 4 saved (fact ids …), 0 already seeded`; the four lines appear on `/changes`. Push only when every gate is green (Tier A).
+After merging to `main` in the main checkout:
+1. `npm run build`.
+2. Confirm the chat the facts belong to: `sqlite3 -readonly houge.sqlite "SELECT DISTINCT chat_id FROM episodic_facts WHERE status='active'"` equals `HOUGE_TELEGRAM_CHAT_ID` in `.env`.
+3. **Seed before the kickstart** (R6: `judge_skip` is final, so no mail may be judged without Paco's preferences): `npm run houge -- mail seed-prefs`. It opens the live DB with the new build, which runs the `2026-11-26-mail-judge` migration; the old daemon still running is rollback-safe on the migrated DB (Task 1 Step 5 proved it). Expected: `mail seed-prefs: 4 saved (fact ids …), 0 already seeded`; the four lines appear on `/changes`.
+4. Check `houge.parked` / `houge.kill` and that no run is in flight; `launchctl kickstart -k gui/$(id -u)/com.houge.daemon`; verify the new pid, `sqlite3 -readonly houge.sqlite "SELECT version FROM schema_migrations WHERE version='2026-11-26-mail-judge'"` → one row, and the four core facts active (`SELECT COUNT(*) FROM episodic_facts WHERE status='active' AND is_core=1` ≥ 7).
+5. Push only when every gate is green (Tier A). The report names the ADR 0032 and ADR 0031 amendments as for Paco's signature (R8).
 
 ---
 
@@ -3270,4 +3463,5 @@ After merging to `main` in the main checkout: `npm run build`; check `houge.park
 
 - **Spec coverage:** §3.1 floors and store-first → Task 7 (`mailFloors`, `storePending`); §3.2 seat, chain, `accept`, prompt, output, reason storage, ladder → Tasks 3, 4, 7; §3.3 body excerpt → Task 4 (+ Task 7 fallback test); §3.4 preferences and taps → Tasks 2, 4, 5; §3.5 retries, `judge_failed`, `mail_judge_failing` → Tasks 2, 6, 7; §3.6 card and `/inbox` → Task 7; §3.7 storage → Task 1; §3.8 removals → Tasks 6, 7, 8; §4 ADR 0034 2.6 text, 2.1/2.5, 0033, AGENTS.md → Tasks 7, 9; §5 unit tests, ADR tests, migration proof, live gate → Tasks 1–7, 10.
 - **Placeholders:** none; the two "check before running" notes name exact files to read, not work left undone.
-- **Type consistency:** `MailJudge`, `JudgePolicy`, `TriageDeps`, `WriteDeps`, `MailTap`, `MailTriageDetail.judge_reason`, `judgeStored`, `retryDueJudges`, `mailJudgeFailing`, `createMailJudgeSeat` are defined once and used with the same names and shapes in every later task.
+- **Type consistency:** `MailJudge`, `JudgePolicy`, `TriageDeps`, `WriteDeps`, `MailTap`, `MailTriageDetail.judge_reason`, `judgeStored`, `judgePass`, `retryDueJudges`, `mailJudgeFailing(store, env, now, windowMs?)`, `claimMailJudge`, `noteMailJudgeDecision`, `lastMailJudgeSuccessAt`, `countMailJudgeFails`, `mailJudgeDeadlineMs`, `createMailJudgeSeat` are defined once and used with the same names and shapes in every later task.
+- **Rev 2 (review taken):** R1–R8 applied as listed under "Orchestrator rulings applied in rev 2"; the review's BLOCKER (a fourth audit call site) is R3.
