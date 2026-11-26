@@ -157,6 +157,7 @@ looks.
 **Residuals named, accepted by this signature:**
 - a mail can make its own card's reason line say something persuasive (120 chars, inert, under the sender's name);
 - a sender who floods more than 6 cards an hour folds later cards into the hourly "more mail, see /inbox" card.
+- Distilled memory facts (not only facts Paco saved) reach the judge; a fact steered into memory could shift later verdicts. Facts from tool input are proposals for Paco's tap; facts distilled from his own turns are not re-checked against their wording.
 
 **Also amended in the same branch:** ADR 0034 2.1 (wording only: the allowance holder), 2.5 (the `routedPerItem` arm:
 `fail` is the `inbox` lane with reason `judge_pending`, not the card lane), its entry table row and the rows naming the

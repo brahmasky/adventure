@@ -15,7 +15,7 @@
 Every task's requirements include these. Values are copied from the spec; do not change them.
 
 - Body excerpt: `format=full`, decoded by `decodeMessageBody` (`src/capabilities/gmail-read.ts:147`), **cut at 2,000 characters**; best effort; never stored; a failure never fails the tick nor moves/holds the cursor; on failure the judge gets subject and snippet and is told "body unavailable".
-- Judge output: exactly `{"notify": true|false, "reason": "<= 120 chars"}`; anything else is `invalid_output` for that leg and the chain walks on.
+- Judge output: exactly `{"notify": true|false, "reason": "<= 120 chars"}`, bare or as the whole answer inside one json code fence (final-review ruling: harmless, it saves a needless fall-through); anything else is `invalid_output` for that leg and the chain walks on.
 - `reason` is redacted, rendered inert (`inert()`) and stored in nullable `mail_items.judge_reason`, cleared by retention (`HOUGE_MAIL_TEXT_DAYS`) and `/mail purge`.
 - Tap examples: Paco's **last 20 mail taps**, each the sender's validated address (`parseFrom`) and the tap ("Not needed", "Should have pinged") only; no subject, no reason text.
 - Memory: active `episodic_facts` (`status = 'active'`), **core facts first**.
