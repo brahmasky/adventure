@@ -25,7 +25,7 @@ describe("mailJudgeFailing (R2)", () => {
     s.insertMailItem(pending(1, 0));
     attempt(s, "fail", 50);
     expect(mailJudgeFailing(s, ENV, at(60))).toBeNull(); // the item is exactly 60 min old, not more
-    expect(mailJudgeFailing(s, ENV, at(61))).toBe(1);
+    expect(mailJudgeFailing(s, ENV, at(61))).toEqual({ pending: 1, oldest_item: "mi_1" });
     attempt(s, "model", 62);
     expect(mailJudgeFailing(s, ENV, at(63))).toBeNull(); // a success in the window: recovering, the backlog drains without a page
     s.close();
@@ -35,7 +35,7 @@ describe("mailJudgeFailing (R2)", () => {
     s.insertMailItem(pending(1, 0));
     attempt(s, "model", 10); // 120 min before `now`: outside the 60 min window
     attempt(s, "fail", 100);
-    expect(mailJudgeFailing(s, ENV, at(130))).toBe(1);
+    expect(mailJudgeFailing(s, ENV, at(130))).toMatchObject({ pending: 1 });
     s.close();
   });
   it("silence is not an outage: no failed attempt in the window (daemon down) never pages", () => {
@@ -49,7 +49,7 @@ describe("mailJudgeFailing (R2)", () => {
     const s = on(RunStore.openInMemory());
     s.insertMailItem(pending(1, 0));
     attempt(s, "fail", 70);
-    expect(mailJudgeFailing(s, ENV, at(75))).toBe(1);
+    expect(mailJudgeFailing(s, ENV, at(75))).toMatchObject({ pending: 1 });
     expect(mailJudgeFailing(s, { HOUGE_MAIL_ENABLED: "0" } as NodeJS.ProcessEnv, at(75))).toBeNull();
     s.setMailState({ last_error_code: "auth" });
     expect(mailJudgeFailing(s, ENV, at(75))).toBeNull();
@@ -68,6 +68,31 @@ describe("mailJudgeFailing (R2)", () => {
     expect(pages(s)).toBe(1); // one page per fault, not per trigger
     expect(resolveJudgeFailing(s, at(5))).toBe(1);
     expect(open(s)).toEqual([]);
+    s.close();
+  });
+  it("once per fault (Fable 1): after a resolve, the same oldest pending item does not page again within 24 h; a new oldest item does", () => {
+    const s = on(RunStore.openInMemory());
+    s.insertMailItem(pending(1, 0));
+    attempt(s, "fail", 70);
+    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(70) })).toBe(true);
+    expect(JSON.parse(s.listOpenIncidents()[0]!.detail_json)).toEqual({ pending: 1, oldest_item: "mi_1" });
+    attempt(s, "model", 80); // another mail judged: resolves it; mi_1 is still pending
+    resolveJudgeFailing(s, at(80));
+    attempt(s, "fail", 150);
+    expect(mailJudgeFailing(s, ENV, at(150))).toBeNull(); // the sweep reads this same predicate
+    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(150) })).toBe(false);
+    s.insertMailItem(pending(0, -10)); // an older pending item is a different fault
+    expect(mailJudgeFailing(s, ENV, at(150))).toEqual({ pending: 2, oldest_item: "mi_0" });
+    s.close();
+  });
+  it("the same oldest item pages again once the last page is over 24 h old", () => {
+    const s = on(RunStore.openInMemory());
+    s.insertMailItem(pending(1, 0));
+    attempt(s, "fail", 70);
+    expect(pageJudgeFailing(s, { chatId: "555", env: ENV, now: at(70) })).toBe(true);
+    resolveJudgeFailing(s, at(80));
+    attempt(s, "fail", 80 + 24 * 60 + 1);
+    expect(mailJudgeFailing(s, ENV, at(80 + 24 * 60 + 1))).toMatchObject({ oldest_item: "mi_1" });
     s.close();
   });
 });

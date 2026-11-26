@@ -280,3 +280,17 @@ describe("final review: the daemon's stop is not a failure (Fable 5)", () => {
     h.store.close();
   });
 });
+
+describe("final review: one page per fault (Fable 1)", () => {
+  it("one poison mail, one ordinary mail every 2 h, a pass every 5 min for 23 h: mail_judge_failing opens exactly once", async () => {
+    const h = harness(async (p) => (p.includes("Poison-Subject") ? { ok: false, aborted: false } : { ok: true, answer: SKIP }));
+    await triageOne(h.d, meta("poison", { subject: "Poison-Subject" }), { known_sender: false, backfill: false });
+    for (let t = 5; t <= 23 * 60; t += 5) {
+      h.clock.now = mins(t);
+      if (t % 120 === 0) await triageOne(h.d, meta(`ok${t}`), { known_sender: false, backfill: false, judge: false });
+      await judgePass(h.d, h.clock.now, 90_000);
+    }
+    expect(incidentsOpened(h.store)).toBe(1);
+    h.store.close();
+  });
+});

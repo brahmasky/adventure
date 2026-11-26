@@ -292,8 +292,8 @@ function mailViolations(store: RunStore, now: string, env: NodeJS.ProcessEnv): I
     const since = st.last_ok_at ?? st.enabled_at ?? now;
     out.push({ kind: "mail_poll_failing", subject: "paco", detail: { minutes: Math.floor((at.getTime() - Date.parse(since)) / 60_000) } });
   }
-  const n = mailJudgeFailing(store, env, at);
-  if (n !== null) out.push({ kind: "mail_judge_failing", subject: "paco", detail: { pending: n } });
+  const f = mailJudgeFailing(store, env, at);
+  if (f !== null) out.push({ kind: "mail_judge_failing", subject: "paco", detail: { ...f } });
   return out;
 }
 

@@ -74,6 +74,7 @@ describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5, ruling R2)", (
     pendingItem(store, 61);
     judged(store, "fail", 5);
     expect(kinds(store)).toEqual(["mail_judge_failing"]);
+    expect(detectViolations(store, NOW, ENV).find((v) => v.kind === "mail_judge_failing")).toMatchObject({ detail: { pending: 1, oldest_item: "mi_61" } });
     judged(store, "model", 1);
     expect(kinds(store)).toEqual([]);
     store.close();

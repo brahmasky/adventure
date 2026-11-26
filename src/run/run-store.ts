@@ -8056,6 +8056,12 @@ export class RunStore {
     return this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_pending' AND created_at < ?`).get<{ n: number }>(cutoffIso)?.n ?? 0;
   }
 
+  /** The oldest pending item stored before the cutoff (the fault mail_judge_failing names), or null. */
+  oldestMailJudgeOverdue(cutoffIso: string): string | null {
+    return this.db.prepare(`SELECT item_id FROM mail_items WHERE reason_code = 'judge_pending' AND created_at < ? ORDER BY created_at ASC, item_id ASC LIMIT 1`)
+      .get<{ item_id: string }>(cutoffIso)?.item_id ?? null;
+  }
+
   /** The newest successful judge (entry version 2 on: Jev-era rows never count). */
   lastMailJudgeSuccessAt(): string | null {
     return this.db.prepare(`SELECT MAX(created_at) AS t FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung = 'model'`)
