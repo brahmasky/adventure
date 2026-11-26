@@ -127,7 +127,7 @@ function chatQueued(res: NotificationQueueResult, what: string): Extract<Notific
 }
 
 function enqueueCard(d: TriageDeps, row: MailItemInsert, jevUnavailable: boolean, now: Date): void {
-  const payload = mailCardPayload({ item: { ...row, seen_at: null, text_cleared_at: null }, pacoAddress: d.pacoAddress, quiet: quietNow(d, now), jevUnavailable });
+  const payload = mailCardPayload({ item: { ...row, seen_at: null, text_cleared_at: null, judge_reason: row.judge_reason ?? null, judge_attempts: row.judge_attempts ?? 0, judge_next_at: row.judge_next_at ?? null }, pacoAddress: d.pacoAddress, quiet: quietNow(d, now), jevUnavailable });
   const res = chatQueued(d.store.enqueueNotification({ topic: "mail_card", target: { kind: "telegram", chat_id: d.chatId }, intent_type: "progress",
     idempotency_key: `mail:${row.gmail_message_id}`, correlation_id: row.item_id, payload }), "card");
   d.store.setMailItemNotification(row.item_id, res.record.notification_id);

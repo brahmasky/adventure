@@ -1208,18 +1208,26 @@ const STANDING_APPROVAL_DDL = `
   CREATE INDEX IF NOT EXISTS standing_deny_idx ON standing_approvals(chat_id, action_fingerprint, denied_until);
   CREATE TABLE IF NOT EXISTS standing_uses (standing_id TEXT NOT NULL, run_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, used_at TEXT NOT NULL, PRIMARY KEY (standing_id, run_id));`;
 
-/** SP2 mail triage spec §4 (+ plan: thread_followup, enabled_at, last_attempt_at, backoff_n, retention_on). Additive; the previous build never reads these. */
-const MAIL_TRIAGE_DDL = `
-  CREATE TABLE IF NOT EXISTS mail_items (
+/**
+ * `mail_items` as one statement, so the mail-judge rebuild and a fresh store build the same table (pattern of the dropped
+ * mail-quiet 9c567356). 2026-11-26 (spec 2026-11-25 §3.7): the judge reasons join the CHECK, the jev_* reasons stay for old rows,
+ * and three nullable judge columns are appended.
+ */
+const MAIL_ITEMS_TABLE = `
+  CREATE TABLE mail_items (
     item_id TEXT PRIMARY KEY, gmail_message_id TEXT NOT NULL UNIQUE, gmail_thread_id TEXT NOT NULL,
     from_address TEXT NOT NULL, from_name TEXT, known_sender INTEGER NOT NULL, labels_json TEXT NOT NULL,
     important INTEGER NOT NULL, received_at TEXT NOT NULL, subject TEXT, snippet TEXT,
     lane TEXT NOT NULL CHECK (lane IN ('ping','inbox')),
     kind TEXT CHECK (kind IS NULL OR kind IN ('fyi','action','risk','noise')),
     reason_code TEXT NOT NULL CHECK (reason_code IN ('jev_now','jev_later','jev_unsure','jev_unavailable','rule_always',
-      'rule_never','own_output','backfill','folded','routing_refused')),
+      'rule_never','own_output','backfill','folded','routing_refused','already_read','judge_pending','judge_notify','judge_skip','judge_failed')),
     thread_followup INTEGER NOT NULL DEFAULT 0,
-    decision_id TEXT, notification_id TEXT, seen_at TEXT, text_cleared_at TEXT, created_at TEXT NOT NULL);
+    decision_id TEXT, notification_id TEXT, seen_at TEXT, text_cleared_at TEXT, created_at TEXT NOT NULL,
+    judge_reason TEXT, judge_attempts INTEGER NOT NULL DEFAULT 0, judge_next_at TEXT);`;
+/** SP2 mail triage spec §4 (+ plan: thread_followup, enabled_at, last_attempt_at, backoff_n, retention_on). Additive; the previous build never reads these. */
+const MAIL_TRIAGE_DDL = `
+  ${MAIL_ITEMS_TABLE.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS")}
   CREATE INDEX IF NOT EXISTS mail_items_lane_seen ON mail_items(lane, seen_at, received_at);
   CREATE TABLE IF NOT EXISTS mail_sender_rules (rule_id TEXT PRIMARY KEY, address TEXT NOT NULL UNIQUE,
     action TEXT NOT NULL CHECK (action IN ('always','never')), source_item_id TEXT, created_at TEXT NOT NULL);
@@ -1303,19 +1311,28 @@ const GROW_STAGED_PATCH_COLUMNS = ["state", "claimed_at", "next_attempt_at", "au
 
 export type MailLane = "ping" | "inbox";
 export type MailKind = "fyi" | "action" | "risk" | "noise";
-export type MailReason = "jev_now" | "jev_later" | "jev_unsure" | "jev_unavailable" | "rule_always" | "rule_never" | "own_output" | "backfill" | "folded" | "routing_refused";
+/** `jev_*` are kept for rows written before 2026-11-26; new rows carry the floor and judge codes (spec 2026-11-25 §3.7). */
+export type MailReason = "jev_now" | "jev_later" | "jev_unsure" | "jev_unavailable" | "rule_always" | "rule_never" | "own_output" | "backfill" | "folded"
+  | "routing_refused" | "already_read" | "judge_pending" | "judge_notify" | "judge_skip" | "judge_failed";
 export interface MailItemInsert {
   item_id: string; gmail_message_id: string; gmail_thread_id: string; from_address: string; from_name: string | null;
   known_sender: boolean; labels: readonly string[]; important: boolean; received_at: string; subject: string | null; snippet: string | null;
   lane: MailLane; kind: MailKind | null; reason_code: MailReason; thread_followup: boolean; decision_id: string | null; notification_id: string | null; created_at: string;
+  /** The judge's redacted reason line (spec §3.2); absent = null. */
+  judge_reason?: string | null; judge_attempts?: number; judge_next_at?: string | null;
 }
-export interface MailItemRow extends MailItemInsert { seen_at: string | null; text_cleared_at: string | null }
+export interface MailItemRow extends MailItemInsert {
+  seen_at: string | null; text_cleared_at: string | null; judge_reason: string | null; judge_attempts: number; judge_next_at: string | null;
+}
 export interface MailStateRow {
   enabled: boolean; enabled_at: string | null; history_id: string | null; last_ok_at: string | null; last_error_code: string | null; failing_since: string | null;
   last_attempt_at: string | null; backoff_n: number; retention_on: string | null;
 }
 type MailItemDbRow = Omit<MailItemRow, "known_sender" | "labels" | "important" | "thread_followup"> & { known_sender: number; labels_json: string; important: number; thread_followup: number };
 const MAIL_ITEM_COLUMNS = `item_id, gmail_message_id, gmail_thread_id, from_address, from_name, known_sender, labels_json, important, received_at, subject, snippet,
+  lane, kind, reason_code, thread_followup, decision_id, notification_id, seen_at, text_cleared_at, created_at, judge_reason, judge_attempts, judge_next_at`;
+/** The 2026-11-09 table's 20 columns: what the mail-judge rebuild copies (the three judge columns take their defaults). Never change it. */
+const MAIL_ITEM_COLUMNS_V1 = `item_id, gmail_message_id, gmail_thread_id, from_address, from_name, known_sender, labels_json, important, received_at, subject, snippet,
   lane, kind, reason_code, thread_followup, decision_id, notification_id, seen_at, text_cleared_at, created_at`;
 const toMailItem = (r: MailItemDbRow): MailItemRow => {
   const { labels_json, known_sender, important, thread_followup, ...rest } = r;
@@ -7902,9 +7919,10 @@ export class RunStore {
   // --- SP2 mail triage (spec 2026-11-09 §4). Text columns hold redacted text only; never log them. ---
 
   insertMailItem(i: MailItemInsert): void {
-    this.db.prepare(`INSERT INTO mail_items (${MAIL_ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`)
+    this.db.prepare(`INSERT INTO mail_items (${MAIL_ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`)
       .run(i.item_id, i.gmail_message_id, i.gmail_thread_id, i.from_address, i.from_name, i.known_sender ? 1 : 0, JSON.stringify(i.labels), i.important ? 1 : 0,
-        i.received_at, i.subject, i.snippet, i.lane, i.kind, i.reason_code, i.thread_followup ? 1 : 0, i.decision_id, i.notification_id, i.created_at);
+        i.received_at, i.subject, i.snippet, i.lane, i.kind, i.reason_code, i.thread_followup ? 1 : 0, i.decision_id, i.notification_id, i.created_at,
+        i.judge_reason ?? null, i.judge_attempts ?? 0, i.judge_next_at ?? null);
   }
 
   hasMailItem(gmail_message_id: string): boolean {
@@ -9086,6 +9104,7 @@ export class RunStore {
     this.applyLoudDegradationMigration();
     this.applyHostileScheduleEventMigration();
     this.applyMailTriageMigration();
+    this.applyMailJudgeMigration();
     this.applyGrowZoneMigration();
   }
 
@@ -9106,6 +9125,28 @@ export class RunStore {
       const applied = this.db.prepare(`SELECT version FROM schema_migrations WHERE version = ?`).get<{ version: string }>(version);
       this.db.exec(MAIL_TRIAGE_DDL);
       if (!applied) this.db.prepare(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`).run(version, new Date().toISOString());
+    });
+  }
+
+  /**
+   * Mail judge 2026-11-26 (spec 2026-11-25 §3.7): `mail_items.reason_code` admits the judge codes and the table gains `judge_reason`,
+   * `judge_attempts`, `judge_next_at`. SQLite cannot alter a CHECK, so a table built by the old DDL is rebuilt in one transaction:
+   * rename, create, copy the 20 old columns, assert the counts, drop the old table (its index goes with it), recreate the index. A table
+   * already built with the new DDL (a fresh store) only gets the version row. Nothing else names `mail_items` (no trigger or view).
+   */
+  private applyMailJudgeMigration(): void {
+    const version = "2026-11-26-mail-judge";
+    this.inTransaction(() => {
+      if (this.db.prepare(`SELECT version FROM schema_migrations WHERE version = ?`).get<{ version: string }>(version)) return;
+      const ddl = this.db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mail_items'`).get<{ sql: string }>()?.sql ?? "";
+      if (!ddl.includes("judge_pending")) {
+        const before = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items`).get<{ n: number }>()?.n ?? 0;
+        this.db.exec(`ALTER TABLE mail_items RENAME TO mail_items_old;\n${MAIL_ITEMS_TABLE}\nINSERT INTO mail_items (${MAIL_ITEM_COLUMNS_V1}) SELECT ${MAIL_ITEM_COLUMNS_V1} FROM mail_items_old;`);
+        const after = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items`).get<{ n: number }>()?.n ?? -1;
+        if (after !== before) throw new Error(`mail judge migration: ${before} rows before, ${after} after`);
+        this.db.exec(`DROP TABLE mail_items_old;\nCREATE INDEX IF NOT EXISTS mail_items_lane_seen ON mail_items(lane, seen_at, received_at);`);
+      }
+      this.db.prepare(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`).run(version, new Date().toISOString());
     });
   }
 
