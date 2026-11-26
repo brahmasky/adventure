@@ -3,7 +3,7 @@
  * the only mail egress is the mail judge's prompt, which carries the redacted fields and masks a planted code and link token. Changing
  * this rule changes this test in the same commit.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { GmailMetadata } from "../../src/mail/envelope.js";
@@ -23,6 +23,10 @@ describe("ADR 0033 D2 (2026-11-26): Jev no longer receives mail", () => {
     const files = readdirSync(join(ROOT, "src", "mail")).filter((f) => f.endsWith(".ts")).map((f) => join(ROOT, "src", "mail", f));
     files.push(join(ROOT, "src", "decisions", "entries", "mail-triage.ts"));
     for (const f of files) expect(readFileSync(f, "utf8")).not.toMatch(/from "\.\.\/(\.\.\/)?jev\//);
+  });
+  it("the Jev mail request and its questions are gone", () => {
+    expect(existsSync(join(ROOT, "src", "jev", "questions", "mail.ts"))).toBe(false);
+    expect(existsSync(join(ROOT, "src", "jev", "mail-ask.ts"))).toBe(false);
   });
   it("the judge's prompt is the egress: the address is sent, the planted code and link token are masked in body and headers", async () => {
     const store = RunStore.openInMemory();

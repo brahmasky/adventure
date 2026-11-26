@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildItemState, jevStateOf, parseFrom, type GmailMetadata } from "../../src/mail/envelope.js";
+import { buildItemState, parseFrom, type GmailMetadata } from "../../src/mail/envelope.js";
 import { HEADER_FIELD_CAP } from "../../src/capabilities/gmail-read.js";
 
 const id = (s: string) => s;
@@ -43,12 +43,5 @@ describe("buildItemState", () => {
     expect(buildItemState(meta({ labelIds: ["INBOX", "IMPORTANT"] }), x).important).toBe(true);
     expect(buildItemState(meta({ labelIds: ["INBOX"] }), x).important).toBe(false);
     expect(buildItemState(meta(), x).received_at).toBe(new Date(1762646400000).toISOString());
-  });
-});
-
-describe("jevStateOf", () => {
-  it("exposes exactly the seven keys", () => {
-    const keys = Object.keys(jevStateOf(buildItemState(meta(), x))).sort();
-    expect(keys).toEqual(["from_name", "from_address", "known_sender", "subject", "snippet", "labels", "important"].sort());
   });
 });
