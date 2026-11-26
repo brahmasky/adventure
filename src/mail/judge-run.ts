@@ -14,7 +14,8 @@ import { ago, decideQueued, ENTRY, enqueueCard, enqueueFold, flush, logRefused, 
  * first, with no model call). Before any model call the attempt is CLAIMED (ruling R4): attempts + 1 and the next try written on their
  * own, so a throw later in settle or defer can never leave the item due now; past 24 h the claim marks it `judge_failed` and no call is
  * made. The prompt is built by code from this mail alone, Paco's memory and his last taps. An answer settles the row and its card in one
- * transaction (a retried item's card first re-checks UNREAD, R7); a failure notes its decision row and checks the outage page.
+ * transaction (a sender rule Paco made during the call still wins; a retried item's card first re-checks UNREAD, R7); a failed attempt,
+ * wherever it failed, notes its fail row and checks the outage page; a call the daemon's stop cut records nothing.
  */
 export async function judgeStored(d: TriageDeps, item_id: string): Promise<TriageOutcome> {
   const row = d.store.getMailItem(item_id);
@@ -26,7 +27,7 @@ export async function judgeStored(d: TriageDeps, item_id: string): Promise<Triag
   const stop = { aborted: false };
   const { r, queued } = await decideQueued(s, needsModel ? () => askJudge(d, s, stop) : undefined);
   if (r.rung === "fail") return stop.aborted ? PENDING : defer(d, row, queued, d.now()); // the daemon's stop is no failure (Fable 5): the claim stands
-  const read = await readMeanwhile(d, row, r);
+  const read = await readMeanwhile(d, row, withRuleNow(d, s, r).r); // a rule tapped during the call decides whether R7 runs
   const settled = settle(d, s, row, r, queued, d.now(), read);
   if (settled !== null) return settled;
   return needsModel ? failAttempt(d, s, row) : outcomeOf(row);
@@ -127,19 +128,38 @@ async function readMeanwhile(d: TriageDeps, row: MailItemRow, r: Decision): Prom
 
 const READ_MEANWHILE: Routed = { lane: "inbox", reason: "judge_skip", foldDue: false, thread_followup: false, refused: false };
 
-/** An answered decision: the row update, its strict decision row and (for a card) the card in one transaction; then resolve the page. Null when the write threw (rolled back). */
+/**
+ * Codex 1: Paco's sender rule as it stands now, after the judge's await. A rule made meanwhile overrides the verdict with its own floor
+ * answer (no reason line: the card says it is the rule's); the flushed decision row stays the model's answer.
+ */
+function withRuleNow(d: TriageDeps, s: MailTriageState, r: Decision): { s: MailTriageState; r: Decision } {
+  const rule = d.store.senderRule(s.item.from_address)?.action ?? null;
+  if (rule === null || rule === s.rule) return { s, r };
+  const ruled: MailTriageState = { ...s, rule };
+  const f = mailFloors(ruled);
+  return "abstain" in f ? { s, r } : { s: ruled, r: { ...r, verdict: f.verdict, reason: f.reason ?? null, detail: f.detail ?? { judge_reason: null } } };
+}
+
+/**
+ * An answered decision: the row update, its strict decision row and (for a card) the card in one transaction, routed by the sender
+ * rule as read inside it (codex 1); then resolve the page. Null when the write threw (rolled back).
+ */
 function settle(d: TriageDeps, s: MailTriageState, row: MailItemRow, r: Decision, queued: Queued, now: Date, read: boolean): TriageOutcome | null {
-  const routed = read ? READ_MEANWHILE : routeOf(d.store, s, r, now);
   const nowIso = now.toISOString();
-  const judge_reason = read ? "already read" : r.rung === "model" ? redactMailText(r.detail?.judge_reason ?? undefined, MAIL_JUDGE_REASON_MAX, d.brokerRedact) : null;
+  let routed: Routed;
   try {
-    d.store.inTransaction(() => {
+    routed = d.store.inTransaction(() => {
+      const ruled = withRuleNow(d, s, r);
+      const readNow = read && ruled.r.verdict === "ping";
+      const out = readNow ? READ_MEANWHILE : routeOf(d.store, ruled.s, ruled.r, now);
+      const judge_reason = readNow ? "already read" : ruled.r.rung === "model" ? redactMailText(ruled.r.detail?.judge_reason ?? undefined, MAIL_JUDGE_REASON_MAX, d.brokerRedact) : null;
       const decision_id = flush(d.store, queued, nowIso);
-      if (!d.store.settleMailJudge({ item_id: row.item_id, lane: routed.lane, reason_code: routed.reason, judge_reason, thread_followup: routed.thread_followup, decision_id }))
+      if (!d.store.settleMailJudge({ item_id: row.item_id, lane: out.lane, reason_code: out.reason, judge_reason, thread_followup: out.thread_followup, decision_id }))
         throw Object.assign(new Error("mail item no longer pending"), { code: "MAIL_JUDGE_SETTLED" });
-      if (routed.refused) logRefused(d.store, row.item_id, nowIso);
-      if (routed.lane === "ping") enqueueCard(d, storedRow(d.store, row.item_id), now);
-      if (routed.foldDue) enqueueFold(d, now);
+      if (out.refused) logRefused(d.store, row.item_id, nowIso);
+      if (out.lane === "ping") enqueueCard(d, storedRow(d.store, row.item_id), now);
+      if (out.foldDue) enqueueFold(d, now);
+      return out;
     });
   } catch (e) {
     writeFailed(d, row.item_id, e, nowIso); // the claim already moved the next try: no hot loop (R4)

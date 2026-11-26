@@ -311,3 +311,43 @@ describe("final review: a purge during the call (Fable 6)", () => {
     h.store.close();
   });
 });
+
+describe("final review: a sender rule tapped while the call runs wins (codex 1)", () => {
+  const tapRule = (h: ReturnType<typeof harness>, action: "always" | "never") =>
+    h.store.upsertSenderRule({ rule_id: `r-${action}`, address: "ann@example.com", action, source_item_id: null, created_at: T0.toISOString() });
+  it("never: the notify answer is settled rule_never in /inbox, no card", async () => {
+    let h!: ReturnType<typeof harness>;
+    h = harness(async () => { tapRule(h, "never"); return { ok: true, answer: NOTIFY }; });
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ lane: "inbox", reason: "rule_never", notified: false });
+    expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "rule_never", judge_reason: null });
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+  it("always: the skip answer still cards, as the rule's card", async () => {
+    let h!: ReturnType<typeof harness>;
+    h = harness(async () => { tapRule(h, "always"); return { ok: true, answer: SKIP }; });
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ lane: "ping", reason: "rule_always", notified: true });
+    const text = cardText(h.store)[0] ?? "";
+    expect(text).toContain("your always-ping rule");
+    expect(text).not.toContain("Newsletter");
+    h.store.close();
+  });
+  it("always on a retried item: R7 still re-checks UNREAD, and a mail Paco read is not carded", async () => {
+    let calls = 0;
+    const checks: string[] = [];
+    let h!: ReturnType<typeof harness>;
+    h = harness(async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, aborted: false };
+      tapRule(h, "always");
+      return { ok: true, answer: SKIP };
+    }, { stillUnread: async (id) => { checks.push(id); return false; } });
+    await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false });
+    h.clock.now = mins(5);
+    await retryDueJudges(h.d, h.clock.now, 90_000);
+    expect(checks).toEqual(["m1"]);
+    expect(h.row()).toMatchObject({ lane: "inbox", reason_code: "judge_skip", judge_reason: "already read" });
+    expect(drainOutbox(h.store).size).toBe(0);
+    h.store.close();
+  });
+});
