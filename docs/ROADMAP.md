@@ -286,7 +286,7 @@ rule with undo, a storm fold, silent thread follow-ups, 30-day text retention, `
 change of meaning approved with the spec), with amendments to 0033, 0025, 0015, 0031. **Shipped; later slices:** SP2's later
 slices (sending `/approve`-gated, Calendar, reminders, files).
 
-**2026-11-26 — mail judged by a model** (spec 2026-11-25-mail-judged-by-model): Jev leaves the mail path; a model judges each new unread mail against Paco's memory (four preference facts seeded at deploy) and his taps; failures stay listed, retry and page `mail_judge_failing`. **Next:** the live gate (`scripts/live-gate-mail-judge.mjs`), merge, kickstart, `houge mail seed-prefs`; Gemini joins the seat with the google-via-agy merge.
+**2026-11-26 — mail judged by a model** (spec 2026-11-25-mail-judged-by-model): Jev leaves the mail path; a model judges each new unread mail against Paco's memory (four preference facts seeded at deploy) and his taps; failures stay listed, retry and page `mail_judge_failing`. **Next:** the live gate (`scripts/live-gate-mail-judge.mjs`), merge, `houge mail seed-prefs` (before the kickstart, R6), kickstart; Gemini joins the seat with the google-via-agy merge.
 
 **Next SP2 slice (decided 2026-11-09, not specced): Google Workspace MCP in omp.** Toward a Houge on omp that is as capable as Claude Code, on-demand Gmail/Calendar/Drive breadth comes from Google's Workspace MCP servers rather than one hand-built bridge tool per API; the slice-1 poller and `mail.triage` stay, because MCP cannot push new mail. Probe first (omp MCP support under the policy hook, approvals for writes, reader wall on reads), then spec; it needs a new OAuth client marked agentic. Calendar, reminders and files fold into this slice where MCP covers them.
 
