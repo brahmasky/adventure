@@ -6,8 +6,8 @@ import { detectViolations, runInvariantSweep } from "../../src/run/invariant-swe
 import { RunStore } from "../../src/run/run-store.js";
 
 // Spec 2026-11-09 §7 and Rev 1.1: the sweep is the backstop for a poller that stopped running (mail_poll_failing, through the
-// poller's own stale predicate so it never flaps what the poller opened) and the only pager for a sustained Jev outage on
-// mail (mail_jev_failing: a Jev timeout opens no Jev incident and mail is paged nowhere else).
+// poller's own stale predicate so it never flaps what the poller opened) and the backstop for a judge outage on mail
+// (mail_judge_failing, ruling R2, through the poller's one judge predicate).
 const NOW = "2026-11-09T12:00:00.000Z";
 const ENV = { HOUGE_MAIL_ENABLED: "1", HOUGE_INVARIANT_SWEEP_ENABLED: "1", HOUGE_INVARIANT_SWEEP_INTERVAL_MINUTES: "5" } as NodeJS.ProcessEnv;
 const ago = (min: number) => new Date(Date.parse(NOW) - min * 60_000).toISOString();
@@ -61,32 +61,31 @@ describe("mail_poll_failing in the sweep", () => {
   });
 });
 
-describe("mail_jev_failing in the sweep", () => {
-  it("5 fail-rung mail.triage decisions in 24 h and no system_one answer is one violation; 4 is none", () => {
+describe("mail_judge_failing in the sweep (spec 2026-11-25 §3.5, ruling R2)", () => {
+  const pendingItem = (store: RunStore, min: number) => store.insertMailItem({ item_id: `mi_${min}`, gmail_message_id: `g${min}`, gmail_thread_id: `t${min}`,
+    from_address: "a@example.com", from_name: null, known_sender: false, labels: ["INBOX", "UNREAD"], important: false, received_at: ago(min), subject: null,
+    snippet: null, lane: "inbox", kind: null, reason_code: "judge_pending", thread_followup: false, decision_id: null, notification_id: null, created_at: ago(min) });
+  const judged = (store: RunStore, rung: "fail" | "model", min: number) => store.insertDecision({ entry_id: "mail.triage", entry_version: 2, run_id: null, tool_call_id: null,
+    stage: "inbound", rung, verdict: "inbox", p: null, reason_code: null, fallback_reason: null, fallback_rung: null, armed_mode: "on", latency_ms: 1, created_at: ago(min) });
+  it("mail on, an item pending over 60 min, a failure and no success in 60 min: one violation; a success clears it", () => {
     const store = RunStore.openInMemory();
-    for (let i = 0; i < 4; i++) decide(store, "fail", i + 1);
+    on(store, { last_ok_at: ago(1) }); // a fresh poll: mail_poll_failing stays out of this test
+    pendingItem(store, 61);
+    judged(store, "fail", 5);
+    expect(kinds(store)).toEqual(["mail_judge_failing"]);
+    judged(store, "model", 1);
     expect(kinds(store)).toEqual([]);
-    decide(store, "fail");
-    expect(kinds(store)).toEqual(["mail_jev_failing"]);
     store.close();
   });
-  it("one system_one answer in the window clears it; a fail older than 24 h does not count", () => {
+  it("never with mail off, and Jev-era fail rows never count; the sweep opens and resolves it", () => {
     const store = RunStore.openInMemory();
-    for (let i = 0; i < 5; i++) decide(store, "fail");
-    decide(store, "system_one");
-    expect(kinds(store)).toEqual([]);
-    const s2 = RunStore.openInMemory();
-    for (let i = 0; i < 5; i++) decide(s2, "fail", 25 * 60);
-    expect(kinds(s2)).toEqual([]);
-    store.close(); s2.close();
-  });
-  it("is not gated on the mail switch: an outage on mail that Paco switched off still reads from the decisions (and the sweep resolves it when they stop)", () => {
-    const store = RunStore.openInMemory();
-    for (let i = 0; i < 5; i++) decide(store, "fail");
-    const r = runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" });
-    expect(r.opened).toBe(1);
-    expect(store.listOpenIncidents().map((i) => i.kind)).toEqual(["mail_jev_failing"]);
-    decide(store, "system_one", 1);
+    pendingItem(store, 90);
+    judged(store, "fail", 2);
+    expect(kinds(store)).toEqual([]); // the stored switch is off
+    on(store, { last_ok_at: ago(1) });
+    for (let i = 0; i < 5; i++) decide(store, "fail"); // entry_version 1: the retired mail_jev_failing condition is gone
+    expect(runInvariantSweep({ store, now: NOW, env: ENV, chat_id: "555" }).opened).toBe(1);
+    judged(store, "model", 1);
     const later = new Date(Date.parse(NOW) + 10 * 60_000).toISOString();
     expect(runInvariantSweep({ store, now: later, env: ENV, chat_id: "555" }).resolved).toBe(1);
     store.close();

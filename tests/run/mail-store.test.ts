@@ -143,15 +143,4 @@ describe("mail store", () => {
     expect(JSON.parse(row.payload_json)).toEqual(next);
     expect(row.payload_hash).toBe(stableHash(next));
   });
-  it("countMailDecisionRungs counts mail.triage decisions by rung since the cutoff", () => {
-    const s = open();
-    const ins = db(s).prepare(`INSERT INTO decisions (decision_id, entry_id, entry_version, stage, rung, verdict, armed_mode, latency_ms, created_at) VALUES (?, ?, 1, 'inbound', ?, 'v', 'on', 1, ?)`);
-    ins.run("d1", "mail.triage", "fail", "2026-11-09T10:00:00.000Z");
-    ins.run("d2", "mail.triage", "system_one", "2026-11-09T10:01:00.000Z");
-    ins.run("d3", "mail.triage", "system_one", "2026-11-09T10:02:00.000Z");
-    ins.run("d4", "mail.triage", "rule", "2026-11-09T10:03:00.000Z");
-    ins.run("d5", "other.entry", "fail", "2026-11-09T10:04:00.000Z");
-    ins.run("d6", "mail.triage", "fail", "2026-11-09T08:00:00.000Z");
-    expect(s.countMailDecisionRungs("2026-11-09T09:00:00.000Z")).toEqual({ fail: 1, system_one: 2 });
-  });
 });

@@ -8125,15 +8125,6 @@ export class RunStore {
     this.db.prepare(`DELETE FROM mail_senders`).run();
   }
 
-  /** Jev-outage check (Task 9): `mail.triage` decisions by rung since the cutoff. */
-  countMailDecisionRungs(sinceIso: string): { fail: number; system_one: number } {
-    const rows = this.db.prepare(`SELECT rung, COUNT(*) AS n FROM decisions WHERE entry_id = 'mail.triage' AND created_at >= ? AND rung IN ('fail', 'system_one') GROUP BY rung`)
-      .all<{ rung: "fail" | "system_one"; n: number }>(sinceIso);
-    const out = { fail: 0, system_one: 0 };
-    for (const r of rows) out[r.rung] = r.n;
-    return out;
-  }
-
   private enqueueChat(intent: ChatIntent): NotificationQueueResult {
     const target_key = this.notificationTargetKey(intent.target);
     const payload_hash = stableHash(intent.payload);

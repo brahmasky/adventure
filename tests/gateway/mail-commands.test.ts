@@ -164,14 +164,14 @@ describe("/mail", () => {
     spy.mockRestore();
     s.close();
   });
-  it("status reports counts and the Jev state, with no mail text", () => {
+  it("status reports counts and the judge state, with no mail text", () => {
     const s = RunStore.openInMemory();
     seed(s, randomUUID(), { subject: "Secret subject" });
     new Gateway(s).intake(msg("/mail"), NOW);
     const text = lastText(s);
     expect(text).toContain("Mail");
     expect(text).toContain("1 unseen");
-    expect(text).toContain("Jev: ok");
+    expect(text).toContain("judge: 0 waiting · 0 not checked (24h)");
     expect(text).not.toContain("Secret subject");
     s.close();
   });

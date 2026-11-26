@@ -98,7 +98,7 @@ export function inboxAllView(store: RunStore, now: Date): NotificationPayload {
   return { text: [`📥 **Inbox, last ${INBOX_ALL_DAYS} days** · ${items.length}`, ...lines, ...tail].join("\n"), button_rows: tapRows(shown) };
 }
 
-/** `/mail status`: the switches, the last good poll, the last 24 hours in counts, and the Jev state. Counts only, never mail text. */
+/** `/mail status`: the switches, the last good poll, the last 24 hours in counts, and the judge's backlog. Counts only, never mail text. */
 export function mailStatusText(store: RunStore, env: NodeJS.ProcessEnv, now: Date): string {
   const st = store.mailState();
   const day = new Date(now.getTime() - DAY_MS).toISOString();
@@ -106,13 +106,12 @@ export function mailStatusText(store: RunStore, env: NodeJS.ProcessEnv, now: Dat
   const pings = store.countMailPingsSince(day);
   const inbox = store.listInboxSince(day, 5000);
   const folded = store.listInboxSince(hour, 5000).filter((i) => i.reason_code === "folded").length;
-  const rungs = store.countMailDecisionRungs(hour);
-  const jev = store.meteredFuseLatched() ? "fused (metered cap latched)" : rungs.fail > 0 ? `degraded (${rungs.fail} fell back, ${rungs.system_one} answered, last hour)` : "ok";
+  const judge = store.mailJudgeCounts(day);
   return [
     `📧 **Mail** · ${st.enabled && resolveMailEnabled(env) ? "on" : "off"} (switch ${st.enabled ? "on" : "off"}, env ${resolveMailEnabled(env) ? "on" : "off"})`,
     `last successful poll: ${st.last_ok_at ? stamp(st.last_ok_at, env) : "never"}${st.last_error_code ? ` · last error: ${st.last_error_code}` : ""}`,
     `last 24h: ${pings + inbox.length} items · ${pings} pings · ${folded} folded this hour · ${store.countUnseenInbox()} unseen in /inbox`,
-    `Jev: ${jev}`
+    `judge: ${judge.pending} waiting · ${judge.failed} not checked (24h)`
   ].join("\n");
 }
 
