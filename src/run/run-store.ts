@@ -1314,6 +1314,8 @@ export type MailKind = "fyi" | "action" | "risk" | "noise";
 /** `jev_*` are kept for rows written before 2026-11-26; new rows carry the floor and judge codes (spec 2026-11-25 §3.7). */
 export type MailReason = "jev_now" | "jev_later" | "jev_unsure" | "jev_unavailable" | "rule_always" | "rule_never" | "own_output" | "backfill" | "folded"
   | "routing_refused" | "already_read" | "judge_pending" | "judge_notify" | "judge_skip" | "judge_failed";
+/** One of Paco's taps as the mail judge sees it (spec 2026-11-25 §3.4): the validated address and the label, nothing else. */
+export interface MailTap { from_address: string; label: "wrong_urgency" | "should_have_pinged" }
 export interface MailItemInsert {
   item_id: string; gmail_message_id: string; gmail_thread_id: string; from_address: string; from_name: string | null;
   known_sender: boolean; labels: readonly string[]; important: boolean; received_at: string; subject: string | null; snippet: string | null;
@@ -7953,12 +7955,18 @@ export class RunStore {
     this.db.prepare(`UPDATE mail_state SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = 1`).run(...values);
   }
 
+  /**
+   * Pings routed since the cutoff, by their decision row's time (stamped from the caller's clock by recordStrict), else the item's own:
+   * a backlog judged late after an outage still folds (spec 2026-11-25, plan C6).
+   */
   countMailPingsSince(sinceIso: string): number {
-    return this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE lane = 'ping' AND created_at >= ?`).get<{ n: number }>(sinceIso)?.n ?? 0;
+    return this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items m LEFT JOIN decisions d ON d.decision_id = m.decision_id
+      WHERE m.lane = 'ping' AND COALESCE(d.created_at, m.created_at) >= ?`).get<{ n: number }>(sinceIso)?.n ?? 0;
   }
 
   threadPingedSince(thread_id: string, sinceIso: string): boolean {
-    return this.db.prepare(`SELECT 1 AS x FROM mail_items WHERE gmail_thread_id = ? AND lane = 'ping' AND created_at >= ? LIMIT 1`).get(thread_id, sinceIso) !== undefined;
+    return this.db.prepare(`SELECT 1 AS x FROM mail_items m LEFT JOIN decisions d ON d.decision_id = m.decision_id
+      WHERE m.gmail_thread_id = ? AND m.lane = 'ping' AND COALESCE(d.created_at, m.created_at) >= ? LIMIT 1`).get(thread_id, sinceIso) !== undefined;
   }
 
   /** The newest `received_at` across every item (any lane), or null before the first; the resync's `after:` anchor (spec §3.2). */
@@ -8007,6 +8015,62 @@ export class RunStore {
     this.db.prepare(`INSERT INTO mail_labels (label_id, item_id, label, created_at) VALUES (?, ?, ?, ?)`).run(l.label_id, l.item_id, l.label, l.created_at);
   }
 
+  // --- The mail judge (spec 2026-11-25 §3.5). Only a `judge_pending` row moves, so two ticks never settle one item twice. ---
+
+  settleMailJudge(u: { item_id: string; lane: MailLane; reason_code: MailReason; judge_reason: string | null; thread_followup: boolean; decision_id: string | null }): boolean {
+    return this.db.prepare(`UPDATE mail_items SET lane = ?, reason_code = ?, judge_reason = ?, thread_followup = ?, decision_id = ?, judge_next_at = NULL
+      WHERE item_id = ? AND reason_code = 'judge_pending'`).run(u.lane, u.reason_code, u.judge_reason, u.thread_followup ? 1 : 0, u.decision_id, u.item_id).changes === 1;
+  }
+
+  /** R4: count the attempt and set the next try in their own write, before the model call, so no later throw can leave the item due now. */
+  claimMailJudge(u: { item_id: string; reason_code: "judge_pending" | "judge_failed"; judge_attempts: number; judge_next_at: string | null }): boolean {
+    return this.db.prepare(`UPDATE mail_items SET reason_code = ?, judge_attempts = ?, judge_next_at = ? WHERE item_id = ? AND reason_code = 'judge_pending'`)
+      .run(u.reason_code, u.judge_attempts, u.judge_next_at, u.item_id).changes === 1;
+  }
+
+  noteMailJudgeDecision(item_id: string, decision_id: string | null): boolean {
+    return this.db.prepare(`UPDATE mail_items SET decision_id = COALESCE(?, decision_id) WHERE item_id = ? AND reason_code = 'judge_pending'`)
+      .run(decision_id, item_id).changes === 1;
+  }
+
+  dueMailJudgeItems(nowIso: string, limit: number): MailItemRow[] {
+    return this.db.prepare(`SELECT ${MAIL_ITEM_COLUMNS} FROM mail_items WHERE reason_code = 'judge_pending' AND (judge_next_at IS NULL OR judge_next_at <= ?)
+      ORDER BY received_at ASC, item_id ASC LIMIT ?`).all<MailItemDbRow>(nowIso, limit).map(toMailItem);
+  }
+
+  countMailJudgeOverdue(cutoffIso: string): number {
+    return this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_pending' AND created_at < ?`).get<{ n: number }>(cutoffIso)?.n ?? 0;
+  }
+
+  /** The newest successful judge (entry version 2 on: Jev-era rows never count). */
+  lastMailJudgeSuccessAt(): string | null {
+    return this.db.prepare(`SELECT MAX(created_at) AS t FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung = 'model'`)
+      .get<{ t: string | null }>()?.t ?? null;
+  }
+
+  /** Failed judge attempts since the cutoff (entry version 2 on): R2 pages only an outage that recorded a failure. */
+  countMailJudgeFails(sinceIso: string): number {
+    return this.db.prepare(`SELECT COUNT(*) AS n FROM decisions WHERE entry_id = 'mail.triage' AND entry_version >= 2 AND rung = 'fail' AND created_at >= ?`)
+      .get<{ n: number }>(sinceIso)?.n ?? 0;
+  }
+
+  mailJudgeCounts(sinceIso: string): { pending: number; failed: number } {
+    const pending = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_pending'`).get<{ n: number }>()?.n ?? 0;
+    const failed = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_failed' AND created_at >= ?`).get<{ n: number }>(sinceIso)?.n ?? 0;
+    return { pending, failed };
+  }
+
+  recentMailTaps(limit: number): MailTap[] {
+    return this.db.prepare(`SELECT i.from_address AS from_address, l.label AS label FROM mail_labels l JOIN mail_items i ON i.item_id = l.item_id
+      WHERE i.from_address <> 'invalid' ORDER BY l.created_at DESC, l.label_id DESC LIMIT ?`).all<MailTap>(limit).map((r) => ({ from_address: r.from_address, label: r.label }));
+  }
+
+  /** Paco's active facts for the mail judge: core first (his preferences never fall off a budget), then oldest first. */
+  mailJudgeFacts(chat_id: string): string[] {
+    return this.db.prepare(`SELECT fact FROM episodic_facts WHERE chat_id = ? AND status = 'active' ORDER BY is_core DESC, created_at ASC, id ASC`)
+      .all<{ fact: string }>(chat_id).map((r) => r.fact);
+  }
+
   senderInSent(address: string, sinceIso: string): boolean | undefined {
     const r = this.db.prepare(`SELECT in_sent FROM mail_senders WHERE address = ? AND checked_at >= ?`).get<{ in_sent: number }>(address, sinceIso);
     return r ? r.in_sent === 1 : undefined;
@@ -8022,7 +8086,7 @@ export class RunStore {
   }
 
   clearMailItemText(item_ids: readonly string[], now: string): void {
-    const upd = this.db.prepare(`UPDATE mail_items SET subject = NULL, snippet = NULL, from_name = NULL, text_cleared_at = ? WHERE item_id = ?`);
+    const upd = this.db.prepare(`UPDATE mail_items SET subject = NULL, snippet = NULL, from_name = NULL, judge_reason = NULL, text_cleared_at = ? WHERE item_id = ?`);
     this.inTransaction(() => { for (const id of item_ids) upd.run(now, id); });
   }
 
