@@ -33,7 +33,19 @@ describe("getBodyExcerpt", () => {
     expect(await getBodyExcerpt("m1", deps(() => json({}, 404)).deps, auth)).toBeNull();
     expect(await getBodyExcerpt("m1", deps(() => json({}, 500)).deps, auth)).toBeNull();
     expect(await getBodyExcerpt("m1", deps(() => json({ payload: { mimeType: "image/png" } })).deps, auth)).toBeNull();
-    expect(await getBodyExcerpt("m1", deps(() => new Response("x".repeat(600_000), { status: 200 })).deps, auth)).toBeNull();
+    const big = (n: number) => json({ id: "m1", payload: { mimeType: "text/plain", body: { data: b64("q".repeat(n)) } } });
+    expect(await getBodyExcerpt("m1", deps(() => big(600_000)).deps, auth)).toBeNull(); // valid JSON over the 512 KB cap
+    expect((await getBodyExcerpt("m1", deps(() => big(100_000)).deps, auth))?.length).toBe(2000); // same shape under the cap
     expect(await getBodyExcerpt("m1", deps(() => { throw new Error("socket"); }).deps, auth)).toBeNull();
+  });
+});
+
+// ADR 0034 2.6 as amended: the excerpt is the one full-format read on the mail path; the shared client guard (gmail-client.test.ts) refuses it everywhere else.
+describe("exactly one full read in src/mail", () => {
+  it("names format=full once", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = new URL("../../src/mail/", import.meta.url);
+    const hits = readdirSync(dir).filter((f) => f.endsWith(".ts")).flatMap((f) => readFileSync(new URL(f, dir), "utf8").match(/\["format", "full"\]/g) ?? []);
+    expect(hits).toHaveLength(1);
   });
 });

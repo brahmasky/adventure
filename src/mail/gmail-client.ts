@@ -113,8 +113,8 @@ export async function getBodyExcerpt(id: string, deps: GoogleApiDeps, auth: Goog
   try {
     const r = await googleApiGetJson(`${BASE}/messages/${id}`, [["format", "full"]], deps, auth);
     if (!r.ok) return null;
-    const text = decodeMessageBody(rec(r.json)?.payload).trim();
-    return text.length > 0 ? text.slice(0, cap) : null;
+    const text = decodeMessageBody(rec(r.json)?.payload).replace(/\s+/g, " ").trim();
+    return text.length > 0 ? Array.from(text).slice(0, cap).join("") : null;
   } catch {
     return null;
   }
