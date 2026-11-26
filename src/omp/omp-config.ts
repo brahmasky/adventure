@@ -1,10 +1,10 @@
-import type { ModelString } from "./model-string.js";
-import { staticRoleChains, type RoleChains } from "./model-roles.js";
+import { parseModelChain, type ModelString } from "./model-string.js";
+import { ALLOWED_PROVIDERS, staticRoleChains, type RoleChains } from "./model-roles.js";
 
 export interface OmpConfig {
   bin: string; profile: string; sandbox: boolean;
   planner: ModelString[]; reader: ModelString[]; media: ModelString[]; ticks: ModelString[];
-  judges: ModelString[]; chair: ModelString[]; reviewer: ModelString[]; growReview: ModelString[];
+  judges: ModelString[]; chair: ModelString[]; reviewer: ModelString[]; growReview: ModelString[]; mailJudge: ModelString[];
   envPassthrough: string[];
   turnTimeoutMs: number; frameIdleMs: number; approvalTimeoutMs: number; oneshotTimeoutMs: number;
   idleExitMs: number; shellTimeoutMs: number; leaseTtlS: number;
@@ -118,6 +118,7 @@ export function resolveOmpConfig(env: NodeJS.ProcessEnv, chains: RoleChains = st
     chair: chains.chair,
     reviewer: chains.reviewer,
     growReview: chains.growReview,
+    mailJudge: resolveMailJudgeChain(env, chains.planner),
     envPassthrough: list(read(env, "HOUGE_OMP_ENV_PASSTHROUGH")),
     turnTimeoutMs: num(env, "HOUGE_OMP_TURN_TIMEOUT_MS"),
     frameIdleMs: num(env, "HOUGE_OMP_FRAME_IDLE_MS"),
@@ -128,4 +129,24 @@ export function resolveOmpConfig(env: NodeJS.ProcessEnv, chains: RoleChains = st
     leaseTtlS: leaseTtl(env),
     ...gatewayFields(env)
   };
+}
+
+const ALLOWED: ReadonlySet<string> = new Set(ALLOWED_PROVIDERS);
+const warnedMailJudge = new Set<string>();
+
+/**
+ * The mail judge's chain (spec 2026-11-25 §3.2; ruling R1; plan C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`,
+ * every provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs the live planner chain exactly (Paco
+ * accepted Google in it). Never throws: resolveOmpConfig runs everywhere.
+ */
+export function resolveMailJudgeChain(env: NodeJS.ProcessEnv, planner: readonly ModelString[], warn: (line: string) => void = console.warn): ModelString[] {
+  const fallback = [...planner];
+  const raw = env.HOUGE_MAIL_JUDGE_CHAIN?.trim();
+  if (!raw) return fallback;
+  try {
+    const chain = parseModelChain(raw);
+    if (chain.every((m) => ALLOWED.has(m.provider))) return chain;
+  } catch { /* malformed: the default below */ }
+  if (!warnedMailJudge.has(raw)) { warnedMailJudge.add(raw); warn("[omp-config] HOUGE_MAIL_JUDGE_CHAIN ignored (malformed or a provider outside the allow-list); the mail judge runs its default chain"); } // once per value per process
+  return fallback;
 }

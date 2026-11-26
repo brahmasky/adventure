@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { LlmAuditSink } from "../audit.js";
+import type { LlmAuditSink, LlmErrorKind } from "../audit.js";
 import type { LlmResult } from "../types.js";
 import type { StoreVerdict } from "../../omp/omp-store-check.js";
 import { gateOmpSpawn } from "../../omp/omp-spawn-gate.js";
@@ -20,6 +20,8 @@ export interface OneShotInput {
   signal?: AbortSignal;
   /** Epoch ms bounding the whole chain: each leg's timeout is what it leaves (audited `timeout`), and no leg starts after it. */
   deadlineAt?: number;
+  /** Spec 2026-11-25 §3.2: a per-leg check of the answer. A leg whose answer fails it (or makes it throw) is audited `invalid_output` and the chain walks on. */
+  accept?: (answer: string) => boolean;
 }
 export interface OneShotDeps {
   cfg: OmpConfig; audit: LlmAuditSink; versionCheck?: () => OmpCheckResult | Promise<OmpCheckResult>;
@@ -120,6 +122,15 @@ function legFailure(o: LegOutcome): string | null {
   return null;
 }
 
+/** The failure text an unaccepted answer stands for; classified as `invalid_output` below, never by classifyOmpError. */
+const INVALID_OUTPUT = "invalid_output";
+
+/** True when the leg's answer passes the caller's check (none = passes); a throwing check fails closed. */
+function accepted(input: OneShotInput, answer: string): boolean {
+  if (input.accept === undefined) return true;
+  try { return input.accept(answer) === true; } catch { return false; }
+}
+
 /** The leg's input under the chain's deadline: its timeout is what the deadline leaves; null once nothing is left. */
 function legUnderDeadline(input: OneShotInput, cfg: OmpConfig): OneShotInput | null {
   if (input.deadlineAt === undefined) return input;
@@ -190,7 +201,7 @@ export async function spawnOneShot(input: OneShotInput, rawDeps: OneShotDeps): P
       deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: "shutdown" });
       return ABORTED;
     }
-    const failure = legFailure(o);
+    const failure = legFailure(o) ?? (o.summary && !accepted(input, o.summary.text) ? INVALID_OUTPUT : null);
     if (failure === null && o.summary) {
       deps.audit.record({ ...base, outcome: "ok", model: o.summary.model ?? m.model,
         ...(o.summary.usage ? { usage: o.summary.usage } : {}),
@@ -200,11 +211,11 @@ export async function spawnOneShot(input: OneShotInput, rawDeps: OneShotDeps): P
         ...(o.summary.usage ? { usage: o.summary.usage } : {}),
         ...(input.plannerFamily !== undefined ? { family_collapse: family === input.plannerFamily } : {}) };
     }
-    const kind = o.timedOut ? "timeout" : classifyOmpError(failure ?? "");
+    const kind: LlmErrorKind = o.timedOut ? "timeout" : failure === INVALID_OUTPUT ? "invalid_output" : classifyOmpError(failure ?? "");
     deps.audit.record({ ...base, outcome: "error", model: m.model, error_kind: kind });
     if (failure !== null && isGatewayFailure(failure, deps.cfg)) notifyGatewayFailure(deps);
     errors.push(`${formatModelString(m)}: ${kind}`);
-    if (!RETRYABLE_ERROR_KINDS.has(kind)) break; // a refusal or an unknown failure is final for the call (spec §8)
+    if (kind !== "invalid_output" && !RETRYABLE_ERROR_KINDS.has(kind)) break; // a refusal or an unknown failure is final for the call (spec §8)
   }
   return { ok: false, provider: "omp", error: `all ${input.seat} legs failed — ${errors.join("; ")}` };
 }

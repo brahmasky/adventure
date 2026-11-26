@@ -137,6 +137,7 @@ export function seatChain(cfg: OmpConfig, role: LlmCallRole): ModelString[] {
     case "chair": return cfg.chair;
     case "reviewer": return cfg.reviewer;
     case "grow_review": return cfg.growReview;
+    case "mail_judge": return cfg.mailJudge;
     case "answer":
     case "compose": return cfg.planner;
     case "writer": throw new Error("the writer seat is codex, not an omp chain");

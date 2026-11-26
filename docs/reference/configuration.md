@@ -331,6 +331,7 @@ Credentials are produced by `scripts/gmail-auth.mjs`; the three secrets below ar
 | `HOUGE_MAIL_POLL_MIN` | 5 | Mail poll interval in minutes; clamped to [2, 60], non-numeric reads as 5. |
 | `HOUGE_MAIL_QUIET` | `23-7` | Quiet window `start-end` (hours 0-23); malformed reads as `23-7`. |
 | `HOUGE_MAIL_TEXT_DAYS` | 30 | Days mail subject/snippet text is kept before clearing; minimum 1. |
+| `HOUGE_MAIL_JUDGE_CHAIN` | the planner chain (Default role: Opus, Opus via `google-antigravity`, Kimi) | The mail judge's one-shot chain (spec 2026-11-25 §3.2), comma-separated `provider/model[:effort]`; every provider must be in the omp allow-list. Malformed or out-of-list → ignored with one warning, the default runs. Unset follows the Default role, so `/models` reaches it. Every leg receives mail text; changing providers changes where it goes (Tier C). |
 
 **Arming (changed 2026-10).** The old arming couple (`HOUGE_GOOGLE_ENABLED` **and**
 `HOUGE_DUAL_LLM_ENABLED`) is gone. Under omp the reader wall is unconditional for both tools, so

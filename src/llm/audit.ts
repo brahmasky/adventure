@@ -28,7 +28,9 @@ export type LlmErrorKind =
   /** The daemon's own stop cut the request: never a provider failure, so the llm_leg_failing sweep ignores it. */
   | "shutdown"
   // Jev (ADR 0029 §3.3): outages are told apart so each opens its own incident; 422 is a question bug, never retried.
-  | "rate_limited" | "overloaded" | "malformed_question";
+  | "rate_limited" | "overloaded" | "malformed_question"
+  // A leg answered, but its answer failed the caller's accept check (spec 2026-11-25 §3.2): the chain walks on.
+  | "invalid_output";
 
 /**
  * `unavailable` (review S1, codex #11) means the provider was NOT constructively callable: binary

@@ -107,7 +107,9 @@ export type LlmCallRole =
   // stage B lanes (spec §4–§5): the compose (Fast candidates) and the lookup's query rewrite (Tiny candidates); the planner stays "compose"
   | "lane"
   // a model probe before adoption (spec 2026-11-02 §4.2): its own role so probe traffic is readable apart
-  | "probe";
+  | "probe"
+  // the mail judge (spec 2026-11-25 §3.2): one one-shot per new mail, its own role so its rate and egress are readable apart
+  | "mail_judge";
 
 /** Where an audited attempt belongs: a run, or a run-less correlation (`tick:*`, `cli:*`, `rating:*`). */
 export type LlmAuditScope =
