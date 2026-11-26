@@ -8018,7 +8018,7 @@ export class RunStore {
   // --- The mail judge (spec 2026-11-25 §3.5). Only a `judge_pending` row moves, so two ticks never settle one item twice. ---
 
   settleMailJudge(u: { item_id: string; lane: MailLane; reason_code: MailReason; judge_reason: string | null; thread_followup: boolean; decision_id: string | null }): boolean {
-    return this.db.prepare(`UPDATE mail_items SET lane = ?, reason_code = ?, judge_reason = ?, thread_followup = ?, decision_id = ?, judge_next_at = NULL
+    return this.db.prepare(`UPDATE mail_items SET lane = ?, reason_code = ?, judge_reason = ?, thread_followup = ?, decision_id = COALESCE(?, decision_id), judge_next_at = NULL
       WHERE item_id = ? AND reason_code = 'judge_pending'`).run(u.lane, u.reason_code, u.judge_reason, u.thread_followup ? 1 : 0, u.decision_id, u.item_id).changes === 1;
   }
 
@@ -8029,6 +8029,7 @@ export class RunStore {
   }
 
   noteMailJudgeDecision(item_id: string, decision_id: string | null): boolean {
+    if (decision_id === null) return false;
     return this.db.prepare(`UPDATE mail_items SET decision_id = COALESCE(?, decision_id) WHERE item_id = ? AND reason_code = 'judge_pending'`)
       .run(decision_id, item_id).changes === 1;
   }
@@ -8056,7 +8057,9 @@ export class RunStore {
 
   mailJudgeCounts(sinceIso: string): { pending: number; failed: number } {
     const pending = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_pending'`).get<{ n: number }>()?.n ?? 0;
-    const failed = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items WHERE reason_code = 'judge_failed' AND created_at >= ?`).get<{ n: number }>(sinceIso)?.n ?? 0;
+    // Windowed on when the item failed (its latest decision row), not when it was stored: an item only fails 24 h after it was stored.
+    const failed = this.db.prepare(`SELECT COUNT(*) AS n FROM mail_items m LEFT JOIN decisions d ON d.decision_id = m.decision_id
+      WHERE m.reason_code = 'judge_failed' AND COALESCE(d.created_at, m.created_at) >= ?`).get<{ n: number }>(sinceIso)?.n ?? 0;
     return { pending, failed };
   }
 

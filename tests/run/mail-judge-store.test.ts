@@ -13,7 +13,7 @@ const item = (n: number, p: Partial<MailItemInsert> = {}): MailItemInsert => ({
 });
 const decision = (s: RunStore, rung: "model" | "fail" | "rule" | "system_one", min: number, entry_version = 2) => s.insertDecision({
   entry_id: "mail.triage", entry_version, run_id: null, tool_call_id: null, stage: "inbound", rung, verdict: "inbox", p: null, p_index: null, reask: null, p_first: null,
-  reason_code: null, fallback_reason: null, fallback_rung: null, armed_mode: "on", latency_ms: 1, created_at: at(min) } as never);
+  reason_code: null, fallback_reason: null, fallback_rung: null, armed_mode: "on", latency_ms: 1, created_at: at(min) });
 
 describe("settle and claim move a pending row only", () => {
   it("settle writes lane, reason, judge_reason and clears next_at; a second settle is refused", () => {
@@ -56,8 +56,27 @@ describe("the retry queue and the page's inputs", () => {
     s.insertMailItem(item(1));
     s.insertMailItem(item(50));
     s.insertMailItem(item(2, { reason_code: "judge_failed", judge_next_at: null }));
+    s.insertMailItem(item(-500, { reason_code: "judge_failed", judge_next_at: null }));
     expect(s.countMailJudgeOverdue(at(30))).toBe(1);
-    expect(s.mailJudgeCounts(at(0))).toEqual({ pending: 2, failed: 1 });
+    // since excludes the old failed row (window applies to failed) and pending counts over all time, including mi_1 stored before since
+    expect(s.mailJudgeCounts(at(1.5))).toEqual({ pending: 2, failed: 1 });
+    s.close();
+  });
+  it("failed is windowed on when the item failed (its latest decision row), not when it was stored: a day-old mail that failed now counts", () => {
+    const s = RunStore.openInMemory();
+    const dec = decision(s, "fail", 100);
+    s.insertMailItem(item(-3000, { reason_code: "judge_failed", judge_next_at: null, decision_id: dec }));
+    expect(s.mailJudgeCounts(at(90)).failed).toBe(1);
+    expect(s.mailJudgeCounts(at(101)).failed).toBe(0);
+    s.close();
+  });
+  it("a null settle keeps the decision link; noting a null decision changes nothing and says so", () => {
+    const s = RunStore.openInMemory();
+    s.insertMailItem(item(1, { decision_id: "dec_1" }));
+    expect(s.noteMailJudgeDecision("mi_1", null)).toBe(false);
+    expect(s.getMailItem("mi_1")?.decision_id).toBe("dec_1");
+    expect(s.settleMailJudge({ item_id: "mi_1", lane: "inbox", reason_code: "judge_skip", judge_reason: null, thread_followup: false, decision_id: null })).toBe(true);
+    expect(s.getMailItem("mi_1")).toMatchObject({ reason_code: "judge_skip", decision_id: "dec_1" });
     s.close();
   });
   it("lastMailJudgeSuccessAt and countMailJudgeFails read v2 rows only; rule rows and Jev-era rows never count", () => {
