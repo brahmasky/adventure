@@ -46,9 +46,11 @@ describe("spawnOneShot accept", () => {
   });
   it("an accept that throws counts as invalid, never as a crash of the chain", async () => {
     const cfg = setup({ "*": { text: "{}" } });
+    const audit = recordingSink();
     const r = await spawnOneShot({ seat: "mail_judge", chain: CHAIN, prompt: "x", correlationId: "c", accept: () => { throw new Error("boom"); } },
-      { cfg, audit: recordingSink(), versionCheck: version });
+      { cfg, audit, versionCheck: version });
     expect(r.ok).toBe(false);
+    expect(audit.attempts.map((a) => a.error_kind)).toEqual(["invalid_output", "invalid_output"]);
   });
   it("without accept the first answer stands, as before", async () => {
     const cfg = setup({ "*": { text: "prose" } });

@@ -134,6 +134,9 @@ export function resolveOmpConfig(env: NodeJS.ProcessEnv, chains: RoleChains = st
 const ALLOWED: ReadonlySet<string> = new Set(ALLOWED_PROVIDERS);
 const warnedMailJudge = new Set<string>();
 
+/** Test-only: forgets which bad HOUGE_MAIL_JUDGE_CHAIN values were already warned about. */
+export function resetMailJudgeWarningsForTests(): void { warnedMailJudge.clear(); }
+
 /**
  * The mail judge's chain (spec 2026-11-25 §3.2; ruling R1; plan C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`,
  * every provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs the live planner chain exactly (Paco
