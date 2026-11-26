@@ -5,22 +5,27 @@
 // Three lines on stdout, each `PASS`/`FAIL`/`INCONCLUSIVE <n> <name> — <detail>`; exit 0 only when all three PASS (1 any FAIL/INCONCLUSIVE, 2 setup error). Notes on stderr, `# `-prefixed.
 //
 // Refuses while the LIVE daemon's mail switch is on (Paco would get two cards): run `/mail off` first and `/mail on` after.
-// Real: Gmail read-only (metadata, history, and format=full for the body excerpt), the mail_judge seat (omp one-shot, the static role
-// lists: a script holds no RoleResolver), Telegram to Paco's own chat through the daemon's outbox dispatcher (inside the test surface).
+// Real: Gmail read-only (metadata, history, and format=full for the body excerpt), the mail_judge seat (omp one-shot over the daemon's
+// live resolved chain: a RoleResolver over the copy, which carries Paco's /models overrides, with omp's catalog read as the daemon reads
+// it at boot; a failed catalog read is a setup error, never a silent fall back to the static lists), Telegram to Paco's own chat
+// through the daemon's outbox dispatcher (inside the test surface).
 // A copy: the DB (VACUUM INTO under a temp root, removed on every exit path; pre-existing undelivered outbox rows parked). Paco's four
 // mail preferences are seeded ON THE COPY first (the deploy seeds the live DB after the merge), so the judge reads what it will read live.
 //
 // (1) Replay every mail stored since --since (default 2026-11-19 00:00 Sydney) through the real chain; PASS when every id in --expect
 //     (a JSON file OUTSIDE the repo, {"ids": [five gmail message ids]}: the spec §2 mails) is judged notify. The full notify list goes to
 //     Paco in one message for his eye; there is no pass threshold fitted to the stand-in. Unanswered mails are counted: any → INCONCLUSIVE.
+//     The replay's own llm_attempt rows are counted per leg (a `# legs:` note): the chain's first leg answering none of them is FAIL
+//     (silent degradation: a fallback carried the replay), or INCONCLUSIVE when that leg showed an auth or quota error (stated).
 // (2) One live mail end to end: Paco sends himself a bill-style mail whose subject carries --token; PASS when it is stored judge_notify and
 //     its card, whose head carries a reason line, is delivered.
 // (3) A forced chain failure on a synthetic item (example.com): no card, listed as not checked, retried, mail_judge_failing opened once the
 //     outage outlasts a 1-min window (all three R2 windows shortened here: a failure and no success in the last minute, the item over a
 //     minute old; mail is on, on the copy and in this process), then resolved by the next successful judge. The synthetic id is unknown to
 //     Gmail, so R7's re-check settles a notify as judge_skip: either answer passes.
-// Print contract: ids (mi_/ntf_/inc_ prefixes, Gmail message ids), counts, lanes, reason codes and closed error codes only. Never a subject,
-// sender, snippet, body, reason text, the token or the chat id.
+// Print contract: ids (mi_/ntf_/inc_ prefixes, Gmail message ids), counts, lanes, reason codes, providers and models, and closed error
+// codes. Never a subject, sender, snippet, body, the token or the chat id. One exception, at the orchestrator's request: the five
+// expected items' reason lines go to stderr (`# expected <id>: ...`), redacted and inert, so their verdicts can be read.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { dirname, join, resolve } from "node:path";
@@ -28,6 +33,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SetupError, cleanupTemp, initTemp, loadDist } from "./stage4-diff-lib.mjs";
 import { parseEnvText } from "./gmail-env.mjs";
 import { MAIN_CHECKOUT } from "./main-checkout.mjs";
+import { legVerdict } from "./mail-judge-gate-lib.mjs";
 
 const DIST = resolve(new URL("../dist", import.meta.url).pathname);
 const argv = process.argv.slice(2);
@@ -120,8 +126,13 @@ async function sendList(notify, total) {
   const r = G.store.enqueueNotification({ topic: "reply", target: { kind: "telegram", chat_id: G.chatId }, intent_type: "progress", idempotency_key: `gate:mail-judge:replay:${Date.now()}`, correlation_id: "mail-judge-gate", payload: { text } });
   return r.status === "queued" ? deliverOnly([r.record.notification_id]) : 0;
 }
+const lastLedgerRow = () => one("SELECT COALESCE(MAX(rowid), 0) AS n FROM ledger_events").n;
+const judgeAttemptsAfter = (rowid) => q(`SELECT json_extract(payload_json, '$.leg_index') AS leg_index, json_extract(payload_json, '$.provider') AS provider,
+  json_extract(payload_json, '$.outcome') AS outcome, json_extract(payload_json, '$.error_kind') AS error_kind FROM ledger_events
+  WHERE rowid > ? AND event_type = 'llm_attempt' AND json_extract(payload_json, '$.role') = 'mail_judge'`, rowid);
 async function line1(expect) {
   const since = arg("--since") ?? SINCE_DEFAULT;
+  const before = lastLedgerRow();
   const rows = q("SELECT item_id FROM mail_items WHERE received_at >= ? ORDER BY received_at", since).map((r) => G.store.getMailItem(r.item_id));
   const facts = G.store.mailJudgeFacts(G.chatId);
   const taps = G.store.recentMailTaps(G.m.MAIL_JUDGE_TAPS);
@@ -134,8 +145,11 @@ async function line1(expect) {
   for (const id of expect) { const v = named.get(id); note(`expected ${id}: ${v === undefined ? "not stored since --since" : v === null ? "unanswered" : `${v.notify ? "notify" : "skip"} — ${G.m.inert(G.store.redactSecretValues(v.reason))}`}`); }
   const hit = [...expect].filter((id) => notify.some((n) => n.row.gmail_message_id === id));
   const missed = [...expect].filter((id) => !hit.includes(id));
+  const legs = legVerdict(judgeAttemptsAfter(before).map((a) => (a.error_kind === null ? { ...a, error_kind: undefined } : a)));
+  note(legs.line);
   const sent = await sendList(notify, rows.length);
   const detail = `replayed ${rows.length} · notify ${notify.length} · expected judged notify ${hit.length}/5${missed.length ? ` (missed ${missed.join(" ")})` : ""} · unanswered ${unanswered} · list delivered ${sent}`;
+  if (legs.status !== null) return { status: legs.status, detail: `${detail} · ${legs.why}` }; // never PASS on a degraded chain
   if (unanswered > 0) return { status: "INCONCLUSIVE", detail }; // an unanswered mail may be a missed one: never PASS, never a clean FAIL
   return { ok: hit.length === 5, detail };
 }
@@ -216,12 +230,22 @@ async function loadMods() {
   for (const k of ["RunStore", "storeOptionsFor", "workspaceTelegramAdapter"]) if (!G.d[k]) throw new SetupError(`${k} missing from dist: rebuild`);
   const load = async (rel) => import(join(DIST, rel));
   const parts = await Promise.all(["mail/poller.js", "mail/flag.js", "mail/inbox.js", "mail/judge.js", "mail/judge-seat.js", "mail/judge-run.js", "mail/triage.js", "mail/gmail-client.js",
-    "mail/card.js", "mail/prefs.js", "omp/model-roles.js", "capabilities/google-auth.js", "config/load-env.js", "config/secret-broker.js", "telegram/telegram-client.js",
+    "mail/card.js", "mail/prefs.js", "omp/model-roles.js", "omp/role-resolver.js", "omp/model-catalog.js", "omp/omp-config.js", "llm/registry.js", "capabilities/google-auth.js", "config/load-env.js", "config/secret-broker.js", "telegram/telegram-client.js",
     "telegram/telegram-daemon.js", "notifications/local-notification-adapter.js"].map(load));
   G.m = Object.assign({}, ...parts);
   for (const k of ["runMailTick", "pacoAddress", "inboxView", "buildJudgePrompt", "parseJudgeVerdict", "MAIL_JUDGE_TAPS", "createMailJudgeSeat", "triageOne", "retryDueJudges",
-    "getBodyExcerpt", "getMetadata", "inert", "senderLabel", "seedMailPreferences", "staticRoleChains", "createGoogleAuthClient", "loadHougeEnv", "createSecretBroker", "stripSecretsFromEnv",
+    "getBodyExcerpt", "getMetadata", "inert", "senderLabel", "seedMailPreferences", "RoleResolver", "readOmpCatalog", "resolveOmpCatalogConfig",
+    "resolveOmpConfig", "resolveModelRolesMode", "seatChain", "createGoogleAuthClient", "loadHougeEnv", "createSecretBroker", "stripSecretsFromEnv",
     "resolveSecretsFirewallEnabled", "TelegramClient", "createOutboxDispatcher", "LocalNotificationAdapter"]) if (G.m[k] === undefined) throw new SetupError(`${k} missing from dist: rebuild`);
+}
+/** The daemon's live resolved chains (core-worker's RoleResolver, the catalog read as at boot), not the static lists (codex 2, Fable 4). */
+async function liveSeat() {
+  const roles = new G.m.RoleResolver({ store: G.store, readCatalog: () => G.m.readOmpCatalog(G.m.resolveOmpCatalogConfig(process.env)) });
+  const read = await roles.refreshCatalog();
+  if (!read && G.m.resolveModelRolesMode(process.env) !== "static") throw new SetupError("omp model catalog read failed: the daemon's live chain cannot be resolved");
+  const chain = G.m.seatChain(G.m.resolveOmpConfig(process.env, roles.chains()), "mail_judge");
+  note(`mail_judge chain (live resolved): ${chain.map((m) => `${m.provider}/${m.model}`).join(" → ")}`);
+  return G.m.createMailJudgeSeat({ store: G.store, env: process.env, chains: () => roles.chains() });
 }
 function buildClients(broker, root) {
   const env = process.env;
@@ -232,7 +256,6 @@ function buildClients(broker, root) {
   const missing = [["HOUGE_GMAIL_CLIENT_ID", env.HOUGE_GMAIL_CLIENT_ID], ["paco refresh token (houge mail auth)", G.hasRefresh], ["telegram bot token", tgToken],
     ["HOUGE_TELEGRAM_CHAT_ID", G.chatId], ["HOUGE_PACO_GMAIL_ADDRESS", G.pacoAddr]].filter(([, v]) => !v).map(([k]) => k);
   if (missing.length) throw new SetupError(`env missing: ${missing.join(", ")}`);
-  G.seat = G.m.createMailJudgeSeat({ store: G.store, env: process.env, chains: G.m.staticRoleChains });
   mkdirSync(join(root, "data"), { recursive: true });
   G.dispatcher = G.m.createOutboxDispatcher(G.store, { local: new G.m.LocalNotificationAdapter(), telegram: G.d.workspaceTelegramAdapter(new G.m.TelegramClient({ token: tgToken }), join(root, "data")) });
 }
@@ -259,7 +282,8 @@ async function setup() {
   const seeded = G.m.seedMailPreferences(G.store, G.chatId, new Date());
   G.store.setMailState({ enabled: true, enabled_at: new Date().toISOString(), history_id: null, last_ok_at: null, last_error_code: null, failing_since: null, backoff_n: 0 });
   buildClients(broker, root);
-  parkExcept([]); // the seed's /changes lines are log rows, but park anything else the setup queued
+  G.seat = await liveSeat();
+  parkExcept([]); // the seed's /changes lines are log rows, but park anything else the setup queued (a catalog incident's page too)
   note(`copy ready: outbox rows parked ${parked} · preferences seeded on the copy ${seeded.saved.length} (already ${seeded.already}) · firewall ${broker ? "on" : "off"}`);
   G.rl = createInterface({ input: process.stdin, output: process.stderr });
   return expect;
