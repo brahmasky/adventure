@@ -22,6 +22,9 @@ describe("mailCardPayload", () => {
   it("a rule card says so, with (no subject) when none", () => {
     expect(card({ judge_reason: null, reason_code: "rule_always", subject: null }).text).toBe("📧 Ann · your always-ping rule\n(no subject)");
   });
+  it("a judged card with no reason (its text purged while it was judged) has no reason line, never a placeholder", () => {
+    expect(card({ judge_reason: null, reason_code: "judge_notify", subject: null }).text).toBe("📧 Ann\n(no subject)");
+  });
   it("escapes markdown in untrusted name, reason and subject", () => {
     expect(card({ from_name: "A*[x](y)", subject: "`b`_", judge_reason: "*x*" }).text).toBe("📧 Axy · x\nb");
   });

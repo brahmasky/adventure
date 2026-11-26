@@ -294,3 +294,20 @@ describe("final review: one page per fault (Fable 1)", () => {
     h.store.close();
   });
 });
+
+describe("final review: a purge during the call (Fable 6)", () => {
+  it("a settle on an item purged meanwhile stores no reason, and its card carries no reason line", async () => {
+    let h!: ReturnType<typeof harness>;
+    h = harness(async () => {
+      const id = h.row().item_id as string;
+      h.store.clearMailItemText([id], T0.toISOString());
+      return { ok: true, answer: NOTIFY };
+    });
+    expect(await triageOne(h.d, meta("m1"), { known_sender: false, backfill: false })).toMatchObject({ reason: "judge_notify", notified: true });
+    expect(h.row()).toMatchObject({ judge_reason: null });
+    const text = cardText(h.store)[0] ?? "";
+    expect(text).not.toContain("Bill due Friday");
+    expect(text.split("\n")[0]).not.toContain(" · ");
+    h.store.close();
+  });
+});

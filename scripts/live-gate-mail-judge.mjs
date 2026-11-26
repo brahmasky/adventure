@@ -162,7 +162,7 @@ async function line2() {
   const [p] = rows;
   const card = p.notification_id ? one("SELECT payload_json FROM notification_outbox WHERE notification_id = ?", p.notification_id) : undefined;
   const head = card ? String(JSON.parse(card.payload_json).text ?? "").split("\n")[0] : "";
-  const hasReason = head.startsWith("📧 ") && head.includes(" · ") && !head.endsWith(" · mail");
+  const hasReason = head.startsWith("📧 ") && head.includes(" · ");
   const delivered = p.notification_id ? await deliverOnly([p.notification_id]) : 0;
   return { ok: p.reason_code === "judge_notify" && hasReason && delivered === 1, detail: `item ${p.item_id.slice(0, 12)} reason ${p.reason_code} (want judge_notify) · card head carries a reason ${hasReason} · delivered ${delivered} (want 1)` };
 }

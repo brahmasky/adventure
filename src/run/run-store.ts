@@ -8022,8 +8022,9 @@ export class RunStore {
 
   // --- The mail judge (spec 2026-11-25 §3.5). Only a `judge_pending` row moves, so two ticks never settle one item twice. ---
 
+  /** A row purged meanwhile (`text_cleared_at` set) keeps no reason: retention never selects it again (Fable 6). */
   settleMailJudge(u: { item_id: string; lane: MailLane; reason_code: MailReason; judge_reason: string | null; thread_followup: boolean; decision_id: string | null }): boolean {
-    return this.db.prepare(`UPDATE mail_items SET lane = ?, reason_code = ?, judge_reason = ?, thread_followup = ?, decision_id = COALESCE(?, decision_id), judge_next_at = NULL
+    return this.db.prepare(`UPDATE mail_items SET lane = ?, reason_code = ?, judge_reason = CASE WHEN text_cleared_at IS NULL THEN ? ELSE NULL END, thread_followup = ?, decision_id = COALESCE(?, decision_id), judge_next_at = NULL
       WHERE item_id = ? AND reason_code = 'judge_pending'`).run(u.lane, u.reason_code, u.judge_reason, u.thread_followup ? 1 : 0, u.decision_id, u.item_id).changes === 1;
   }
 

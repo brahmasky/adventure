@@ -21,13 +21,13 @@ export function openUrl(pacoAddress: string, threadId: string): string {
 
 /**
  * Spec 2026-11-25 §3.6: `📧 <sender> · <reason>` / `<subject>` / [Open] [Not needed]. The reason is the judge's redacted line, made inert
- * here; a rule card says so. The Open link is built by code; the stored label behind "Not needed" stays `wrong_urgency`.
+ * here; a rule card says so; a card with no reason (a mail purged while it was judged) has no reason line. The Open link is built by code; the stored label behind "Not needed" stays `wrong_urgency`.
  */
 export function mailCardPayload(i: { item: MailItemRow; pacoAddress: string; quiet: boolean }): NotificationPayload {
   const { item } = i;
   const name = senderLabel(item);
-  const why = item.judge_reason !== null ? inert(item.judge_reason) : item.reason_code === "rule_always" ? "your always-ping rule" : "mail";
-  const head = item.thread_followup ? `↪ +1 in this thread · ${name} · ${why}` : `📧 ${name} · ${why}`;
+  const why = item.judge_reason !== null ? ` · ${inert(item.judge_reason)}` : item.reason_code === "rule_always" ? " · your always-ping rule" : "";
+  const head = item.thread_followup ? `↪ +1 in this thread · ${name}${why}` : `📧 ${name}${why}`;
   return {
     text: [head, item.subject ? inert(item.subject) : "(no subject)"].join("\n"),
     button_rows: [
