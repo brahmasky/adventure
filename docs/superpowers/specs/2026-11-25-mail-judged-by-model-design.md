@@ -1,6 +1,6 @@
 # Mail judged by a model — design
 
-- **Status:** Rev 0.2 (senior review on Sonnet and codex design pass taken, 2026-11-25), for Paco's approval
+- **Status:** Rev 0.2, approved by Paco 2026-11-26 (including the §4 signatures); senior review on Sonnet and codex design pass taken 2026-11-25
 - **Date:** 2026-11-25
 - **Changes:** ADR 0034 rules 2.1, 2.5, 2.6, its entry table and the rows naming the mail Jev bars and `mail_jev_failing`;
   ADR 0033's mail lines (outage pings every mail, mail egress); the AGENTS.md "Code owns the gates" invariant line
