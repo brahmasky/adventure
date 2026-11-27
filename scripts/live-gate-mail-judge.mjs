@@ -75,12 +75,13 @@ function liveMailOn(liveDb) {
   try { return db.prepare("SELECT enabled FROM mail_state WHERE id = 1").get()?.enabled === 1; } finally { db.close(); }
 }
 /** The replay judges each mail as of its arrival, as the daemon did within one poll; today's clock would make every past appointment moot. */
-const asOf = (row) => { const d = new Date(row.received_at); return Number.isNaN(d.getTime()) ? new Date() : d; };
+const asOf = (row) => { const d = new Date(row.received_at); if (Number.isNaN(d.getTime())) throw Object.assign(new Error("replay row has no valid received_at"), { code: "GATE_BAD_RECEIVED_AT" }); return d; };
 function readExpect(path) {
   if (!path || !existsSync(path)) throw new SetupError("--expect <path> must name the JSON file of the §2 gmail ids (outside the repo)");
   if (resolve(path).startsWith(resolve(new URL("..", import.meta.url).pathname))) throw new SetupError("--expect must live outside the repo (it is PUBLIC)");
   const ids = JSON.parse(readFileSync(path, "utf8")).ids;
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 5 || !ids.every((x) => typeof x === "string" && /^[A-Za-z0-9]+$/.test(x))) throw new SetupError("--expect needs one to five gmail message ids");
+  if (new Set(ids).size !== ids.length) throw new SetupError("--expect ids must be distinct");
   return new Set(ids);
 }
 
