@@ -90,9 +90,9 @@ At deploy, four **core** memory facts (core facts do not decay) are saved from P
 with their `/forget_memory` undo:
 
 1. Notify Paco about bills and payment deadlines (with amount and due date when the mail has them).
-2. Notify Paco about responses on his applications.
+2. Notify Paco about responses on his applications only when they say something specific (an interview, a decision, a request of him); not automatic receipt confirmations.
 3. Notify Paco about appointments: new ones, changes, reminders.
-4. Do not notify Paco about CI failures; otherwise notify only when a mail is time-bound and needs his action or decision.
+4. Do not notify Paco about CI failures. Notify him when a service he has an account with announces it is shutting down or ending (a notice sent to his address is enough; he need not use it now). Otherwise notify only when a mail is time-bound and needs his action or decision.
 
 He changes them by talking to Houge ("stop telling me about car service reminders"), through the existing memory path. Memory
 derived from tool input (mail, web) is a proposal for his tap (ADR 0034 2.1), so a mail cannot write itself into his
@@ -182,8 +182,10 @@ matters to Paco is a judgment: a model decides it, never a code rule."
 - ADR conformance: 2.6 as reworded; the 0033 mail-egress test as amended.
 - Migration proven on a copy of the live DB.
 - **Live gate** `scripts/live-gate-mail-judge.mjs`, on Paco's real mailbox, read-only to Gmail, Telegram to his own chat:
-  1. replay the mails stored since 2026-11-19 through the real chain (Opus → Kimi); PASS when the five §2 mails are
-     judged notify; the full notify list goes to Paco for his eye, not a pass threshold fitted to the stand-in;
+  1. replay the mails stored since 2026-11-19 through the real chain, each judged as of its arrival time; PASS when the
+     expected §2 mails are judged notify; the full notify list goes to Paco for his eye, not a pass threshold fitted to the
+     stand-in. Paco 2026-11-27, after the first run: an automatic application receipt is not a response (dropped from the
+     expected set); a shutdown notice from a service he has an account with is worth a ping (preference 4 says so);
   2. one live mail end to end (Paco sends himself a bill-style test mail): a card arrives with a reason;
   3. a forced chain failure: no card, the item listed as not checked, retried, and `mail_judge_failing` after the
      window (the gate shortens it).
