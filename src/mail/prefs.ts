@@ -7,9 +7,9 @@ import type { RunStore } from "../run/run-store.js";
  */
 export const MAIL_PREFERENCE_FACTS: readonly string[] = [
   "Notify Paco about bills and payment deadlines (with amount and due date when the mail has them).",
-  "Notify Paco about responses on his applications.",
+  "Notify Paco about responses on his applications only when they say something specific (an interview, a decision, a request of him); not automatic receipt confirmations.",
   "Notify Paco about appointments: new ones, changes, reminders.",
-  "Do not notify Paco about CI failures; otherwise notify only when a mail is time-bound and needs his action or decision."
+  "Do not notify Paco about CI failures. Notify him when a service he has an account with announces it is shutting down or ending (a notice sent to his address is enough; he need not use it now). Otherwise notify only when a mail is time-bound and needs his action or decision."
 ];
 export const MAIL_PREFS_KEY = "mail:prefs:v1";
 export type SeedResult = { saved: number[]; already: number };
