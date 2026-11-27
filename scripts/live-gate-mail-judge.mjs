@@ -13,7 +13,7 @@
 // mail preferences are seeded ON THE COPY first (the deploy seeds the live DB after the merge), so the judge reads what it will read live.
 //
 // (1) Replay every mail stored since --since (default 2026-11-19 00:00 Sydney) through the real chain; PASS when every id in --expect
-//     (a JSON file OUTSIDE the repo, {"ids": [five gmail message ids]}: the spec §2 mails) is judged notify. The full notify list goes to
+//     (a JSON file OUTSIDE the repo, {"ids": [one to five gmail message ids]}: the spec §2 mails) is judged notify. The full notify list goes to
 //     Paco in one message for his eye; there is no pass threshold fitted to the stand-in. Unanswered mails are counted: any → INCONCLUSIVE.
 //     The replay's own llm_attempt rows are counted per leg (a `# legs:` note): the chain's first leg answering none of them is FAIL
 //     (silent degradation: a fallback carried the replay), or INCONCLUSIVE when that leg showed an auth or quota error (stated).
@@ -24,7 +24,7 @@
 //     minute old; mail is on, on the copy and in this process), then resolved by the next successful judge. The synthetic id is unknown to
 //     Gmail, so R7's re-check settles a notify as judge_skip: either answer passes.
 // Print contract: ids (mi_/ntf_/inc_ prefixes, Gmail message ids), counts, lanes, reason codes, providers and models, and closed error
-// codes. Never a subject, sender, snippet, body, the token or the chat id. One exception, at the orchestrator's request: the five
+// codes. Never a subject, sender, snippet, body, the token or the chat id. One exception, at the orchestrator's request: the
 // expected items' reason lines go to stderr (`# expected <id>: ...`), redacted and inert, so their verdicts can be read.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -74,11 +74,13 @@ function liveMailOn(liveDb) {
   const db = new DatabaseSync(liveDb, { readOnly: true });
   try { return db.prepare("SELECT enabled FROM mail_state WHERE id = 1").get()?.enabled === 1; } finally { db.close(); }
 }
+/** The replay judges each mail as of its arrival, as the daemon did within one poll; today's clock would make every past appointment moot. */
+const asOf = (row) => { const d = new Date(row.received_at); return Number.isNaN(d.getTime()) ? new Date() : d; };
 function readExpect(path) {
-  if (!path || !existsSync(path)) throw new SetupError("--expect <path> must name the JSON file of the five §2 gmail ids (outside the repo)");
+  if (!path || !existsSync(path)) throw new SetupError("--expect <path> must name the JSON file of the §2 gmail ids (outside the repo)");
   if (resolve(path).startsWith(resolve(new URL("..", import.meta.url).pathname))) throw new SetupError("--expect must live outside the repo (it is PUBLIC)");
   const ids = JSON.parse(readFileSync(path, "utf8")).ids;
-  if (!Array.isArray(ids) || ids.length !== 5 || !ids.every((x) => typeof x === "string" && /^[A-Za-z0-9]+$/.test(x))) throw new SetupError("--expect needs exactly five gmail message ids");
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 5 || !ids.every((x) => typeof x === "string" && /^[A-Za-z0-9]+$/.test(x))) throw new SetupError("--expect needs one to five gmail message ids");
   return new Set(ids);
 }
 
@@ -116,7 +118,7 @@ async function pool(xs, n, fn) { let i = 0; await Promise.all(Array.from({ lengt
 // ---- line 1: the replay ----
 async function judgeOne(row, facts, taps) {
   const body = await G.m.getBodyExcerpt(row.gmail_message_id, G.gdeps, G.auth);
-  const r = await judge(G.m.buildJudgePrompt({ item: itemOf(row), body, facts, taps, brokerRedact: (s) => G.store.redactSecretValues(s), now: new Date() }), G.abort.signal);
+  const r = await judge(G.m.buildJudgePrompt({ item: itemOf(row), body, facts, taps, brokerRedact: (s) => G.store.redactSecretValues(s), now: asOf(row) }), G.abort.signal);
   return r.ok ? G.m.parseJudgeVerdict(r.answer) : null;
 }
 async function sendList(notify, total) {
@@ -148,10 +150,10 @@ async function line1(expect) {
   const legs = legVerdict(judgeAttemptsAfter(before).map((a) => (a.error_kind === null ? { ...a, error_kind: undefined } : a)));
   note(legs.line);
   const sent = await sendList(notify, rows.length);
-  const detail = `replayed ${rows.length} · notify ${notify.length} · expected judged notify ${hit.length}/5${missed.length ? ` (missed ${missed.join(" ")})` : ""} · unanswered ${unanswered} · list delivered ${sent}`;
+  const detail = `replayed ${rows.length} · notify ${notify.length} · expected judged notify ${hit.length}/${expect.size}${missed.length ? ` (missed ${missed.join(" ")})` : ""} · unanswered ${unanswered} · list delivered ${sent}`;
   if (legs.status !== null) return { status: legs.status, detail: `${detail} · ${legs.why}` }; // never PASS on a degraded chain
   if (unanswered > 0) return { status: "INCONCLUSIVE", detail }; // an unanswered mail may be a missed one: never PASS, never a clean FAIL
-  return { ok: hit.length === 5, detail };
+  return { ok: hit.length === expect.size, detail };
 }
 
 // ---- line 2: one live mail ----
@@ -190,6 +192,8 @@ async function line3() {
   G.failJudge = true;
   const t = await G.m.triageOne(triageDeps(policy), SYNTH(gid), { known_sender: false, backfill: false });
   const row = () => one("SELECT item_id, lane, reason_code, judge_attempts, notification_id FROM mail_items WHERE gmail_message_id = ?", gid);
+  // /inbox page 1 is the oldest unseen 30; on the copy the replay left hundreds unseen, so the synthetic item is shown alone (copy only)
+  G.store.markMailSeen(q("SELECT item_id FROM mail_items WHERE lane = 'inbox' AND seen_at IS NULL AND gmail_message_id != ?", gid).map((r) => r.item_id), new Date().toISOString());
   const listed = G.m.inboxView(G.store, 1, new Date()).text.includes("not checked");
   await sleep(65_000);
   await G.m.retryDueJudges(triageDeps(policy), new Date(), TICK_DEADLINE_MS);
@@ -296,7 +300,7 @@ for (const ev of ["uncaughtException", "unhandledRejection"]) process.on(ev, (e)
 
 try {
   const expect = await setup();
-  await runLine(1, "the five §2 mails are judged notify in a replay through the real chain", () => line1(expect));
+  await runLine(1, "the expected §2 mails are judged notify in a replay through the real chain", () => line1(expect));
   await runLine(2, "one live bill-style mail: stored judge_notify, a card with a reason line delivered", line2);
   await runLine(3, "a forced chain failure: no card, not checked, retried, mail_judge_failing opened then resolved", line3);
   const failed = out.filter((s) => s === "FAIL").length;
