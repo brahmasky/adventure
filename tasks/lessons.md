@@ -739,3 +739,8 @@ The clean-room merge rebuilt `dist/` (new `omp/shell-wrapper.sh`) and the kickst
 ## 2026-11-17 — P4 D11 cutover
 - **Never `tail -c`/`head -c` a secrets file, even through a masking `sed`.** `tail -c 200 .env | sed 's/=.*/=…/'` cut into the middle of a token line, so the fragment had no `=` and printed raw. Mask by whole line (`cut -d= -f1`) or list key names only.
 - **Read the server's log during a real turn, not only the client's result.** The turns and gates all passed; only the gateway log showed every omp start sending an unauthenticated `GET /v1/models`. A cutover check names the log it read.
+
+## 2026-12-04 — Mail judge live gate
+- **A replay judges each item as of its arrival, never today.** The first replay told the judge it was 8 days later, so every time-bound mail read as past and the gate blamed the judge. A replay's clock is the item's own timestamp.
+- **When a gate's input changes shape, grep the gate for the old constant.** The expected set went from five ids to four and a hard-coded `5` failed a correct run; a list read from a file is sized by the file.
+- **A gate check on a paged view picks out its own row first.** Line 3 read /inbox page 1 (the oldest 30 unseen) on a copy holding hundreds of unseen rows, so the item under test never appeared.
