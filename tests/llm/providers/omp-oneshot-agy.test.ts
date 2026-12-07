@@ -70,6 +70,11 @@ describe("one-shot walk: an agy-cli leg runs through runAgyLeg", () => {
     expect(rows(audit)).toEqual([["agy-cli", "error", kind], ["kimi-code", "ok", undefined]]);
   });
 
+  it("an agy answer the caller's accept rejects is audited invalid_output and the walk goes on (spec 2026-11-25 §3.2)", async () => {
+    const { r, audit } = await walk(`${AGY},kimi-code/k3`, fakeAgy(replayAgy("text-ok")), { scenario: { "kimi-code/k3": { text: "from kimi" } }, input: { accept: (a) => a === "from kimi" } });
+    expect(r).toMatchObject({ ok: true, provider: "kimi-code", answer: "from kimi" });
+    expect(rows(audit)).toEqual([["agy-cli", "error", "invalid_output"], ["kimi-code", "ok", undefined]]);
+  });
   it("an agy shutdown stops the call: audited error{shutdown}, no later leg", async () => {
     const { r, audit } = await walk(`${AGY},kimi-code/k3`, fakeAgy(endedAgy({ code: null, ended: "abort", stderrExcerpt: "" })), { scenario: { "kimi-code/k3": { text: "x" } } });
     expect(r).toMatchObject({ ok: false, aborted: true });

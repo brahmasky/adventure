@@ -48,15 +48,17 @@ describe("audit chokepoint coverage (structural, not by convention)", () => {
   it("the omp one-shot seat audits EVERY leg through a REQUIRED sink (ok, error and shutdown all recorded)", () => {
     const omp = read(join(process.cwd(), "src", "llm", "providers", "omp.ts"));
     expect(omp).toMatch(/audit: LlmAuditSink;/); // required, never `audit?:`
-    expect(omp.match(/deps\.audit\.record\(/g) ?? []).toHaveLength(6); // three in each leg helper
+    expect(omp.match(/deps\.audit\.record\(/g) ?? []).toHaveLength(7); // three in the omp leg helper, four in the agy one (its accept check)
     const helper = (name: string) => omp.slice(omp.indexOf(`async function ${name}(`), omp.indexOf("\n}\n", omp.indexOf(`async function ${name}(`)));
-    for (const name of ["runOmpLegAudited", "runAgyLegAudited"]) {
+    for (const [name, n] of [["runOmpLegAudited", 3], ["runAgyLegAudited", 4]] as const) {
       const body = helper(name);
-      expect(body.match(/deps\.audit\.record\(/g) ?? [], name).toHaveLength(3);
+      expect(body.match(/deps\.audit\.record\(/g) ?? [], name).toHaveLength(n);
       expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "ok"/);
       expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: (?:kind|r\.kind) \}\)/);
       expect(body, name).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: "shutdown" \}\)/);
     }
+    // the agy leg's fourth record: an answer the caller's accept rejected (spec 2026-11-25 §3.2)
+    expect(helper("runAgyLegAudited")).toMatch(/deps\.audit\.record\(\{ \.\.\.base, outcome: "error", model: m\.model, error_kind: "invalid_output" \}\)/);
   });
 
   // spec 2026-11-18 §3.5: the agy guard is REQUIRED like the sink, so no caller can walk an agy-cli leg without its latch.
@@ -74,7 +76,7 @@ describe("audit chokepoint coverage (structural, not by convention)", () => {
       }
     }
     expect(offenders).toEqual([]);
-    expect(sites).toBe(3); // registry, diff-reviewer, telegram-daemon
+    expect(sites).toBe(4); // registry, diff-reviewer, telegram-daemon, mail judge seat
   });
 
   it("every spawnOneShot( call in scripts/*.mjs passes agy: too (a live gate or eval would throw at an agy leg otherwise)", () => {
