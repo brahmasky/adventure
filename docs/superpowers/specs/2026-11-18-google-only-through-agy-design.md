@@ -204,7 +204,8 @@ on any sign of change.
    `jetbox_summaries_proto.pb`, task 0) and Houge never writes agy's internal stores, so every agy prompt opens with a
    fixed, code-owned preamble of at least 600 characters (the agent's role and the wall's framing): the index then holds
    only Houge's own text. Gmail and `google_api` reads never take an agy leg, so mail bodies and verification codes never reach
-   agy's stores. Seam: `ompQuarantine` (`core-worker.ts:2160`) passes the reading tool's name into the reader
+   agy's stores through a read. One seat is excepted: the mail judge's default chain ends on the agy Gemini leg (spec
+   2026-11-25-mail-judged-by-model §3.2, accepted by Paco 2026-11-25), so a judged mail's excerpt can stay in agy's summaries. Seam: `ompQuarantine` (`core-worker.ts:2160`) passes the reading tool's name into the reader
    adapter; `OneShotAdapterOptions` gains `excludeProviders`, which `spawnOneShot` applies to the chain before the
    walk; the quarantine sets it to `["agy-cli"]` for `gmail_read` and `google_api`. Task 0 probes what remains in
    `conversation_summaries.db`, `jetbox_summaries_proto.pb` and `implicit/` and whether an interactive `agy --continue`
@@ -513,7 +514,8 @@ their index rows, the AGENTS.md invariant line (Paco's hand), `tasks/todo.md` (P
   profile allowing only its cwd and its own state); not probed, a candidate follow-up.
 - **R3 agy keeps what it is sent.** Houge deletes each call's transcript directories and keeps Gmail and
   `google_api` reads off agy; summaries in agy's own stores may remain (task 0 measures it). What reaches agy: web
-  page digests, photo descriptions, judge and grow-review prompts, Tiny's prompts (memory text, Paco's message for a
+  page digests, photo descriptions, judge and grow-review prompts, the mail judge's prompt (a mail's redacted excerpt, when
+  the legs ahead of Gemini fail), Tiny's prompts (memory text, Paco's message for a
   lane rewrite). Paco's messages already go to Anthropic and Kimi.
 - **R4 Kimi heads more.** Reader, vision and tiny run Kimi first (the 2026-11-12 R1 on Kimi's login terms stands).
 - **R5** The cause of Google's 429 is upstream-reported, not verified here.

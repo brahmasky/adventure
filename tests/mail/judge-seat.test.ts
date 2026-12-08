@@ -6,9 +6,10 @@ import { createMailJudgeSeat } from "../../src/mail/judge-seat.js";
 import { OMP_ENV_VARS } from "../../src/omp/omp-config.js";
 import { staticRoleChains } from "../../src/omp/model-roles.js";
 import { RunStore } from "../../src/run/run-store.js";
+import { fakeAgy, replayAgy, type AgySpawnCall } from "../helpers/agy-deps.js";
 
 // Spec 2026-11-25 §3.2: the seat is a one-shot over the mail_judge chain with the verdict checked per leg; an invalid Opus answer walks
-// on through the live planner chain (R1: Opus, the google-antigravity Opus leg, Kimi) to Kimi, every leg audited under role mail_judge.
+// on through the live planner chain (Opus, Kimi) and then the reader role's agy Gemini leg, every leg audited under role mail_judge.
 const FAKE = new URL("../fixtures/fake-omp.mjs", import.meta.url).pathname;
 const saved: Record<string, string | undefined> = {};
 let dir: string;
@@ -43,20 +44,19 @@ describe("createMailJudgeSeat", () => {
     expect(rows).toEqual([{ role: "mail_judge", kind: null }]); // one leg: the override, not the three-leg planner chain
     store.close();
   });
-  it("an agy-cli leg in the chain is never taken: mail bodies never reach agy's stores (spec 2026-11-18 §3.2 step 7)", async () => {
+  it("the default chain ends on the agy Gemini leg, which gets the mail prompt and its verdict checked (spec 2026-11-25 §3.2: the Gmail exclusion is lifted for this seat)", async () => {
     const sc = join(dir, "scenario.json");
-    writeFileSync(sc, JSON.stringify({ "kimi-code/k3": { text: '{"notify":true,"reason":"Bill due"}' } }));
-    const env = { HOUGE_OMP_BIN: FAKE, HOUGE_OMP_SANDBOX: "0", HOUGE_OMP_ENV_PASSTHROUGH: "FAKE_OMP_SCENARIO", FAKE_OMP_SCENARIO: sc, HOUGE_MAIL_JUDGE_CHAIN: "agy-cli/gemini-3.8-pro,kimi-code/k3:low" };
+    writeFileSync(sc, JSON.stringify({ "*": { text: "not a verdict" } }));
+    const env = { HOUGE_OMP_BIN: FAKE, HOUGE_OMP_SANDBOX: "0", HOUGE_OMP_ENV_PASSTHROUGH: "FAKE_OMP_SCENARIO", FAKE_OMP_SCENARIO: sc };
     Object.assign(process.env, env);
     const store = RunStore.openInMemory();
-    const touched: string[] = []; // any guard or spawn call means the agy leg was walked
-    const agy = { latched: () => { touched.push("latched"); return false; }, latch: () => { touched.push("latch"); },
-      ensureSelfTest: async () => { touched.push("selftest"); return "pass" as const; }, spawn: async () => { touched.push("spawn"); throw new Error("must not spawn agy"); } };
-    const seat = createMailJudgeSeat({ store, env, chains: staticRoleChains, versionCheck: () => ({ ok: true, version: "18.4.4" }), agy });
-    expect(await seat("prompt")).toEqual({ ok: true, answer: '{"notify":true,"reason":"Bill due"}' });
-    expect(touched).toEqual([]);
-    const rows = (store as any).db.prepare("SELECT json_extract(payload_json,'$.provider') AS provider FROM ledger_events WHERE event_type = 'llm_attempt'").all();
-    expect(rows).toEqual([{ provider: "kimi-code" }]);
+    const calls: AgySpawnCall[] = [];
+    const seat = createMailJudgeSeat({ store, env, chains: staticRoleChains, versionCheck: () => ({ ok: true, version: "18.4.4" }), agy: fakeAgy(replayAgy("text-ok", calls)) });
+    expect(await seat("MAIL-PROMPT-7731")).toEqual({ ok: false, aborted: false }); // the replayed agy answer is no verdict either
+    expect(calls).toHaveLength(1);
+    expect(JSON.stringify(calls[0]!.args)).toContain("MAIL-PROMPT-7731");
+    const rows = (store as any).db.prepare("SELECT json_extract(payload_json,'$.provider') AS provider, json_extract(payload_json,'$.error_kind') AS kind FROM ledger_events WHERE event_type = 'llm_attempt' ORDER BY rowid").all();
+    expect(rows).toEqual([{ provider: "anthropic", kind: "invalid_output" }, { provider: "kimi-code", kind: "invalid_output" }, { provider: "agy-cli", kind: "invalid_output" }]);
     store.close();
   });
   it("a config that cannot resolve is a failed call, not a throw", async () => {

@@ -75,7 +75,7 @@ fall-through; **System Two (omp seats)** composes inside the lane code picked. J
   after redaction — ADR 0034 rule 7.2, which also holds the judge redactor and the residual), the classes it was
   recorded against: web, mail and calendar content, shell output, files and replies. **Paco's inbound mail** (2026-11-09, D3; withdrawn 2026-11-26): Jev no longer receives mail. The `MailJevState` egress
   class is retired with `src/jev/mail-ask.ts`; mail goes to the mail judge seat instead (ADR 0034 2.6; Anthropic, Google
-  (the default chain's `google-antigravity` Opus leg, ruling R1) and Moonshot under subscription, the first 2,000 characters of the body plus the redacted header fields, every field through
+  (the default chain's last leg, Gemini on agy since 2026-11-18, ADR 0032 7.11; ruling R1) and Moonshot under subscription, the first 2,000 characters of the body plus the redacted header fields, every field through
   the judge redactor; spec 2026-11-25-mail-judged-by-model §4). `tests/adr/0033-mail-egress.test.ts` pins that no mail
   module asks Jev and that the judge's prompt masks codes and link tokens.
 

@@ -1,5 +1,5 @@
 import { parseModelChain, type ModelString } from "./model-string.js";
-import { ALLOWED_PROVIDERS, staticRoleChains, type RoleChains } from "./model-roles.js";
+import { AGY_PROVIDER, ALLOWED_PROVIDERS, staticRoleChains, type RoleChains } from "./model-roles.js";
 
 export interface OmpConfig {
   bin: string; profile: string; sandbox: boolean;
@@ -118,7 +118,7 @@ export function resolveOmpConfig(env: NodeJS.ProcessEnv, chains: RoleChains = st
     chair: chains.chair,
     reviewer: chains.reviewer,
     growReview: chains.growReview,
-    mailJudge: resolveMailJudgeChain(env, chains.planner),
+    mailJudge: resolveMailJudgeChain(env, mailJudgeDefault(chains)),
     envPassthrough: list(read(env, "HOUGE_OMP_ENV_PASSTHROUGH")),
     turnTimeoutMs: num(env, "HOUGE_OMP_TURN_TIMEOUT_MS"),
     frameIdleMs: num(env, "HOUGE_OMP_FRAME_IDLE_MS"),
@@ -138,12 +138,21 @@ const warnedMailJudge = new Set<string>();
 export function resetMailJudgeWarningsForTests(): void { warnedMailJudge.clear(); }
 
 /**
- * The mail judge's chain (spec 2026-11-25 §3.2; ruling R1; plan C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`,
- * every provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs the live planner chain exactly (Paco
- * accepted Google in it). Never throws: resolveOmpConfig runs everywhere.
+ * The mail judge's default chain: the live planner chain, then the reader role's agy Gemini legs, last behind every cross-family leg
+ * (spec 2026-11-25 §3.2: Gemini joins this seat when google-via-agy merges, the Gmail exclusion lifted for it, Paco 2026-11-25; spec
+ * 2026-11-18 §3.4: Gemini last). The planner never holds an agy leg, so none is doubled.
  */
-export function resolveMailJudgeChain(env: NodeJS.ProcessEnv, planner: readonly ModelString[], warn: (line: string) => void = console.warn): ModelString[] {
-  const fallback = [...planner];
+export function mailJudgeDefault(chains: RoleChains): ModelString[] {
+  return [...chains.planner, ...chains.reader.filter((m) => m.provider === AGY_PROVIDER)];
+}
+
+/**
+ * The mail judge's chain (spec 2026-11-25 §3.2; ruling R1; plan C2). `HOUGE_MAIL_JUDGE_CHAIN` (comma-separated `provider/model[:effort]`,
+ * every provider in the allow-list) overrides; unset, malformed or out-of-list, the seat runs its default (`mailJudgeDefault`).
+ * Never throws: resolveOmpConfig runs everywhere.
+ */
+export function resolveMailJudgeChain(env: NodeJS.ProcessEnv, byDefault: readonly ModelString[], warn: (line: string) => void = console.warn): ModelString[] {
+  const fallback = [...byDefault];
   const raw = env.HOUGE_MAIL_JUDGE_CHAIN?.trim();
   if (!raw) return fallback;
   try {
