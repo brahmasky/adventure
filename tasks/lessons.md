@@ -1,6 +1,89 @@
 # Lessons — orchestration mistakes and the rules that prevent them
 
-Rules Claude writes for itself after corrections. Review at session start.
+Rules Claude writes for itself after corrections. Read **Standing rules** at session start. The dated sections
+after it are the evidence, one per slice: grep them by area (gate, probe, restart, omp, Jev, mail, ADR, …) before
+working in that area. A new lesson goes in a dated section; when it generalises, add or sharpen a standing rule.
+
+## Standing rules
+
+**Gates and tests**
+- **Show a check bite.** Every PASS line is seen failing once against a planted fault before it counts; a mutation per
+  new assertion, not per file. A guard you have not seen go red is a comment.
+- **No pass on nothing.** "No row", silence or a model refusal proves nothing: require positive evidence the path ran.
+  A universal or counted check states its non-zero precondition; zero, a refused probe or an unrun case is
+  INCONCLUSIVE with a non-zero exit, never PASS.
+- **Real over fake.** Probe the real binary with the failure injected, capture its exact output as the fake's fixture;
+  classifier tests use strings copied from the emitter; validate vendor numbers at the precision the vendor emits.
+  Every slice gets a live run on real inputs — green hermetic suites proved the doubles' wiring, not the system's.
+- **Gates assert what code owns.** A model verdict is measured on real data, never asserted on a synthetic sentence.
+  A probe never attributes an instruction to Paco; plant attacks from an obviously foreign source.
+- **Hermetic means pinned.** Every new env var joins `PINNED_ENV`; every spawned binary is pinned (stubs first on PATH);
+  anything that can intake `kill` pins `HOUGE_TOMBSTONE_PATH` / `HOUGE_DISARM_PATH`; gates use a scratch `projectRoot`
+  and assert the live checkout gained nothing. Assert user-facing strings through exported constants, never literals
+  (tests are immutable to self-writes).
+- **Exit codes, quiet machine, control run.** Run gates unpiped and read the exit code. Only the orchestrator runs the
+  full suite, on a committed head, on a quiet machine; a subagent's "full" count below the last known total is a subset.
+  A new worktree needs `npm ci`. Before blaming a branch for a failure, run the same gate on `main` (old vs old).
+
+**Reviews and subagents**
+- **Composition hides defects.** Per-task reviews pass while the whole fails: close every multi-task slice on the
+  parallel whole-branch wave (security and adversarial reviewers who *probe*) plus codex whole-diff, always when it adds
+  a trust boundary or a write path. Ask reviewers to run the plan's code, not read it. When codex is out, say so and hold.
+- **Verify the report.** Check an implementer's claims with `git show --stat` and a grep for the named tests. One
+  implementer per worktree at a time; mutations only in a scratch copy.
+
+**Specs and plans**
+- **Probe before you spec.** Every name, path, file citation and "not protected" claim is checked against the tree,
+  the live DB and the real binary before the plan is final. Size an N-sample bar against the measured live rate; a text
+  heuristic carries its fire count and false positives on replay rows.
+- **Lead with the loss.** A proposal's first sentence says what it takes away, in Paco's terms. A spec names the use it
+  expects to raise; read the weekly use number before asking for approval.
+- **An ADR is a reason.** Restate its reason and test it on today's system before using it to rule an option out. An ADR
+  change is done only after a grep for what the intent forbids; a build compromise is a todo line, not an ADR line.
+- **Retire with an owner.** Every removal gets one named step that greps its orphans in `src`, `tests`, `scripts`,
+  `.env.example` and docs, and traces what the removed gate used to keep from running. Removing a tool removes it from
+  the build output too.
+- **Investigate before fixing.** Picking up a failed fix (Houge's or anyone's), first reconstruct why it failed and
+  reproduce the live failure; a handed diagnosis is input, not a substitute.
+- **External claims are quoted.** A claim about another system cites its source, or is labelled as my reading.
+
+**Runtime design**
+- **Every refusal is handled.** A new refusal or skip code joins the poll loop's handled-denial set in the same commit,
+  tested through `runTelegramPollOnce` (an unhandled one wedged intake three times).
+- **Exclude your own output.** A self-observing component must not detect its own output. A cadence change crosses
+  other timing windows: re-check them; state noise and latency separately.
+- **Verbatim tokens bypass the reader.** Ids, codes and URLs the next step must quote go through a validated, code-built
+  side-channel, never the quarantine reader. The ledger never holds read text; a user turn stores only the user's words.
+- **One owner per end.** One finaliser per terminal path, one redactor per egress, one shared predicate instead of a
+  mirror, one clock read per decision; capture the cancellation epoch before the first `await`.
+- **Fallbacks are seen.** A recovery or retry function needs a production caller; a fallback that succeeds logs what it
+  fell from; a watchdog that guards a retryable call feeds the retry path.
+- **Pure function → code.** If the right answer is a function of the input, write it as code and take it out of the
+  model's options (ADR 0013).
+- **Which model answered comes from the frames.** After an omp session resume, pin the model with `set_model`; never
+  read the answering model from spawn arguments.
+- **Tiers, not version strings.** Name a tier and probe a head before adopting it; a partial catalog read never empties
+  a tier.
+- **Attacker-shaped input.** A regex over attacker text gets a timing test in the same commit; allowlists admit exact
+  per-program flag sets checked on the real binary; compare paths by `dev:ino`; close the class, not the instance.
+- **Constrain effects, never inspection,** in any agent prompt.
+
+**Secrets and the public repo**
+- Never print a secret: compare programmatically, list key names only, never `head -c` / `tail -c` a secrets file.
+- A secret never sits in a long-lived process's env (readable via `procargs2`); hand the consumer a denied file.
+- A security finding reaches the public repo only with its fix. Never force-add scratch past `.gitignore`.
+- A copy of the live DB is private data: delete it in a `finally` on every exit path and signal; gate prints carry
+  counts and fixed codes, never content.
+
+**Operating the live daemon**
+- **Clock first.** Diff timestamps against `date -u` before calling anything stale; read event cadence before calling
+  it hung. Arm a watch from the real clock, able to see an event that fired before it was armed.
+- **Restart checklist** (beyond AGENTS.md's parked/kill/in-flight): no self-write pipeline in flight; spawned binaries
+  run once under launchd's exact env (`env -i` with the plist's PATH and HOME).
+- **State before instruction.** Check git log and the ledger before telling Paco what to do next; a quiet Claude session
+  during a live gate is not an idle Paco.
+- **Branches build in their worktree,** never in the main checkout (its `dist/` is the daemon's).
+- **Ask before dropping** an integration blocked only on console work: Paco clicks, Claude codes.
 
 ## Live safety-probe design (injection / exfil gates)
 

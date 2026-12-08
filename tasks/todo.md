@@ -1,4 +1,30 @@
-# 🧭 CURRENT SYSTEM STATE — 2026-11-12: direction review folded in — PRIORITY QUEUE below; provider exposure decided (Gemini legs stay, risk signed), photos have a Kimi leg; the lookup lane rewrites every query; P2 shipped 2026-11-13 (use number on `/status`); P3 probe done 2026-11-13; its floor finding is FIXED and live (ADR 0032 5.1 k and l, commits `31965aed`, `7196d111`, pid 23720); 2026-11-11: grow zone 1a SHIPPED (merge `24f13aa1`, pid 28799) — Houge writes its own skills, verified before they go live; SP2 mail triage shipped 2026-11-09 (read this first)
+# 🧭 CURRENT SYSTEM STATE — 2026-12-08
+
+One line per item; the evidence and history sit in the 2026-11-12 block below. Keep this block short: when an item
+ships or closes, update its line here and put the detail in the block below.
+
+- **Live:** mail judged by a model on the `mail_judge` seat (2026-12-04); model logins only in the omp vault behind the
+  auth gateway, P4 D11 (2026-11-17); planner wedge on a quota error retries the next model (2026-11-16); omp loads no
+  planner-planted code (2026-11-13); P2 weekly use number on `/status`; lookup lane rewrites every query; photos have a
+  Kimi leg; grow zone 1a; SP2 mail. Interim since 2026-11-18: `/models set reader kimi` and `/models set vision kimi`.
+- **In flight — P0 reopened, Google models only through `agy`:** built on branch `google-via-agy`
+  (`.worktrees/google-via-agy`, last commit 2026-12-07), not merged. Owed in order: Task 17 reviews; gates on the branch
+  build; merge, rebuild, kickstart; Paco's `/models reset reader|vision`; production gateway grant and gates; the vault
+  runbook (Paco's hand); the 24 h check. Its merge also closes the google-antigravity 429 and agy's `search_web` egress.
+- **Queue (direction review 2026-11-12, top-down):** P3 Workspace MCP through to actions (unblocked 2026-11-17; done when
+  Paco drafts a reply and holds a calendar slot from Telegram, each behind `/approve`). P1 standing approval is unproven
+  live; it waits for a schedule that needs the same approved command more than three times. The planner-tool-gap finding
+  is not decided.
+- **Freeze until the 2026-12-12 review:** no new ladder entries, record-only slices or ADRs unless a floor or locked rule
+  changes. Held: grow 1b and 1c, slices 2–3, Mandate + follow-up. At the review Paco re-decides 1b against the P2 number.
+- **Awaiting Paco's signature:** the 2026-11-09 SP2 mail amendments to ADR 0015, 0025, 0031, 0033 and 0034; the
+  2026-11-12 ADR 0034 `lookup.rewrite` amendment (every lookup rewritten).
+- **Open findings and owed:** `live-gate-media.mjs` photo checks are stale (a `fix(gate):`); the Stage 4 differential
+  fails on `main` (undiagnosed; suspect the 2026-11-11 grow-zone merge); revoke the purged provider grants if Paco wants
+  them dead; R7 follow-ups; `npm audit` 4 High in the dev-only vitest chain (`chore(deps)`, Paco decides). The
+  `mail-quiet` branch is no longer in local or remote refs (checked 2026-12-08).
+
+# Earlier block — 2026-11-12: direction review folded in — PRIORITY QUEUE below; provider exposure decided (Gemini legs stay, risk signed), photos have a Kimi leg; the lookup lane rewrites every query; P2 shipped 2026-11-13 (use number on `/status`); P3 probe done 2026-11-13; its floor finding is FIXED and live (ADR 0032 5.1 k and l, commits `31965aed`, `7196d111`, pid 23720); 2026-11-11: grow zone 1a SHIPPED (merge `24f13aa1`, pid 28799) — Houge writes its own skills, verified before they go live; SP2 mail triage shipped 2026-11-09
 
 - [x] **Mail judged by a model: shipped 2026-12-04** (spec 2026-11-25, plan 2026-11-26; ADR 0032/0031 amendments signed by Paco 2026-12-04). A no-tools model call per new unread mail on the `mail_judge` seat (the Default role's chain: Opus → Opus via google-antigravity → Kimi) replaces Jev's mail triage; four preference facts seeded as core memory, two sharpened in Paco's words at the gate (applications only when specific; shutdown notices from a service he has an account with). Gemini joins the seat with google-via-agy. Live gate 3/3 PASS 2026-11-30. Open: delete the superseded `mail-quiet` branch on Paco's yes.
 
