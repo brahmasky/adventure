@@ -19,6 +19,18 @@ export const MAIL_JUDGE_OVERDUE_MS = 60 * 60_000;
 export const MAIL_JUDGE_LEG_MS = 60_000;
 /** The seat runs at most this many legs (resolved mode can list adopted + previous heads per tier). */
 export const MAIL_JUDGE_MAX_LEGS = 6;
+/**
+ * The legs the seat walks, at most `max`: a chain's trailing agy-cli legs survive the cap, taking the last slots (spec 2026-11-25
+ * §3.2: Gemini joins this seat; a long resolved Default chain must not crowd it out). A chain with any non-agy leg keeps one first.
+ */
+export function capMailJudgeChain<T extends { provider: string }>(chain: readonly T[], max = MAIL_JUDGE_MAX_LEGS): T[] {
+  if (chain.length <= max) return [...chain];
+  let start = chain.length;
+  while (start > 0 && chain[start - 1]!.provider === "agy-cli") start--;
+  if (start === 0) return chain.slice(0, max); // all agy: nothing to keep ahead of it
+  const tail = chain.slice(start, start + max - 1);
+  return [...chain.slice(0, max - tail.length), ...tail];
+}
 export const MAIL_JUDGE_DEADLINE_SLACK_MS = 10_000;
 export const MAIL_JUDGE_MAX_DEADLINE_MS = MAIL_JUDGE_MAX_LEGS * MAIL_JUDGE_LEG_MS + MAIL_JUDGE_DEADLINE_SLACK_MS;
 /** R1: the chain's deadline is per-leg timeout × leg count (capped) plus slack, never a fixed figure. */

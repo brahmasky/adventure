@@ -6,7 +6,7 @@ import { reportStoreVerdict } from "../omp/omp-gateway-health.js";
 import { resolveOmpConfig } from "../omp/omp-config.js";
 import type { RoleChains } from "../omp/model-roles.js";
 import type { RunStore } from "../run/run-store.js";
-import { isJudgeVerdict, MAIL_JUDGE_LEG_MS, MAIL_JUDGE_MAX_LEGS, mailJudgeDeadlineMs, type MailJudge } from "./judge.js";
+import { capMailJudgeChain, isJudgeVerdict, MAIL_JUDGE_LEG_MS, mailJudgeDeadlineMs, type MailJudge } from "./judge.js";
 
 /**
  * The `mail_judge` seat (spec 2026-11-25 §3.2): one throwaway sandboxed omp child with no tools per call, over the seat's chain
@@ -17,7 +17,7 @@ export function createMailJudgeSeat(i: { store: RunStore; env: NodeJS.ProcessEnv
   return async (prompt, signal) => {
     try {
       const cfg = resolveOmpConfig(i.env, i.chains());
-      const chain = seatChain(cfg, "mail_judge").slice(0, MAIL_JUDGE_MAX_LEGS);
+      const chain = capMailJudgeChain(seatChain(cfg, "mail_judge"));
       const correlationId = tickCorrelationId("mail_judge");
       const r = await spawnOneShot( // R1: the deadline is sized for this chain's legs
         { seat: "mail_judge", chain, prompt, correlationId, timeoutMs: MAIL_JUDGE_LEG_MS, deadlineAt: Date.now() + (i.deadlineMs ?? mailJudgeDeadlineMs(chain.length)),

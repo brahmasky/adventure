@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildJudgePrompt, isJudgeVerdict, judgeBackoffMs, MAIL_BODY_EXCERPT_CHARS, MAIL_JUDGE_FACTS_CHARS, MAIL_JUDGE_LEG_MS, mailJudgeDeadlineMs, parseJudgeVerdict, type JudgePromptInput
-} from "../../src/mail/judge.js";
+import { buildJudgePrompt, capMailJudgeChain, isJudgeVerdict, judgeBackoffMs, MAIL_BODY_EXCERPT_CHARS, MAIL_JUDGE_FACTS_CHARS, MAIL_JUDGE_LEG_MS, mailJudgeDeadlineMs, parseJudgeVerdict, type JudgePromptInput } from "../../src/mail/judge.js";
 import type { MailItemState } from "../../src/mail/envelope.js";
 
 // Spec 2026-11-25 §3.2–§3.5: code builds the prompt (preamble, memory core first, taps as address + tap only, the redacted mail, the body
@@ -102,5 +100,24 @@ describe("buildJudgePrompt", () => {
     const p = buildJudgePrompt(input({ taps: [], facts: [] }));
     expect(p).toContain("(none yet)");
     expect(p).toContain("(none)");
+  });
+});
+
+describe("capMailJudgeChain (codex 2026-12-08: a long resolved Default chain must not crowd the agy Gemini leg out of the six slots)", () => {
+  const leg = (provider: string, n: number) => ({ provider, model: `${provider}-${n}` });
+  const ids = (c: { model: string }[]) => c.map((m) => m.model);
+  it("keeps the trailing agy legs in the last slots when the chain is longer than the cap", () => {
+    const chain = [1, 2, 3, 4].map((n) => leg("anthropic", n)).concat([leg("kimi-code", 1), leg("kimi-code", 2), leg("agy-cli", 1)]);
+    expect(ids(capMailJudgeChain(chain, 6))).toEqual(["anthropic-1", "anthropic-2", "anthropic-3", "anthropic-4", "kimi-code-1", "agy-cli-1"]);
+  });
+  it("a chain within the cap is unchanged, and the head keeps at least one non-agy leg", () => {
+    const short = [leg("anthropic", 1), leg("agy-cli", 1)];
+    expect(ids(capMailJudgeChain(short, 6))).toEqual(["anthropic-1", "agy-cli-1"]);
+    const agyHeavy = [leg("kimi-code", 1), ...[1, 2, 3, 4, 5, 6, 7].map((n) => leg("agy-cli", n))];
+    expect(ids(capMailJudgeChain(agyHeavy, 6))).toEqual(["kimi-code-1", "agy-cli-1", "agy-cli-2", "agy-cli-3", "agy-cli-4", "agy-cli-5"]);
+  });
+  it("an all-agy chain is cut, never doubled", () => {
+    const all = [1, 2, 3, 4, 5, 6, 7].map((n) => leg("agy-cli", n));
+    expect(ids(capMailJudgeChain(all, 6))).toEqual(["agy-cli-1", "agy-cli-2", "agy-cli-3", "agy-cli-4", "agy-cli-5", "agy-cli-6"]);
   });
 });
