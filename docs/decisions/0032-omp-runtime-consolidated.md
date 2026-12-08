@@ -52,7 +52,7 @@ the flat-rate `agy-cli` leg (ADR 0019 permits it) under the `houge-media` agent,
 Gemini leg of a role (7.10, 7.11) runs on agy too. `agy-cli.ts` and its env resolvers (`HOUGE_AGY_BIN`,
 `HOUGE_AGY_ENV_PASSTHROUGH` for every agy call; `HOUGE_AGY_MODEL`, `HOUGE_LLM_MEDIA_PROVIDERS`,
 `HOUGE_LLM_TIMEOUT_MS_MEDIA` for voice only) survive D2 for those purposes. The voice model is resolved from `agy models`
-(highest Gemini Flash at low effort, cached, re-resolved once on a retired-model refusal), not pinned; a role's agy leg
+(highest Gemini Flash or Hydrogen at low effort, cached, re-resolved once on a retired-model refusal), not pinned; a role's agy leg
 passes its own model. Photos run on the Vision role: Kimi through the omp media seat, then Gemini on agy under
 `houge-media`. Follow-up: omp audio support, or local whisper (installed, but only a test model is present).
 1.7 **Seat routing.** `lesson_write` distill and reconcile run on the Tiny role. `/ask` and `/research` run on the planner chain (the routed planner roles since 2026-10-07), because they answer
@@ -301,8 +301,12 @@ segment (`opus@anthropic`, `sonnet@anthropic`, `gemini-flash`, `gemini-pro`, `co
 have provider `agy-cli`, 7.11; `opus@antigravity` and `sonnet@antigravity` left on 2026-11-18, and their `model_tiers` rows
 stay unread). Versions compare segment by segment as integers; a dated snapshot, `-lite`, `-highspeed`, `-256k`
 or a preview matches none. Kimi's tier counts `-pro` (`k3.1-pro` over `k3`). `gemini-pro` accepts `gemini-N(.M)-<word>`
-except `GEMINI_NOT_PRO` (flash, flashlite, lite, preview, image, audio, tts, live, embedding, nano, vision), so a renamed
-Gemini id (`gemini-4-argon`) joins the tier and, like any move, is adopted after the probe with no tap. A different
+except `GEMINI_NOT_PRO` (flash, flashlite, lite, preview, image, audio, tts, live, embedding, nano, vision, hydrogen, carbon), so a renamed
+Gemini id (`gemini-4-argon`) joins the tier and, like any move, is adopted after the probe with no tap. *Amended 2026-12-08
+(Paco):* agy 1.5.25 lists codenames only (`gemini-4-neon|carbon|hydrogen`); `gemini-flash` also accepts `gemini-N(.M)-hydrogen`
+(Hydrogen is the flash tier, seed `gemini-4-hydrogen`) and Neon is the pro tier. The agy self-test runs the flash tier's
+adopted head only while `agy models` lists it, else the listed flash-tier head, else agy's default, so a retired head
+cannot block the probe of its successor. A different
 family inside a tier is Paco's call, through `/models`, never a code edit.
 7.3 **A new head is adopted only after a probe:** a one-leg call through the one-shot seat (`--no-session --no-tools`,
 the seat's env and TMPDIR); for an agy tier, one `houge-text` call through the agy provider, where a `containment`
@@ -515,6 +519,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 | 2026-11-18 | Google models only through agy: 7.11 (new), 5.1 (n) (new); 1.3, 1.6, D2, D7 (reverses 2026-11-12), D10, 4.11, 4.13, 5.1 (m), 7.1–7.4, 7.10, 8.2 (lazy omp check), §10 (R1–R4 replace the Antigravity-login residuals), Consequences; 7.1's mail_judge default ends on the agy Gemini leg (mail spec §3.2) | [google only through agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md) (Rev 0.6) | 2026-11-18 (spec approval, Rev 0.3) |
 | 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included; since 2026-11-18 the Default chain then the Reader's agy Gemini legs, 7.1), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | signed by Paco 2026-12-04 |
+| 2026-12-08 | agy 1.5.25 lists Gemini codenames only: gemini-flash accepts `-hydrogen` (seed gemini-4-hydrogen), GEMINI_NOT_PRO gains hydrogen and carbon (Neon is pro); the agy self-test model follows `agy models`; voice picks Hydrogen low (7.2) | — (Paco's ruling in chat) | Paco 2026-12-08 |
 
 ## Reference map
 

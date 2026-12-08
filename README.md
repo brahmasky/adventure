@@ -167,7 +167,7 @@ it is fixed. A daily model change is a `model_change` row in the change log, rea
 `HOUGE_MODEL_ROLES` rollback switch live in the
 [configuration reference § Model roles](docs/reference/configuration.md#model-roles), not here.
 
-Two seats sit outside omp: **Voice** (agy-cli, Gemini Flash, voice-note transcription) and **Writer** (codex, self-write
+Two seats sit outside omp: **Voice** (agy-cli, Gemini Hydrogen, the flash tier, voice-note transcription) and **Writer** (codex, self-write
 diffs and the read-only self-diagnose consult). Every Gemini leg of the other roles (the last legs of Reader, Vision and Tiny,
 judge seat 2, a grow-review leg) also runs on agy-cli, behind every cross-family leg.
 
