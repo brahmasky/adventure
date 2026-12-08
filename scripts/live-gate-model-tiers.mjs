@@ -42,8 +42,10 @@ const MIGRATION = "2026-11-02-loud-degradation";
 // source lists: its head probe (one houge-text call) ends model_missing, and the real agy -pro ids are dropped from the gate's catalog.
 const PLANTED = { provider: "agy-cli", id: "gemini-9.1-pro", thinking: null };
 const PLANTED_SELECTOR = `${PLANTED.provider}/${PLANTED.id}`;
-const PROPOSAL = "gemini-4-argon";
-const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the planted gemini-9.1-pro only; argon falls out of the tier and becomes a proposal
+// agy 1.5.25 (2026-12-08) lists gemini-4-neon|carbon|hydrogen: hydrogen is the flash tier; neon and carbon fall out of the synthetic
+// pro tier and become proposals, unpriced, so by id: carbon first.
+const PROPOSAL = "gemini-4-carbon";
+const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the planted gemini-9.1-pro only
 /** Spec §4.2 bootstrap, literal (Global Constraints): the heads that matched each tier and ran on 2026-11-01, less the two
  *  Claude-via-Antigravity tiers that left on 2026-11-18 (spec 2026-11-18 §3.3: a fresh migration seeds the six TIER_IDS). */
 const LITERAL_SEED = { "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5",
