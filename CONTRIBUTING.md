@@ -29,8 +29,9 @@ messages or chat.
 ### Docs sync on ship
 
 When a slice ships, re-read the docs it touches and fix every claim it made false; do not only append.
-The docs to re-read: `README.md`, `CONTEXT.md`, `docs/reference/configuration.md`, `decision-map.md`,
-`jev-decision-layer.md`, `deploy/launchd/README.md` and the ROADMAP delta. Then the ADR (amendment) and its index row, the `tasks/todo.md` state block, `tasks/lessons.md`, and a `sessions.md` entry.
+Grep `README.md`, `CONTEXT.md`, `docs/reference/*` (`configuration.md`, `decision-map.md`,
+`jev-decision-layer.md`, `grow-zone.md`), `deploy/launchd/README.md` and the ROADMAP delta for every command, env var,
+kind, entry, ADR and file the slice touched. Then the ADR (amendment) and its index row, the `tasks/todo.md` state block, `tasks/lessons.md`, and a `sessions.md` entry.
 Prefer claims that do not go stale: point at `tasks/todo.md` instead of writing a test count or an entry count.
 
 ### Architecture Decision Records (ADRs)
@@ -57,9 +58,7 @@ non-executable path, so no test can reach a real binary or spend subscription qu
 2. A **live end-to-end run** demonstrates the user-facing behavior — via Telegram when
    the feature is bot-facing, otherwise a live CLI run (`npm run houge -- …`) against a
    real on-disk DB with real env. Show the result. Every shipped slice gets a gate script,
-   `node scripts/live-gate-<name>.mjs`. Gate scripts import `../dist/`, so build the branch first.
-   A worktree has no `.env`: run
-   `HOUGE_ENV_FILE=/abs/path/to/main/.env node scripts/live-gate-<name>.mjs`. A change to the omp runtime (planner,
+   `node scripts/live-gate-<name>.mjs` (build first and worktree `.env` mechanics: [AGENTS.md](AGENTS.md) → Commands). A change to the omp runtime (planner,
    bridge, extension, floors, seats) also needs the real-binary smoke,
    `node scripts/live-gate-omp.mjs --smoke`: the omp single-extension load, model rejection
    at spawn and Seatbelt answers cannot be reproduced under vitest. A refused safety probe
