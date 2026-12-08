@@ -333,7 +333,7 @@ audio there, voice stays as it is and the item stays open (reported to Paco, not
 > selector, never a planner leg, run under a Houge agent file (`houge-text`: no tools; `houge-media`: `view_file` on
 > the one media file). Houge self-tests that agent per agy version, checks every call's stream against an allowlist,
 > and on a breach or widened agy settings switches agy legs off until Paco clears them. Gmail and `google_api` reads
-> never take an agy leg; Houge deletes each call's agy transcript.
+> never take an agy leg (the mail judge seat is the one exception, mail spec 2026-11-25 §3.2); Houge deletes each call's agy transcript.
 
 > **ADR 0032 5.1 (n)** (the agy analogue of (k)): agy runs in a fresh empty cwd under the daemon temp root, which
 > both Seatbelt profiles deny; agy discovers agents and context files from its cwd; `~/.gemini` and `~/.agents` are

@@ -282,7 +282,7 @@ floors sit underneath ([ADR 0032](docs/decisions/0032-omp-runtime-consolidated.m
   pinned agent file with no tools (or only the one media file), its stream checked line by line; any other step kills it
   and switches every agy leg off until `/agy clear` passes a self-test. `~/.gemini`, `~/.agents` and the daemon temp root
   are denied to both sandboxes, so the planner cannot plant a file agy would load; Gmail and `google_api` reads never
-  reach agy.
+  reach agy (the mail judge's prompt does: its chain ends on the agy Gemini leg).
 - **The bridge (L3).** No tool adapter lives in the planner process. Contract, budget (40 tool calls
   per run), approvals and the ledger apply to every call.
 - **Floor B: `/approve` (L4).** A code-owned matcher sends `git push`, `gh … create`, HTTP writes,
@@ -368,7 +368,7 @@ Both tools always return through the quarantined reader
 **Paco's own Gmail (mail triage, SP2 slice 1).** A second `gmail.readonly` grant, Paco's account
 (`HOUGE_PACO_GMAIL_ADDRESS`, `houge mail auth`; ADR 0025 §9). While `HOUGE_MAIL_ENABLED` and `/mail on` are
 both on, a poller reads new mail every few minutes (the envelope, plus the first 2,000 characters of a body fetched per judged mail and never stored) and the
-`mail.triage` entry decides per mail: Paco's sender rules and code floors first, then a model judges it (seat `mail_judge`, the planner's chain by default, `HOUGE_MAIL_JUDGE_CHAIN`) against Paco's memory and his last taps — a mail that needs him gets one card now (Open link, Not needed tap; silent at night and for
+`mail.triage` entry decides per mail: Paco's sender rules and code floors first, then a model judges it (seat `mail_judge`, the planner's chain then the agy Gemini leg by default, `HOUGE_MAIL_JUDGE_CHAIN`) against Paco's memory and his last taps — a mail that needs him gets one card now (Open link, Not needed tap; silent at night and for
 a follow-up in a thread that already pinged; past 6 cards in an hour the rest fold into `/inbox` behind one
 hourly card), everything else waits in `/inbox`; a mail the judge could not check is listed as "not checked", retried, and pages `mail_judge_failing` ([ADR 0034 rule 2.6](docs/decisions/0034-decision-ladder-consolidated.md)). The same
 tools read Paco's mail on demand with `account: "paco"`, refused while mail is off. Mail text is kept 30

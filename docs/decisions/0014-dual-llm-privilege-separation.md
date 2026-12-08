@@ -209,5 +209,5 @@ group and latches agy off, `agy_containment_breach`, except a `manage_task` step
 `containment` with no latch), the agent is self-tested on every new agy version, and before every spawn a settings check
 refuses a `permissions.allow` entry, an MCP server, a global `~/.gemini/GEMINI.md`, or a `houge-*.md` in the global
 `~/.agents/agents` that would shadow the per-call agent (`agy_settings_widened`, latched). So widening agy's settings no longer widens the reader's blast radius: it switches the
-leg off until Paco's `/agy clear`. Gmail and `google_api` reads never take the agy leg. The wall itself (digest,
+leg off until Paco's `/agy clear`. Gmail and `google_api` reads never take the agy leg (the mail judge seat, not a read, does: ADR 0032 7.11). The wall itself (digest,
 `contains_instructions`, `trusted_extract`) is unchanged.

@@ -234,7 +234,7 @@ file into a fresh cwd under the daemon temp root, runs `agy --agent <name> --mod
 line against an allowlist (anything else kills the process group: error kind `containment`), and deletes the call's
 transcript. Before every spawn agy's own settings are checked: a `permissions.allow` entry in
 `~/.gemini/antigravity-cli/settings.json`, a server in `~/.gemini/config/mcp_config.json`, any `~/.gemini/GEMINI.md`, or a
-`houge-*.md` in the global `~/.agents/agents` (it would shadow the per-call agent) refuses the spawn. Gmail and `google_api` reads never take an agy leg. The media chain and its timeout are in
+`houge-*.md` in the global `~/.agents/agents` (it would shadow the per-call agent) refuses the spawn. Gmail and `google_api` reads never take an agy leg; the mail judge does (`HOUGE_MAIL_JUDGE_CHAIN` below). The media chain and its timeout are in
 [Multimodal ingest](#multimodal-ingest--voice-notes-and-photos-spec-2026-09-29).
 
 **The latch and the self-test.** A forbidden stream step opens the alerted `agy_containment_breach` (subject: the agent),
