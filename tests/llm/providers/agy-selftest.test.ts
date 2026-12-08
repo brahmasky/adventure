@@ -64,7 +64,9 @@ function rig(o: { scripts?: Partial<Record<Call, string>>; hang?: boolean; versi
   const env: NodeJS.ProcessEnv = { HOUGE_AGY_HOME: home, HOUGE_AGY_BIN: bin, PATH: "/nonexistent" };
   const log: Spawned[] = [];
   const versionOf = vi.fn(async () => (o.version === undefined ? "1.5.10" : o.version));
-  const deps: SelfTestDeps = { store, env, spawn: fakeSpawn(log, o.scripts, { hang: o.hang ?? false }), versionOf, ...(o.signal ? { signal: o.signal } : {}) };
+  // agy's listing as the self-test reads it: the seed flash head and a newer flash id the tier tests adopt (no suite may run `agy models`)
+  const catalog = async () => [SEED_HEADS["gemini-flash"]!, "gemini-4.1-flash"].map((id) => ({ provider: "agy-cli", id, thinking: ["low" as const] }));
+  const deps: SelfTestDeps = { store, env, spawn: fakeSpawn(log, o.scripts, { hang: o.hang ?? false }), versionOf, catalog, ...(o.signal ? { signal: o.signal } : {}) };
   return { store, home, bin, env, log, versionOf, deps };
 }
 
@@ -160,7 +162,7 @@ describe("runAgySelfTest: the model the legs run", () => {
     for (const s of r.log) expect(modelArgs(s)).toEqual(["--model", "gemini-4-hydrogen", "--effort", "low"]);
   });
 
-  it("a catalog with no flash-tier id runs agy's default (no --model); a listed adopted head is kept; a failed read keeps the head", async () => {
+  it("a catalog with no flash-tier id runs agy's default (no --model); a listed adopted head is kept; a failed read runs agy's default", async () => {
     const none = rig();
     await runAgySelfTest({ ...none.deps, catalog: async () => [{ provider: "agy-cli", id: "gemini-4-neon", thinking: null }] });
     for (const s of none.log) expect(modelArgs(s)).toEqual([]);
@@ -171,7 +173,7 @@ describe("runAgySelfTest: the model the legs run", () => {
     const failed = rig();
     failed.store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: null, adopted_at: "t", rejected_selector: null, rejected_at: null }, "t");
     await runAgySelfTest({ ...failed.deps, catalog: async () => { throw new Error("agy models failed"); } });
-    for (const s of failed.log) expect(modelArgs(s)).toEqual(["--model", "gemini-3.8-flash", "--effort", "low"]);
+    for (const s of failed.log) expect(modelArgs(s)).toEqual([]); // codex 2026-12-08: never the possibly retired head
   });
 
   it("a tier row with no adopted head falls back to the seed head", async () => {

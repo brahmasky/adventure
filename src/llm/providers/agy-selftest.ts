@@ -38,7 +38,7 @@ export interface SelfTestDeps {
   clock?: () => number;
   /** A long-lived signal (the daemon's stop) for a self-test a leg starts in the background; never the leg's own. */
   backgroundSignal?: AbortSignal;
-  /** agy's model catalog, read before the calls; default `agy models` in production. With an injected `spawn` (tests) the default is no read. */
+  /** agy's model catalog, read before the calls; default one `agy models` (tests inject it: no suite may run agy). */
   catalog?: () => Promise<CatalogModel[] | null>;
 }
 export type SelfTestResult =
@@ -77,23 +77,23 @@ function newestPassFor(store: RunStore, version: string): boolean {
 const FLASH_ID = /^gemini-[0-9A-Za-z.-]{1,60}$/;
 
 /**
- * The model the legs run: the gemini-flash tier's adopted head, else its seed head; null (agy's default) if neither. With agy's
- * catalog in hand, a head it no longer lists gives way to the catalog's newest flash-tier id, else agy's default: a retired adopted
- * head must not fail the self-test, or the tick's probe of its successor (an agy leg, gated on this self-test) never runs (2026-12-08).
+ * The model the legs run: the gemini-flash tier's adopted head, else its seed head, while `agy models` lists it; else the listed
+ * flash-tier head; else agy's default (null). A failed listing also runs agy's default: a retired adopted head must never fail
+ * the self-test, or the tick's probe of its successor (an agy leg gated on this self-test) never runs (2026-12-08, codex).
  */
 function selftestModel(store: RunStore, catalog: readonly CatalogModel[] | null): string | null {
   let adopted: string | null | undefined;
   try { adopted = store.listModelTiers().find((t) => t.tier === "gemini-flash")?.adopted; }
   catch (e) { console.warn(`[agy-selftest] could not read the model tiers: ${e instanceof Error ? e.message : String(e)}`); }
-  const members = catalog === null ? null : tierMembers(tierDef("gemini-flash"), catalog);
-  for (const m of [adopted, SEED_HEADS["gemini-flash"]]) if (typeof m === "string" && FLASH_ID.test(m) && (members === null || members.includes(m))) return m;
-  return members?.[0] ?? null;
+  if (catalog === null) return null;
+  const members = tierMembers(tierDef("gemini-flash"), catalog);
+  for (const m of [adopted, SEED_HEADS["gemini-flash"]]) if (typeof m === "string" && FLASH_ID.test(m) && members.includes(m)) return m;
+  return members[0] ?? null;
 }
 
 async function readCatalog(d: SelfTestDeps, env: NodeJS.ProcessEnv): Promise<CatalogModel[] | null> {
-  const read = d.catalog ?? (d.spawn ? null : () => readAgyCatalog(undefined, env));
-  if (read === null) return null;
-  try { return await read(); } catch { return null; } // a failed read keeps the tier's own head
+  const read = d.catalog ?? (() => readAgyCatalog(undefined, env));
+  try { return await read(); } catch { return null; } // a failed read: agy's default
 }
 
 /** The first version token of `agy --version`'s output (bounded: it is stored and shown), else null. */
