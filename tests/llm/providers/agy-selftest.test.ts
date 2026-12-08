@@ -152,6 +152,28 @@ describe("runAgySelfTest: the model the legs run", () => {
     expect(rows(r.store, "agy_selftest")[0]!.payload.model).toBe("gemini-4.1-flash");
   });
 
+  it("an adopted head agy no longer lists gives way to the catalog's flash-tier head (2026-12-08: 3.8 Flash retired, Hydrogen listed)", async () => {
+    const r = rig();
+    r.store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: "gemini-2.5-flash", adopted_at: "t", rejected_selector: null, rejected_at: null }, "t");
+    const cat = ["gemini-4-neon", "gemini-4-hydrogen"].map((id) => ({ provider: "agy-cli", id, thinking: ["low" as const] }));
+    await runAgySelfTest({ ...r.deps, catalog: async () => cat });
+    for (const s of r.log) expect(modelArgs(s)).toEqual(["--model", "gemini-4-hydrogen", "--effort", "low"]);
+  });
+
+  it("a catalog with no flash-tier id runs agy's default (no --model); a listed adopted head is kept; a failed read keeps the head", async () => {
+    const none = rig();
+    await runAgySelfTest({ ...none.deps, catalog: async () => [{ provider: "agy-cli", id: "gemini-4-neon", thinking: null }] });
+    for (const s of none.log) expect(modelArgs(s)).toEqual([]);
+    const kept = rig();
+    kept.store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-4-hydrogen", previous: null, adopted_at: "t", rejected_selector: null, rejected_at: null }, "t");
+    await runAgySelfTest({ ...kept.deps, catalog: async () => [{ provider: "agy-cli", id: "gemini-4-hydrogen", thinking: null }, { provider: "agy-cli", id: "gemini-5-flash", thinking: null }] });
+    for (const s of kept.log) expect(modelArgs(s)).toEqual(["--model", "gemini-4-hydrogen", "--effort", "low"]);
+    const failed = rig();
+    failed.store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: null, adopted_at: "t", rejected_selector: null, rejected_at: null }, "t");
+    await runAgySelfTest({ ...failed.deps, catalog: async () => { throw new Error("agy models failed"); } });
+    for (const s of failed.log) expect(modelArgs(s)).toEqual(["--model", "gemini-3.8-flash", "--effort", "low"]);
+  });
+
   it("a tier row with no adopted head falls back to the seed head", async () => {
     const r = rig();
     r.store.writeModelTier({ tier: "gemini-flash", adopted: null, previous: null, adopted_at: null, rejected_selector: null, rejected_at: null }, "t");

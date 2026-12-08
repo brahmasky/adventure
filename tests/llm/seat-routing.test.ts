@@ -20,11 +20,11 @@ describe("seat routing — which subscription model serves each non-planner call
   const cfg = resolveOmpConfig({});
   it("puts the high-volume reader on Kimi first, Gemini Flash (agy) last, and never on the planner's first model", () => {
     expect(seatChain(cfg, "reader")[0]?.model).toBe("k3");
-    expect(seatChain(cfg, "reader").at(-1)).toMatchObject({ provider: "agy-cli", model: "gemini-3.8-flash" });
+    expect(seatChain(cfg, "reader").at(-1)).toMatchObject({ provider: "agy-cli", model: "gemini-4-hydrogen" });
     expect(seatChain(cfg, "reader").map((m) => m.model)).not.toContain(cfg.planner[0]?.model);
   });
   it("runs memory ticks on k3 at low effort, Gemini Flash (agy) behind it", () => {
-    expect(seatChain(cfg, "distill")).toEqual([{ provider: "kimi-code", model: "k3", effort: "low" }, { provider: "agy-cli", model: "gemini-3.8-flash", effort: "low" }]);
+    expect(seatChain(cfg, "distill")).toEqual([{ provider: "kimi-code", model: "k3", effort: "low" }, { provider: "agy-cli", model: "gemini-4-hydrogen", effort: "low" }]);
     for (const role of ["consolidate", "extract", "attribution", "frame", "verify"] as const) expect(seatChain(cfg, role)).toEqual(cfg.ticks);
   });
   it("keeps the reviewer on a different family from the codex writer", () => {

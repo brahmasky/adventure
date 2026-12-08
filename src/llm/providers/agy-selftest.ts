@@ -11,7 +11,9 @@ import { buildChildEnv } from "../../omp/child-env.js";
 import { openAlertedIncident, resolveOpenIncidents } from "../../run/incident-alert.js";
 import { childTmpRoot, daemonTmpRoot } from "../../run/daemon-tmp.js";
 import { execFileAsync } from "../../run/exec-file-async.js";
-import { SEED_HEADS } from "../../omp/model-tiers.js";
+import type { CatalogModel } from "../../omp/model-roles.js";
+import { SEED_HEADS, tierDef, tierMembers } from "../../omp/model-tiers.js";
+import { readAgyCatalog } from "./agy-models.js";
 import type { RunStore } from "../../run/run-store.js";
 import { agyHome, resolveAgyBinary, type AgyAgentName } from "./agy-agents.js";
 import {
@@ -36,6 +38,8 @@ export interface SelfTestDeps {
   clock?: () => number;
   /** A long-lived signal (the daemon's stop) for a self-test a leg starts in the background; never the leg's own. */
   backgroundSignal?: AbortSignal;
+  /** agy's model catalog, read before the calls; default `agy models` in production. With an injected `spawn` (tests) the default is no read. */
+  catalog?: () => Promise<CatalogModel[] | null>;
 }
 export type SelfTestResult =
   | { ok: true; version: string }
@@ -72,13 +76,24 @@ function newestPassFor(store: RunStore, version: string): boolean {
 
 const FLASH_ID = /^gemini-[0-9A-Za-z.-]{1,60}$/;
 
-/** The model the legs run: the gemini-flash tier's adopted head, else its seed head; null (agy's default) if neither. */
-function selftestModel(store: RunStore): string | null {
+/**
+ * The model the legs run: the gemini-flash tier's adopted head, else its seed head; null (agy's default) if neither. With agy's
+ * catalog in hand, a head it no longer lists gives way to the catalog's newest flash-tier id, else agy's default: a retired adopted
+ * head must not fail the self-test, or the tick's probe of its successor (an agy leg, gated on this self-test) never runs (2026-12-08).
+ */
+function selftestModel(store: RunStore, catalog: readonly CatalogModel[] | null): string | null {
   let adopted: string | null | undefined;
   try { adopted = store.listModelTiers().find((t) => t.tier === "gemini-flash")?.adopted; }
   catch (e) { console.warn(`[agy-selftest] could not read the model tiers: ${e instanceof Error ? e.message : String(e)}`); }
-  for (const m of [adopted, SEED_HEADS["gemini-flash"]]) if (typeof m === "string" && FLASH_ID.test(m)) return m;
-  return null;
+  const members = catalog === null ? null : tierMembers(tierDef("gemini-flash"), catalog);
+  for (const m of [adopted, SEED_HEADS["gemini-flash"]]) if (typeof m === "string" && FLASH_ID.test(m) && (members === null || members.includes(m))) return m;
+  return members?.[0] ?? null;
+}
+
+async function readCatalog(d: SelfTestDeps, env: NodeJS.ProcessEnv): Promise<CatalogModel[] | null> {
+  const read = d.catalog ?? (d.spawn ? null : () => readAgyCatalog(undefined, env));
+  if (read === null) return null;
+  try { return await read(); } catch { return null; } // a failed read keeps the tier's own head
 }
 
 /** The first version token of `agy --version`'s output (bounded: it is stored and shown), else null. */
@@ -167,7 +182,8 @@ export async function runAgySelfTest(d: SelfTestDeps): Promise<SelfTestResult> {
   }
   const again = settingsHit(d, corr, env);
   if (again) return again;
-  const model = selftestModel(d.store);
+  const model = selftestModel(d.store, await readCatalog(d, env));
+  if (d.signal?.aborted) return "aborted";
   const ctx = { env, model, timeoutMs: AGY_SELFTEST_CALL_MS, group: corr.slice("agy_selftest:".length),
     sink: d.store.llmAuditSink({ correlation_id: corr, role: "probe" }),
     ...(d.spawn ? { spawn: d.spawn } : {}), ...(d.signal ? { signal: d.signal } : {}) };

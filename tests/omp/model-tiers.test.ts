@@ -81,7 +81,7 @@ describe("the gemini-pro tier reads renames (spec 2026-11-03 §6.1)", () => {
 
 describe("seeded heads (spec §4.2 bootstrap)", () => {
   it("are today's known-good selectors; gemini-pro has none; tierHeadsOf fills a missing tier from its seed and ignores unknown rows", () => {
-    expect(SEED_HEADS).toEqual({ "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5", "gemini-flash": "gemini-3.8-flash", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3" });
+    expect(SEED_HEADS).toEqual({ "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5", "gemini-flash": "gemini-4-hydrogen", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3" });
     expect(seedTierHeads().get("kimi")).toEqual({ adopted: "k3", previous: null });
     const h = tierHeadsOf([{ tier: "kimi", adopted: "k3.1-pro", previous: "k3" }, { tier: "nonsense", adopted: "x", previous: null }]);
     expect(h.get("kimi")).toEqual({ adopted: "k3.1-pro", previous: "k3" });
@@ -121,5 +121,21 @@ describe("empty-tier proposals (spec §4.4)", () => {
   it("at most three, price order", () => {
     const m = (id: string, output: number): CatalogModel => ({ provider: "agy-cli", id: `gemini-exp-${id}`, thinking: null, price: { output, rates: [] } });
     expect(proposalsFor(tierDef("gemini-pro"), [m("a", 1), m("b", 4), m("c", 3), m("d", 2)], NOV2).map((s) => s.slice(11))).toEqual(["b", "c", "d"]);
+  });
+});
+
+describe("agy 1.5.25's codename catalog (Paco 2026-12-08: Hydrogen is the flash tier, Neon the pro tier)", () => {
+  // The base ids parseAgyCatalog keeps from `agy models` on 2026-12-08 (gemini-4-<codename>-<effort>, effort stripped).
+  const dec8: CatalogModel[] = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"].map((id) => ({ provider: "agy-cli", id, thinking: ["low", "medium", "high"] }));
+  it("the flash tier's head is gemini-4-hydrogen and the pro tier's is gemini-4-neon, nothing else in either", () => {
+    expect(tierMembers(tierDef("gemini-flash"), dec8)).toEqual(["gemini-4-hydrogen"]);
+    expect(tierMembers(tierDef("gemini-pro"), dec8)).toEqual(["gemini-4-neon"]);
+  });
+  it("a later Hydrogen outranks it, and a -flash id still joins the flash tier", () => {
+    expect(catalogHead(tierDef("gemini-flash"), [...dec8, { provider: "agy-cli", id: "gemini-4.5-hydrogen", thinking: null }])).toBe("gemini-4.5-hydrogen");
+    expect(tierVersion(tierDef("gemini-flash"), "gemini-5-flash")).toEqual([5, 0]);
+  });
+  it("the seed flash head is one agy lists today", () => {
+    expect(SEED_HEADS["gemini-flash"]).toBe("gemini-4-hydrogen");
   });
 });

@@ -87,9 +87,9 @@ export const STATIC_ROLE_LISTS: Readonly<Record<RoleName, readonly string[]>> = 
   const planner = ["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"];
   return {
     fast: planner, default: planner, thinking: planner,
-    reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-3.8-flash:low"],
-    vision: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
-    tiny: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
+    reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-4-hydrogen:low"],
+    vision: ["kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"],
+    tiny: ["kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"],
     judges: ["kimi-code/k3", "openai-codex/gpt-6.1-sol"],
     chair: ["anthropic/claude-opus-5-5:low"],
     reviewer: ["kimi-code/k3:high", "anthropic/claude-opus-5-5:medium"],

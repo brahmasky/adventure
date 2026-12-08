@@ -166,7 +166,7 @@ describe("RoleResolver", () => {
     const store = RunStore.openInMemory();
     const roles = await pinnedRoles(store, [...fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)), ...STILL_LISTED]);
     roles.candidates("default"); roles.candidates("default"); roles.chains();
-    // No claude and no k3 in the catalog: Default, judge seat 0, Chair and Reviewer resolve empty (Fast and Tiny keep gemini-3.8-flash).
+    // No claude and no k3 in the catalog: Default, judge seat 0, Chair and Reviewer resolve empty (Fast and Tiny keep gemini-4-hydrogen).
     // judges:2 (gemini-pro tier has no head) resolves empty too, but its static seat is empty (D4-A): there is nothing to fall
     // back to, so no note (final review Minor 3: the note would claim a fallback that serves nothing; role_unresolved names it).
     expect(notes(store, "model_roles_fallback")).toEqual([{ role: "default" }, { role: "judges:0" }, { role: "chair" }, { role: "reviewer" }]);
@@ -179,7 +179,7 @@ describe("RoleResolver", () => {
   it("chains() keeps every judge on its own index; an emptied seat or role runs its static selector, never an empty chain", async () => {
     const store = RunStore.openInMemory();
     // No Codex, no Gemini Flash, and no Opus 5.5 on Anthropic: chair (one leg) is the role this catalog empties.
-    const trimmed = fixtureCatalog().filter((m) => m.provider !== "openai-codex" && !(m.provider === "agy-cli" && m.id === "gemini-3.8-flash")
+    const trimmed = fixtureCatalog().filter((m) => m.provider !== "openai-codex" && !(m.provider === "agy-cli" && m.id === "gemini-4-hydrogen")
       && !(m.provider === "anthropic" && m.id === "claude-opus-5-5"));
     const roles = await pinnedRoles(store, [...trimmed, ...STILL_LISTED], { "judges:0": "claude-3-haiku" });
     const c = roles.chains();
@@ -198,7 +198,7 @@ describe("RoleResolver", () => {
     const all = roles.resolveAll();
     expect(all.map((r) => r.key)).toEqual(["fast", "default", "thinking", "reader", "vision", "tiny", "judges:0", "judges:1", "judges:2", "chair", "reviewer", "grow_review"]);
     expect(all.find((r) => r.key === "vision")).toEqual({ key: "vision", head: "agy-cli/gemini-3.1-pro:low",
-      candidates: ["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"], source: "override" });
+      candidates: ["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"], source: "override" });
     expect(all.find((r) => r.key === "default")?.source).toBe("list");
     const bare = await pinnedRoles(store, [...fixtureCatalog().filter((m) => !/claude|k3/.test(m.id)), ...STILL_LISTED]);
     expect(bare.resolveAll().find((r) => r.key === "default")).toMatchObject({ head: null, candidates: [] }); // role_unresolved sees it (Task 11)

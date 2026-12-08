@@ -78,7 +78,7 @@ describe("ADR 0032 7.11: agy-cli is never a planner leg", () => {
   const catalog: CatalogModel[] = [
     { provider: "anthropic", id: "claude-opus-5-5", thinking: ["low", "medium", "high"] },
     { provider: "kimi-code", id: "k3", thinking: ["low", "high"] },
-    { provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "high"] },
+    { provider: "agy-cli", id: "gemini-4-hydrogen", thinking: ["low", "high"] },
     { provider: "agy-cli", id: "gemini-4-argon", thinking: ["low", "high"] }
   ];
   const isAgy = (m: { provider: string }) => m.provider === "agy-cli";
@@ -87,7 +87,7 @@ describe("ADR 0032 7.11: agy-cli is never a planner leg", () => {
     for (const role of PLANNER_ROLES) {
       expect(matchOverride("gemini", role, catalog), role).toEqual([]);
       expect(matchOverride("agy-cli", role, catalog), role).toEqual([]);
-      for (const override of ["gemini", "agy-cli/gemini-3.8-flash", null]) {
+      for (const override of ["gemini", "agy-cli/gemini-4-hydrogen", null]) {
         const resolved = resolveRole({ role, catalog, override, refused: new Set(), mode: "resolved" });
         expect(resolved.length, `${role} ${override}`).toBeGreaterThan(0);
         expect(resolved.filter(isAgy), `${role} ${override}`).toEqual([]);
@@ -117,7 +117,7 @@ describe("ADR 0032 7.11: agy-cli is never a planner leg", () => {
   });
 
   it("the omp contract probe never picks agy-cli", () => {
-    const agy: ModelString = { provider: "agy-cli", model: "gemini-3.8-flash", effort: "low" };
+    const agy: ModelString = { provider: "agy-cli", model: "gemini-4-hydrogen", effort: "low" };
     const kimi: ModelString = { provider: "kimi-code", model: "k3", effort: "low" };
     const sonnet: ModelString = { provider: "anthropic", model: "claude-sonnet-5-5", effort: "low" };
     const roles = (tiny: ModelString[], fast: ModelString[]) => ({ candidates: (r: string) => (r === "tiny" ? tiny : r === "fast" ? fast : []) });
@@ -141,7 +141,7 @@ describe("ADR 0032 7.11: agy runs only under a pinned Houge agent file and a fix
     const FORBIDDEN = ["--dangerously-skip-permissions", "--settings", "--add-dir", "--continue", "--conversation"];
     for (const agent of [AGY_TEXT_AGENT, AGY_MEDIA_AGENT]) {
       for (const prompt of ["P", ...FORBIDDEN]) {
-        const argv = agyArgv({ agent, model: "gemini-3.8-flash", effort: "low", prompt });
+        const argv = agyArgv({ agent, model: "gemini-4-hydrogen", effort: "low", prompt });
         expect(argv.at(-1)).toBe(prompt);
         expect(argv.at(-2)).toBe("--print");
         for (const flag of FORBIDDEN) expect(argv.slice(0, -1), `${agent} ${flag}`).not.toContain(flag);

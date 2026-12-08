@@ -36,6 +36,19 @@ describe("agy voice model — resolved from agy's own catalog, never a pinned ve
     expect(pickVoiceModel(parseAgyModels("claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n"))).toBeNull();
   });
 
+  // agy 1.5.25 dropped Flash for Hydrogen/Neon/Carbon; voice must follow Hydrogen (the flash tier) and never fall onto a pro-tier line.
+  it("agy 1.5.25 listing: picks Hydrogen low; with it excluded returns null (agy's default), never Neon or Carbon", () => {
+    const L = [
+      "Fetching available models...",
+      ...["neon", "carbon", "hydrogen"].flatMap((c) => ["low", "medium", "high"].map((e) => `gemini-4-${c}-${e}\tGemini 4 ${c[0]!.toUpperCase()}${c.slice(1)} (${e[0]!.toUpperCase()}${e.slice(1)})`)),
+      "agy-orchestrator\tAgy Orchestrator",
+      "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)",
+      ""
+    ].join("\n");
+    expect(pickVoiceModel(parseAgyModels(L))).toBe("Gemini 4 Hydrogen (Low)");
+    expect(pickVoiceModel(parseAgyModels(L), new Set(["Gemini 4 Hydrogen (Low)"]))).toBeNull();
+  });
+
   // One `agy models` per process window, not per voice note: the listing costs seconds.
   it("caches the resolution: two calls spawn the listing once", async () => {
     const spawnImpl = vi.fn<SpawnImpl>(async () => ok(LISTING));

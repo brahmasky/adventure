@@ -32,9 +32,9 @@ describe("role lists (code-owned, spec §4)", () => {
   it("the re-pinned static chains, string for string (the rollback adds and drops no model)", () => {
     const c = staticRoleChains();
     expect(f(c.planner)).toBe("anthropic/claude-opus-5-5:medium,kimi-code/k3:low");
-    expect(f(c.reader)).toBe("kimi-code/k3:low,openai-codex/gpt-6.1-sol:low,agy-cli/gemini-3.8-flash:low");
-    expect(f(c.media)).toBe("kimi-code/k3:low,agy-cli/gemini-3.8-flash:low");
-    expect(f(c.ticks)).toBe("kimi-code/k3:low,agy-cli/gemini-3.8-flash:low");
+    expect(f(c.reader)).toBe("kimi-code/k3:low,openai-codex/gpt-6.1-sol:low,agy-cli/gemini-4-hydrogen:low");
+    expect(f(c.media)).toBe("kimi-code/k3:low,agy-cli/gemini-4-hydrogen:low");
+    expect(f(c.ticks)).toBe("kimi-code/k3:low,agy-cli/gemini-4-hydrogen:low");
     expect(f(c.judges)).toBe("kimi-code/k3,openai-codex/gpt-6.1-sol");
     expect(f(c.chair)).toBe("anthropic/claude-opus-5-5:low");
     expect(f(c.reviewer)).toBe("kimi-code/k3:high,anthropic/claude-opus-5-5:medium");
@@ -56,7 +56,7 @@ describe("role lists (code-owned, spec §4)", () => {
     }
   });
 
-  it("Fast, Thinking and Tiny are the Decision 3 lists (Rev 4: no k3 on Fast; gemini-3.8-flash behind k3 on Tiny)", () => {
+  it("Fast, Thinking and Tiny are the Decision 3 lists (Rev 4: no k3 on Fast; gemini-4-hydrogen behind k3 on Tiny)", () => {
     expect(resolved({ role: "fast" })).toEqual(SEED_LISTS.fast);
     expect(resolved({ role: "thinking" })).toEqual(SEED_LISTS.thinking); // the Antigravity 4-6 leg is gone with the tier model
     expect(resolved({ role: "tiny" })).toEqual(SEED_LISTS.tiny);
@@ -75,8 +75,8 @@ describe("role lists (code-owned, spec §4)", () => {
 
 describe("resolveRole — spec §4 steps 1–4", () => {
   it("applies the provider allow-list before matching: a google/ or moonshot/ twin is never a candidate", () => {
-    expect(matchOverride("gemini-3.8-flash", "vision", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-3.8-flash"]);
-    expect(resolved({ role: "vision", override: "gemini-3.8-flash" })).toEqual(["agy-cli/gemini-3.8-flash:low", "kimi-code/k3:low"]);
+    expect(matchOverride("gemini-4-hydrogen", "vision", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-4-hydrogen"]);
+    expect(resolved({ role: "vision", override: "gemini-4-hydrogen" })).toEqual(["agy-cli/gemini-4-hydrogen:low", "kimi-code/k3:low"]);
     // the Antigravity login is no longer an allowed provider: a Claude id under it is no candidate on any role
     expect(matchOverride("claude-opus-4-6", "thinking", fixtureCatalog())).toEqual([]);
     expect(matchOverride("kimi-k3", "tiny", fixtureCatalog())).toEqual([]); // moonshot is metered
@@ -92,7 +92,7 @@ describe("resolveRole — spec §4 steps 1–4", () => {
   it("a gemini pattern matches agy-cli on Reader but nothing on a planner role", () => {
     expect(matchOverride("gemini", "fast", fixtureCatalog())).toEqual([]);
     expect(matchOverride("gemini", "thinking", fixtureCatalog())).toEqual([]);
-    expect(matchOverride("gemini", "reader", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-3.8-flash", "agy-cli/gemini-3.1-pro"]);
+    expect(matchOverride("gemini", "reader", fixtureCatalog()).map((m) => `${m.provider}/${m.id}`)).toEqual(["agy-cli/gemini-4-hydrogen", "agy-cli/gemini-3.1-pro"]);
     expect(resolved({ role: "default", override: "gemini" })).toEqual(SEED_LISTS.default);
   });
 
@@ -103,7 +103,7 @@ describe("resolveRole — spec §4 steps 1–4", () => {
     ]);
     // A pattern matching only an allowed provider's model yields it (the Antigravity twin is filtered out), with the list's effort for it.
     expect(resolved({ role: "default", override: "opus-5-5" })).toEqual(["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"]);
-    expect(resolved({ role: "vision", override: "GEMINI-3.1-PRO" })).toEqual(["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"]);
+    expect(resolved({ role: "vision", override: "GEMINI-3.1-PRO" })).toEqual(["agy-cli/gemini-3.1-pro:low", "kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"]);
   });
 
   it("drops a listed selector the catalog no longer lists (a retired model), matching provider/id without the :effort", () => {
@@ -199,7 +199,7 @@ describe("resolution with a provider absent from the catalog", () => {
     expect(resolved({ role: "vision", catalog: otherAgy })).toEqual(["kimi-code/k3:low"]);
   });
   it("clampEffort leaves a selector whose provider the catalog does not list exactly as written", () => {
-    const leg = parseModelString("agy-cli/gemini-3.8-flash:low");
+    const leg = parseModelString("agy-cli/gemini-4-hydrogen:low");
     expect(clampEffort(leg, "high", noAgy(), "resolved")).toEqual(leg);
   });
 });
@@ -211,9 +211,9 @@ describe("an exact override on a provider absent from the catalog", () => {
     expect(resolved({ role: "default", catalog: [...AGY_FIXTURE_MODELS], override: "kimi-code/k3" })[0]).toBe("kimi-code/k3:low");
     expect(overrideCandidates("default", undefined, "kimi-code/k3", [...AGY_FIXTURE_MODELS]).map(formatModelString)).toEqual(["kimi-code/k3:low"]);
   });
-  it("agy absent (omp read only): an exact agy-cli/gemini-3.8-flash override on Vision serves first", () => {
+  it("agy absent (omp read only): an exact agy-cli/gemini-4-hydrogen override on Vision serves first", () => {
     const noAgy = fixtureCatalog().filter((m) => m.provider !== "agy-cli");
-    expect(overrideCandidates("vision", undefined, "agy-cli/gemini-3.8-flash", noAgy).map(formatModelString)).toEqual(["agy-cli/gemini-3.8-flash:low"]);
+    expect(overrideCandidates("vision", undefined, "agy-cli/gemini-4-hydrogen", noAgy).map(formatModelString)).toEqual(["agy-cli/gemini-4-hydrogen:low"]);
   });
   it("a substring pattern on an absent provider matches nothing (only an exact provider/id is checkable without its list)", () => {
     expect(overrideCandidates("default", undefined, "k3", [...AGY_FIXTURE_MODELS])).toEqual([]);

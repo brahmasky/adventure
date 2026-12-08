@@ -38,7 +38,7 @@ describe("legs over the seeded heads", () => {
   // Paco 2026-11-12: photos stopped whenever the one Gemini leg was down or its login refused. Kimi reads images, so it backs the seat.
   it("vision has Kimi first and Gemini Flash (agy) behind it, so a photo outlives the first leg failing", () => {
     expect(ROLE_LEGS.vision).toEqual([{ tier: "kimi", effort: "low" }, { tier: "gemini-flash", effort: "low" }]);
-    expect(resolved({ role: "vision", catalog: fixtureCatalog().filter((m) => m.id !== "gemini-3.8-flash") })).toEqual(["kimi-code/k3:low"]);
+    expect(resolved({ role: "vision", catalog: fixtureCatalog().filter((m) => m.id !== "gemini-4-hydrogen") })).toEqual(["kimi-code/k3:low"]);
   });
 });
 
@@ -46,14 +46,14 @@ describe("previous heads", () => {
   const heads = tierHeadsOf([{ tier: "codex-sol", adopted: "gpt-6.1-sol", previous: "gpt-6-sol" }]);
   it("follow the adopted head in a leg", () => {
     expect(roleSelectors("reader", undefined, "resolved", heads).map(formatModelString))
-      .toEqual(["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "openai-codex/gpt-6-sol:low", "agy-cli/gemini-3.8-flash:low"]);
+      .toEqual(["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "openai-codex/gpt-6-sol:low", "agy-cli/gemini-4-hydrogen:low"]);
   });
   it("never join a judge seat (no chain inside a panel run)", () => {
     expect(roleSelectors("judges", 1, "resolved", heads).map(formatModelString)).toEqual(["openai-codex/gpt-6.1-sol"]);
   });
   it("an adopted head the catalog no longer lists drops; its previous still resolves", () => {
     const cat = [...fixtureCatalog(), { provider: "openai-codex", id: "gpt-6-sol", thinking: null }].filter((m) => m.id !== "gpt-6.1-sol");
-    expect(resolved({ role: "reader", catalog: cat, tiers: heads })).toEqual(["kimi-code/k3:low", "openai-codex/gpt-6-sol:low", "agy-cli/gemini-3.8-flash:low"]);
+    expect(resolved({ role: "reader", catalog: cat, tiers: heads })).toEqual(["kimi-code/k3:low", "openai-codex/gpt-6-sol:low", "agy-cli/gemini-4-hydrogen:low"]);
   });
 });
 

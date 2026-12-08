@@ -9,7 +9,7 @@ export const CATALOG_FIXTURE = new URL("../fixtures/omp-models.json", import.met
 
 /** What `agy models` lists (Gemini only, provider `agy-cli`; spec 2026-11-18 §3.3): the fixture is omp's listing, so these join it here. */
 export const AGY_FIXTURE_MODELS: readonly CatalogModel[] = [
-  { provider: "agy-cli", id: "gemini-3.8-flash", thinking: ["low", "medium", "high"] },
+  { provider: "agy-cli", id: "gemini-4-hydrogen", thinking: ["low", "medium", "high"] },
   { provider: "agy-cli", id: "gemini-3.1-pro", thinking: ["low", "high"] }
 ];
 
@@ -46,9 +46,9 @@ export const SEED_LISTS: Readonly<Record<string, readonly string[]>> = {
   fast: ["anthropic/claude-sonnet-5-5:low", "kimi-code/k3:low"],
   default: ["anthropic/claude-opus-5-5:medium", "kimi-code/k3:low"],
   thinking: ["anthropic/claude-opus-5-5:high", "kimi-code/k3:high"],
-  reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-3.8-flash:low"],
-  vision: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
-  tiny: ["kimi-code/k3:low", "agy-cli/gemini-3.8-flash:low"],
+  reader: ["kimi-code/k3:low", "openai-codex/gpt-6.1-sol:low", "agy-cli/gemini-4-hydrogen:low"],
+  vision: ["kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"],
+  tiny: ["kimi-code/k3:low", "agy-cli/gemini-4-hydrogen:low"],
   "judges:0": ["kimi-code/k3"], "judges:1": ["openai-codex/gpt-6.1-sol"], "judges:2": [],
   chair: ["anthropic/claude-opus-5-5:low"],
   reviewer: ["kimi-code/k3:high", "anthropic/claude-opus-5-5:medium"],

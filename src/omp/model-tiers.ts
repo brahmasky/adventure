@@ -14,14 +14,18 @@ import type { CatalogModel } from "./model-roles.js";
 export type TierId = "opus@anthropic" | "sonnet@anthropic" | "gemini-flash" | "gemini-pro" | "codex-sol" | "kimi";
 export interface TierDef { id: TierId; provider: string; pattern: RegExp; label: string }
 
-/** A modality or size word after `gemini-N-`: not the pro tier. A new modality is a one-line change here. */
-export const GEMINI_NOT_PRO = "flash|flashlite|lite|preview|image|audio|tts|live|embedding|nano|vision";
+/**
+ * A modality or size word after `gemini-N-`: not the pro tier. A new modality is a one-line change here. agy 1.5.25 (2026-12)
+ * lists codenames only (`gemini-4-neon|carbon|hydrogen-<effort>`): Paco 2026-12-08 put Hydrogen in the flash tier and Neon
+ * (agy's own default) in the pro tier, so Hydrogen and Carbon are not pro.
+ */
+export const GEMINI_NOT_PRO = "flash|flashlite|lite|preview|image|audio|tts|live|embedding|nano|vision|hydrogen|carbon";
 const OPUS = /^claude-opus-(\d{1,2})(?:-(\d{1,2}))?$/;
 const SONNET = /^claude-sonnet-(\d{1,2})(?:-(\d{1,2}))?$/;
 export const TIERS: readonly TierDef[] = [
   { id: "opus@anthropic", provider: "anthropic", pattern: OPUS, label: "Opus" },
   { id: "sonnet@anthropic", provider: "anthropic", pattern: SONNET, label: "Sonnet" },
-  { id: "gemini-flash", provider: "agy-cli", pattern: /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-flash$/, label: "flash" },
+  { id: "gemini-flash", provider: "agy-cli", pattern: /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-(?:flash|hydrogen)$/, label: "flash" },
   { id: "gemini-pro", provider: "agy-cli", pattern: new RegExp(`^gemini-(\\d{1,2})(?:\\.(\\d{1,2}))?-(?!(?:${GEMINI_NOT_PRO})$)[a-z]+$`), label: "pro" },
   { id: "codex-sol", provider: "openai-codex", pattern: /^gpt-(\d{1,2})(?:\.(\d{1,2}))?-sol$/, label: "sol" },
   // D1-A (Paco 2026-11-02): -pro counts (k3.1-pro > k3); -highspeed and -256k stay out by the anchor
@@ -54,9 +58,9 @@ export function tierMembers(def: TierDef, catalog: readonly CatalogModel[]): str
 
 export function catalogHead(def: TierDef, catalog: readonly CatalogModel[]): string | null { return tierMembers(def, catalog)[0] ?? null; }
 
-/** Spec §4.2 bootstrap (W4): the list entries that matched each tier and ran on 2026-11-01. gemini-pro had none (§4.4); the first tick probes it (2026-11-03 §6.1). */
+/** Spec §4.2 bootstrap (W4): the list entries that matched each tier and ran on 2026-11-01. gemini-pro had none (§4.4); the first tick probes it (2026-11-03 §6.1). gemini-flash: gemini-4-hydrogen since 2026-12-08 (agy dropped 3.8 Flash). */
 export const SEED_HEADS: Readonly<Record<TierId, string | null>> = {
-  "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5", "gemini-flash": "gemini-3.8-flash", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3"
+  "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5", "gemini-flash": "gemini-4-hydrogen", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3"
 };
 
 export type TierHeads = ReadonlyMap<TierId, { adopted: string | null; previous: string | null }>;

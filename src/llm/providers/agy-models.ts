@@ -15,7 +15,8 @@ const FAILURE_TTL_MS = 10 * 60 * 1000;
 /** The live listing answers in about 2 s; the bound keeps a stall well inside the voice stage deadline. */
 const LIST_TIMEOUT_MS = 10_000;
 const LIST_MAX_BYTES = 65_536;
-const VOICE_MODEL_ID = /^gemini-(\d+(?:\.\d+)*)-flash-low$/;
+/** The voice model: the flash tier's family at low effort; Hydrogen is that tier since agy 1.5.25 (Paco 2026-12-08). */
+const VOICE_MODEL_ID = /^gemini-(\d+(?:\.\d+)*)-(?:flash|hydrogen)-low$/;
 /** A display name passed as `--model`: words, spaces, dots, dashes, parentheses; never a leading dash. */
 const SAFE_NAME = /^[A-Za-z0-9][\w .()-]{0,63}$/;
 
@@ -85,7 +86,7 @@ function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** The display name (what `--model` takes, live since 2026-09-29) of the highest-versioned Gemini Flash low; null if none. */
+/** The display name (what `--model` takes, live since 2026-09-29) of the highest-versioned Gemini Flash or Hydrogen low; null if none. */
 export function pickVoiceModel(models: readonly AgyModel[], exclude: ReadonlySet<string> = new Set()): string | null {
   let best: { version: string; name: string } | undefined;
   for (const m of models) {

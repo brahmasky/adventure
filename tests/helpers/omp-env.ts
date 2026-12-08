@@ -95,7 +95,7 @@ export function pinEnabledFlags(): void {
  */
 export const fakeAgyCatalogSpawn: SpawnImpl = async () => ({ code: 0, timedOut: false, stderr: "", stdout: [
   "Fetching available models...",
-  "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)", "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)", "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)", "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)", "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
   ""
 ].join("\n") });
 

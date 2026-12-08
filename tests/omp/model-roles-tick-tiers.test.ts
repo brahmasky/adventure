@@ -13,7 +13,9 @@ import { RunStore } from "../../src/run/run-store.js";
 let store: RunStore;
 beforeEach(() => { store = RunStore.openInMemory(); vi.stubEnv("HOUGE_MODEL_ROLES", "resolved"); vi.stubEnv("HOUGE_TELEGRAM_CHAT_ID", ""); });
 afterEach(() => { store.close(); vi.unstubAllEnvs(); });
-const FULL = (): CatalogModel[] => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!);
+// The 2026-11-02 recording predates agy 1.5.25, which dropped gemini-3.8-flash for Hydrogen (the flash tier, Paco 2026-12-08): agy's flash entry is renamed to today's.
+const FULL = (): CatalogModel[] => withAgyGemini(parseOmpCatalog(readFileSync(new URL("../fixtures/omp-catalog-2026-11-02.json", import.meta.url).pathname, "utf8"))!)
+  .map((m) => (m.provider === "agy-cli" && m.id === "gemini-3.8-flash" ? { ...m, id: "gemini-4-hydrogen" } : m));
 // Spec 2026-11-03 §6.1 made gemini-4-argon the pro tier's own member. FIX keeps the tick tests that are not about Gemini on a
 // catalog where gemini-pro stays empty (with one Gemini no tier reads, for the card); FULL is today's real catalog.
 const FIX = (): CatalogModel[] => [...FULL().filter((m) => m.id !== "gemini-4-argon"), { provider: "agy-cli", id: "gemini-exp-1", thinking: null, price: { output: 10, rates: [] } }];
@@ -40,7 +42,7 @@ describe("the first tick over the 2026-11-02 catalog", () => {
     expect((await tick(r, probeBy(() => PASS, calls), day(0))).ran).toBe(true);
     expect(calls).toEqual(FIRST_CALLS);
     expect(tiers()).toEqual({
-      "codex-sol": ["gpt-6.1-sol", "gpt-6-sol", null], "gemini-flash": ["gemini-3.8-flash", "gemini-2.5-flash", null], "gemini-pro": ["gemini-4-argon", null, null],
+      "codex-sol": ["gpt-6.1-sol", "gpt-6-sol", null], "gemini-flash": ["gemini-4-hydrogen", "gemini-2.5-flash", null], "gemini-pro": ["gemini-4-argon", null, null],
       kimi: ["k3.1-pro", "k3", null], "opus@anthropic": ["claude-opus-5-5", "claude-opus-5", null],
       "sonnet@anthropic": ["claude-sonnet-5-5", "claude-sonnet-5", null]
     });
@@ -188,7 +190,7 @@ describe("an agy-only outage (two-source catalog)", () => {
     expect(store.latestModelRolesResolved()).toMatchObject({ catalog_ok: true });
     expect(calls).toEqual(FIRST_CALLS.filter((c) => !c.startsWith("agy-cli/")));
     expect(gemini()).toEqual(before);
-    expect(r.resolveAll().find((x) => x.key === "vision")?.candidates).toContain("agy-cli/gemini-3.8-flash:low");
+    expect(r.resolveAll().find((x) => x.key === "vision")?.candidates).toContain("agy-cli/gemini-4-hydrogen:low");
   });
 
   it("agy failing after a good read: the tick still runs and retires no Gemini tier", async () => {
