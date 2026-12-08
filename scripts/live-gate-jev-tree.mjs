@@ -528,7 +528,7 @@ function caseRoleHeads(g, catalog) {
 /** 9b: allow-list before matching, seat eligibility and the effort clamp, on the real catalog. */
 function caseRoleRules(g, catalog) {
   // ADR 0032 7.11: Gemini is an agy-cli id, eligible on a non-planner role only (allow-list before matching)
-  const flash = g.m.matchOverride("gemini-3.8-flash", "reader", catalog);
+  const flash = g.m.matchOverride("gemini-4-hydrogen", "reader", catalog);
   check("9 roles: a gemini pattern on a non-planner role matches only agy-cli ids", flash.length > 0 && flash.every((c) => c.provider === "agy-cli"),
     flash.map((c) => key(c.provider, c.id)).join(","));
   const planner = g.m.matchOverride("gemini", "fast", catalog);

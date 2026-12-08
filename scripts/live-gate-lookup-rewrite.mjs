@@ -42,7 +42,7 @@ try {
   const catalog = await readOmpCatalog(base);
   if (catalog === null) throw new Error("omp's catalog could not be read");
   // the Tiny role as the daemon resolves it: the code's legs over the tier heads the live rows held on 2026-11-12
-  const tiers = tierHeadsOf([{ tier: "kimi", adopted: "k3.1-pro", previous: "k3" }, { tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: "gemini-2.5-flash" }]);
+  const tiers = tierHeadsOf([{ tier: "kimi", adopted: "k3.1-pro", previous: "k3" }, { tier: "gemini-flash", adopted: "gemini-4-hydrogen", previous: "gemini-2.5-flash" }]);
   const tiny = resolveRole({ role: "tiny", catalog, override: null, refused: new Set(), mode: "resolved", tiers });
   if (tiny.length === 0) throw new Error("the Tiny role resolves to nothing against the live catalog");
   console.log(`tiny chain: ${tiny.map(formatModelString).join(" -> ")}`);

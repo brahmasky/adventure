@@ -47,7 +47,7 @@ const SYNTHETIC_PRO = /^gemini-(\d{1,2})(?:\.(\d{1,2}))?-pro$/; // members: the 
 /** Spec §4.2 bootstrap, literal (Global Constraints): the heads that matched each tier and ran on 2026-11-01, less the two
  *  Claude-via-Antigravity tiers that left on 2026-11-18 (spec 2026-11-18 §3.3: a fresh migration seeds the six TIER_IDS). */
 const LITERAL_SEED = { "opus@anthropic": "claude-opus-5-5", "sonnet@anthropic": "claude-sonnet-5-5",
-  "gemini-flash": "gemini-3.8-flash", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3" };
+  "gemini-flash": "gemini-4-hydrogen", "gemini-pro": null, "codex-sol": "gpt-6.1-sol", kimi: "k3" };
 const SET_PINS = ["HOUGE_TOMBSTONE_PATH", "HOUGE_DISARM_PATH", "HOUGE_TELEGRAM_CHAT_ID"];
 const DELETE_PINS = ["HOUGE_SCHEDULER_ENABLED", "HOUGE_RADAR_ENABLED", "HOUGE_RADAR_PANEL_ENABLED", "HOUGE_MEDIA_INGEST_ENABLED", "HOUGE_LLM_MEDIA_PROVIDERS",
   "HOUGE_RATING_PENDING_MINUTES", "HOUGE_MODEL_ROLES"];

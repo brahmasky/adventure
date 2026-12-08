@@ -52,7 +52,7 @@ try {
   const catalog = [...read.omp, ...read.agy];
   // Each tier with an adopted and a previous head (the live model_tiers rows of 2026-11-12).
   const tiers = tierHeadsOf([
-    { tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: "gemini-2.5-flash" },
+    { tier: "gemini-flash", adopted: "gemini-4-hydrogen", previous: "gemini-2.5-flash" },
     { tier: "kimi", adopted: "k3.1-pro", previous: "k3" }
   ]);
   const listed = resolveRole({ role: "vision", catalog, override: null, refused: new Set(), mode: "resolved", tiers });
