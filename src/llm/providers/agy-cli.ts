@@ -52,7 +52,7 @@ export function createAgyCliProvider(config: AgyCliProviderConfig): LlmProvider 
     name: "agy-cli",
     supportsMedia: (mime) => AGY_MEDIA_MIMES.has(mime),
     /**
-     * No pinned version (2026-10-07): an explicit model, else HOUGE_AGY_MODEL, else the newest Gemini Flash low in
+     * No pinned version (2026-10-07): an explicit model, else HOUGE_AGY_MODEL, else the newest flash-tier (Flash or Hydrogen) low in
      * `agy models` (null: no --model, agy's own default). A RESOLVED model agy then refuses as invalid is dropped from the
      * cache, excluded from later picks, and the call is retried once on a fresh resolution (or agy's own default); an
      * explicit or env model is the operator's and is not retried.
@@ -67,7 +67,7 @@ export function createAgyCliProvider(config: AgyCliProviderConfig): LlmProvider 
       const first = await answerWith(req, resolved);
       if (resolved === null || !isInvalidModel(first)) return first;
       invalidateAgyVoiceModel(resolved);
-      // the refused name is excluded now: the retry runs on the next-best Flash low, or with no --model (agy's default)
+      // the refused name is excluded now: the retry runs on the next-best flash-tier low, or with no --model (agy's default)
       return answerWith(req, await resolveAgyVoiceModel(binary(), spawnImpl));
     }
   };

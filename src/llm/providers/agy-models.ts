@@ -1,5 +1,5 @@
 // The voice leg's model, resolved from agy's own catalog (`agy models`) instead of a pinned version (Paco, 2026-10-07:
-// no hard-coded model versions): the highest-versioned Gemini Flash at low effort.
+// no hard-coded model versions): the highest-versioned Gemini Flash or Hydrogen (the flash tier) at low effort.
 import { childTmpRoot, daemonTmpRoot } from "../../run/daemon-tmp.js";
 import { buildChildEnv, defaultSpawnImpl, type SpawnImpl } from "../../omp/child-env.js";
 import { EFFORT_ORDER, type CatalogModel } from "../../omp/model-roles.js";
@@ -116,14 +116,14 @@ export async function resolveAgyVoiceModel(binary: string, spawnImpl: SpawnImpl,
   if (cache && cache.binary === binary && now - cache.at < (cache.model === null ? FAILURE_TTL_MS : CACHE_TTL_MS)) return cache.model;
   for (const [name, at] of rejected) if (now - at >= CACHE_TTL_MS) rejected.delete(name);
   const model = await listVoiceModel(binary, spawnImpl, new Set(rejected.keys()));
-  if (model === null) console.warn("[agy] no Gemini Flash low model from `agy models`; using agy's default model");
+  if (model === null) console.warn("[agy] no Gemini Flash or Hydrogen low model from `agy models`; using agy's default model");
   cache = { binary, model, at: now };
   return model;
 }
 
 /**
  * agy refused `model` as retired: drop the cache and exclude that name from picks for CACHE_TTL_MS, so a stale listing
- * that still shows it cannot cache it again (the next pick is the next-best Flash low, or null = agy's own default).
+ * that still shows it cannot cache it again (the next pick is the next-best flash-tier low, or null = agy's own default).
  */
 export function invalidateAgyVoiceModel(model: string, now: number = Date.now()): void {
   cache = undefined;
