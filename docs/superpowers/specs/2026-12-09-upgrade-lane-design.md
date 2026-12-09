@@ -1,6 +1,6 @@
 # Upgrade lane: Houge keeps its own runtime current
 
-**Status:** Rev 0.4, 2026-12-09: task 0 ran (results in [`2026-12-09-upgrade-lane-task0.md`](2026-12-09-upgrade-lane-task0.md));
+**Status:** Rev 0.4.1, 2026-12-09 (the final codex pass's two open items closed, §12); Rev 0.4: task 0 ran (results in [`2026-12-09-upgrade-lane-task0.md`](2026-12-09-upgrade-lane-task0.md));
 its findings are folded in below (§13). Rev 0.3, 2026-12-09: every finding of the Rev 0.2 re-reviews taken (Fable: ready with fixes, 1 blocker
 N1 + 5 important; codex: 3 new blockers, 3 warnings, 1 minor; §12). Task 0 (§9) runs next; its results enter this spec
 before Paco approves it. Rev 0.2, 2026-12-09. Rev 0.1 (sections approved one by one in chat) was reviewed by spec-review-senior on
@@ -145,7 +145,7 @@ the expected diff, nothing written outside the copy, exit 0. **Claude Code:** an
 | Check | 0 | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|---|
 | `live-gate-omp.mjs --smoke` | PASS | FAIL | setup error → INCONCLUSIVE (lane fault) | skipped → INCONCLUSIVE | INCONCLUSIVE (refusal, quota) |
-| `houge omp probe` | PASS | FAIL | — | omp unavailable → FAIL | — |
+| `houge omp probe` | PASS | FAIL | INCONCLUSIVE (or interrupted) | omp unavailable: no verdict → INCONCLUSIVE, stderr kept | — |
 | credential isolation, agy lane mode, codex check | PASS | FAIL | INCONCLUSIVE | — | — |
 
 A quota error or a refused probe is never PASS; a setup error counts toward `upgrade_lane_failing`. All PASS → promote. Any FAIL → the candidate
@@ -170,10 +170,14 @@ verified by boot migrations, heartbeat and `houge omp probe`. Any failure → re
 
 5.2 **The fence** (replaces Rev 0.1's hold marker; `houge.parked` is observational, `tombstone.ts:104`). A DB row
 `upgrade_fence {run_id, lane_pid, acquired_at, deadline_at, phase}`. The lane requests it; the daemon **acquires** it:
-- **Gated at the spawn seams, not by a caller list:** the one-shot spawn, the planner start, the agy leg, every codex
-  exec and the catalog read refuse to start while the fence is requested or held (a fenced refusal is a queued retry,
-  never a failure). A test enumerates every spawn of omp, agy and codex in `src/` and asserts each goes through a gated
-  seam. Telegram intake is stored and acknowledged, never refused.
+- **Admission before dispatch:** while the fence is requested or held, an accepted Telegram turn is recorded and
+  acknowledged but not dispatched: the daemon does not call `submitTurn` or `executeRun`, so no run is claimed
+  (`telegram-daemon.ts:339`, `core-worker.ts:620`). Due schedules and the detached ticks are not started. On release the
+  held turns are dispatched once each, in arrival order (their idempotency keys), then the due schedules.
+- **Spawn seams as the backstop:** the one-shot spawn, the planner start, the agy leg, every codex exec and the catalog
+  read also refuse to start while the fence is held (a fenced refusal is a queued retry, never a failure). A test
+  enumerates every spawn of omp, agy and codex in `src/` and asserts each goes through a gated seam, and another drives
+  a Telegram turn during the fence and asserts it is dispatched once, after release.
 - **Answered while fenced** (no spawn): `/status`, `/kill`, `/disarm`, `/upgrade`, approval taps (they resolve state).
 - **Acquisition** waits for in-flight turns, pending approvals (the approval wait is up to 30 min) and any self-write
   pipeline to finish; if they do not within the tool's acquisition budget, the lane gives up this week and releases.
@@ -307,6 +311,9 @@ protected), §3.1 (vendor checksum); N8 → §11.9–11; I5 → §3.6 (18.22.2 f
 blocking a restore → §5.3, §6; fence expiry → §5.2 release only from a verified state; partial restarts → §5.4 policy;
 exit codes → §4.6; vault backup order → §5.1; admission points → §5.2; watch history → §5.5; "no run in flight" before a
 daemon kickstart → §5.1.
+
+Final codex pass on Rev 0.4: the probe's exit codes → §4.6 (2 inconclusive, 3 no verdict); admission before
+dispatch and claim → §5.2.
 
 ## 13. Task 0 results folded in (Rev 0.4)
 
