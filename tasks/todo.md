@@ -7,6 +7,11 @@ ships or closes, update its line here and put the detail in the block below.
   (natives load and session-owner locks denied by `planner.sb`). Fixed by two read/lock allowances under `~/.omp`
   (ADR 0032 5.1 m, Paco 2026-12-09). Open: the gateway and vault still run omp 18.22.2 (`omp_gateway_version_skew`), and
   omp still self-updates; an upgrade lane (pin + candidate check) is proposed, not specced.
+- **Decided, not shipped (Paco 2026-12-09): Houge autonomy + upgrade lane.** Houge pins and upgrades omp, agy, codex and
+  Claude Code itself: candidate checked on a DB copy, auto-promoted on green; on red it writes the fix itself and
+  ships it when a different model family reviewed it (spec included) and every gate passes, protected surface and ADRs
+  included. Paco keeps only the two hard lines (no secret leak; Houge keeps running). Changes the AGENTS.md protected-
+  surface invariant and ADR 0035/0032 meaning: to be changed, spec `2026-12-09-upgrade-lane` (being written).
 - **Live:** mail judged by a model on the `mail_judge` seat (2026-12-04); model logins only in the omp vault behind the
   auth gateway, P4 D11 (2026-11-17); planner wedge on a quota error retries the next model (2026-11-16); omp loads no
   planner-planted code (2026-11-13); P2 weekly use number on `/status`; lookup lane rewrites every query; photos have a
