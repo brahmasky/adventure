@@ -1,6 +1,8 @@
 # Upgrade lane: Houge keeps its own runtime current
 
-**Status:** Rev 0.2, 2026-12-09. Rev 0.1 (sections approved one by one in chat) was reviewed by spec-review-senior on
+**Status:** Rev 0.3, 2026-12-09: every finding of the Rev 0.2 re-reviews taken (Fable: ready with fixes, 1 blocker
+N1 + 5 important; codex: 3 new blockers, 3 warnings, 1 minor; §12). Task 0 (§9) runs next; its results enter this spec
+before Paco approves it. Rev 0.2, 2026-12-09. Rev 0.1 (sections approved one by one in chat) was reviewed by spec-review-senior on
 Fable 5.2 against the live system (5 blockers, 7 important) and a codex design pass (9 blockers, 6 warnings); both said
 not ready. Every finding was checked first-hand; §12 lists each with its disposition. **Scope change (orchestrator
 ruling, cost if wrong: one more spec):** this spec is now slice A only (versions, checks, promote, rollback, watch).
@@ -45,14 +47,17 @@ model (ADR 0032 D7).
 |---|---|---|---|---|
 | omp | `~/.bun/bin/omp` | a 307 MB Mach-O at 19.4.8; bun's global manifest still says 18.22.2: the registry uses the binary form, never `bun i -g` | planner, one-shots, catalog; vault (`com.houge.omp-vault`), gateway (`com.houge.omp-gateway`), both `KeepAlive` on that path | yes (vault, gateway) |
 | agy | `~/.local/bin/agy` | self-updating binary; `agy update` takes no version | Gemini legs, voice | no |
-| codex | `/usr/local/bin/codex` | npm global `@openai/codex` | the self-write writer | no |
-| Claude Code | `/usr/local/bin/claude` | npm global `@anthropic-ai/claude-code`, `autoUpdates: false` already | none (Paco's orchestrator) | no |
+| codex | `/usr/local/bin/codex` (a symlink into the package tree) | npm global `@openai/codex`; the native binary is a platform optionalDependency | the self-write writer; the diff reviewer's codex fallback (`diff-reviewer.ts:290`); the consult seat; the idea panel's codex judge | no |
+| Claude Code | `/usr/local/bin/claude` (a symlink into the package tree) | npm global `@anthropic-ai/claude-code` (211 KB wrapper, 369 MB native `claude.exe`), `autoUpdates: false` already | none (Paco's orchestrator) | no |
 
 ## 3. Versions
 
-3.1 **Registry** (`src/upgrade/registry.ts`, code-owned). Per tool: `identity()` = `{version, sha256, size}` of the
-production path; `latest()`; `fetchCandidate(dir)` = the latest release placed at a **scratch path**, never the production
-path; `install(artifact)` = an atomic replace of the production path (copy to a temp name in the same dir, `rename`);
+3.1 **Registry** (`src/upgrade/registry.ts`, code-owned). Per tool: `identity()` = `{version, sha256, size}`: for omp and agy the
+production file; for the npm tools the package version plus the native binary's sha256 (the production path is a
+launcher symlink); `latest()`; `fetchCandidate(dir)` = the latest release placed at a **scratch path**, never the production
+path; `install(artifact)` = an atomic replace (omp, agy: copy to a temp name in the same dir, `rename`; npm tools: the whole
+package directory swapped by `rename` of its parent entry, the bin symlink unchanged); every fetched candidate's vendor
+checksum is verified (omp: `SHA256SUMS.txt` of the release; npm: the registry `integrity`) before use;
 `disableSelfUpdate()`; `consumers`. Task 0 (§9) fixes each command; where a tool cannot fetch a candidate to a scratch
 path (agy, possibly), the registry marks it `inPlaceOnly` (§4.3).
 
@@ -74,23 +79,31 @@ reference), `upgrade_phase` (§5.4).
 `~/Library/Application Support/houge/artifacts/<tool>/<version>-<sha256[:12]>` at adopt and at every promote; the previous
 one is kept until a newer version has passed its 24 h watch. Restore = verify the checksum, then `install(artifact)`. This
 covers drift (the old binary is already overwritten) and tools that cannot reinstall a version. npm tools keep the
-installed package directory the same way (a binary alone is not the install for npm tools; task 0 confirms the unit).
+whole installed package directory (the launcher and its native optionalDependency); `npm pack` is not used (it returns the
+launcher only).
 
 3.6 **Adopt (first run).** Records today's identities and kept artifacts; turns self-update off. The vault and gateway run
 omp 18.22.2 in memory (pids started 2026-11-20) while the path holds 19.4.8: adopt runs the omp checks (§4.1) against the
 installed 19.4.8, and on PASS restarts the vault (with the runbook's store backup) and the gateway onto it (§5.1);
-on FAIL it records the skew and pages (`upgrade_adopt_failed`).
+on FAIL it records the skew and pages (`upgrade_adopt_failed`). Before that restart, adopt fetches the 18.22.2 release
+asset (checksum verified) as the vault's and gateway's good artifact, so a failed restart has a binary to return to,
+with the store backup.
 
 ## 4. Checks: the candidate is checked before production can see it
 
 4.1 **omp** (candidate at its scratch path; every spawn bound to it by `HOUGE_OMP_BIN` and verified, §4.4):
-- the contract probe (`houge omp probe`);
-- `live-gate-omp.mjs --smoke` (real planner turns under the real sandbox);
-- **a scratch vault + gateway rig on the candidate** (the lane builds it: profiles with every `OMP_PROFILE_STATE_DIRS`
-  entry created as the daemon's preflight does, a scratch client token, loopback ports; torn down in a `finally`,
-  signals included, and swept at the next run's start): credential isolation (`live-gate-credential-isolation.mjs`)
-  through that rig, one real call per provider. The candidate vault reads a **copy** of the vault store, never the live
-  one.
+- first, `omp --version` of the candidate outside any sandbox (extracts `~/.omp/natives/<v>`; the planner can read,
+  never write, there: ADR 0032 5.1 m);
+- the contract probe and `live-gate-omp.mjs --smoke` on a **scratch planner profile** (every `OMP_PROFILE_STATE_DIRS`
+  entry created as the daemon's preflight does), never the live `houge` profile;
+- **a scratch gateway on the candidate over the live vault** (the P4 scratch-rig pattern: a scratch gateway profile with
+  the vault's broker-token symlink, the three-provider grant, a scratch client token, a loopback port; torn down in a
+  `finally`, signals included, swept at boot): credential isolation through it, one real call per provider, with all four
+  of `HOUGE_OMP_GATEWAY_URL/PROFILE` and `HOUGE_OMP_VAULT_URL/PROFILE` pointed at the rig (the gate's leg 8 ties the
+  gateway version to `cfg.bin`). The vault store is never copied: a copy duplicates the refresh tokens (Fable N1). The
+  candidate never runs as the vault before promote (R3).
+- "Production never had it" means no production process ran the candidate; shared root state it may write before the
+  verdict (`natives/<v>`, `run/session-owners`, anything task 0.3 finds) is listed and accepted (R6).
 - **Planted regressions (gate self-check, §10):** the omp checks must go red on a branch build with the pre-hotfix
   Seatbelt rules (natives and session-owners denied) against 19.4.8.
 
@@ -100,9 +113,13 @@ candidate catalog is adopted there (this week's lesson), lines 1–8 are the ful
 asserts the exact model ids each leg ran (a retired head planted on the copy must go red, then green after adoption).
 Line 9 (the gateway) is omp's.
 
-4.3 **In-place-only tools (agy if task 0 finds no scratch fetch) and drift.** The check runs against the installed
-binary under the fence (§5.2); agy has no long-running consumer, so the fence covers every caller. Red → restore the
-kept artifact before the fence lifts.
+4.3 **In-place-only tools (agy: `agy update` is its only fetch) and drift.** The only exception to "checks before the
+fence": the check runs against the installed binary under the fence (§5.2), within that tool's own budget (agy: the
+self-test plus the lane-mode gate, sized by task 0 to fit the fence). agy has no long-running consumer, so the fence's
+spawn seams cover every caller. Red → restore the kept artifact before the fence lifts. agy already gates its legs per
+version by the self-test (ADR 0032 7.11), so an unchecked agy is never used for a Gemini leg. **No restore loop:** a
+version restored once that comes back by agy's own update is not restored again; its legs stay latched off
+(`agy_held`, one card) until a newer version passes.
 
 4.4 **Candidate binding.** Each gate records the executable path, sha256 and `--version` of every omp/agy/codex process
 it spawned (scratch rig included) and fails if any differs from the candidate (codex: so a gate cannot pass on the
@@ -113,8 +130,15 @@ sandbox (`HOUGE_CODEX_BIN` = the candidate) on a scratch copy of a small fixture
 the expected diff, nothing written outside the copy, exit 0. **Claude Code:** an integrity check only (`--version`,
 `--help`, exit 0, binary signature valid); it proves the binary starts, not that the orchestrator works (residual R4).
 
-4.6 **Verdicts and exit codes.** Each gate's exit maps: 0 → PASS; 1 → FAIL; 2 → INCONCLUSIVE; `live-gate-omp.mjs` 3 → INCONCLUSIVE
-(refusal), 4 → FAIL (setup). A quota error or a refused probe is never PASS. All PASS → promote. Any FAIL → the candidate
+4.6 **Verdicts and exit codes** (per gate, from each script's own header):
+
+| Check | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| `live-gate-omp.mjs --smoke` | PASS | FAIL | setup error → INCONCLUSIVE (lane fault) | skipped → INCONCLUSIVE | INCONCLUSIVE (refusal, quota) |
+| `houge omp probe` | PASS | FAIL | — | omp unavailable → FAIL | — |
+| credential isolation, agy lane mode, codex check | PASS | FAIL | INCONCLUSIVE | — | — |
+
+A quota error or a refused probe is never PASS; a setup error counts toward `upgrade_lane_failing`. All PASS → promote. Any FAIL → the candidate
 is discarded (production never had it) and `upgrade_candidate_red` is recorded with the evidence (§8). INCONCLUSIVE →
 one retry inside the tool's budget, then discard; `inconclusive_weeks` += 1.
 
@@ -124,43 +148,53 @@ is never sent to chat and never committed.
 
 ## 5. Promote, the fence, rollback, the journal
 
-5.1 **Promote (green).** Under the fence (§5.2), in order: `install(candidate)`; omp: `omp --version` once outside any
-sandbox (extracts `~/.omp/natives/<v>`), back up the vault store (`deploy/launchd/README.md` steps: bootout, copy
-`agent.db*`, bootstrap), then restart vault → gateway → daemon (`launchctl kickstart -k`). Each restart is verified before
+5.1 **Promote (green).** Under the fence (§5.2), with "no run in flight and no self-write pipeline" verified first (AGENTS.md;
+a kickstart fails detached planner turns, `deploy/launchd/README.md`), in order. omp: bootout the vault; back up its store
+(`agent.db*`, journaled with the backup's identity); `install(candidate)`; bootstrap the vault (its one restart); then
+kickstart the gateway, then the daemon. Each restart is verified before
 the next: the launchd label's loaded job and pid, the executable's sha256 and version, the bound port's owner, the
 health endpoint, then one real call per provider through the live gateway (omp) / the self-test (agy). The daemon is
 verified by boot migrations, heartbeat and `houge omp probe`. Any failure → restore (§5.3).
 
 5.2 **The fence** (replaces Rev 0.1's hold marker; `houge.parked` is observational, `tombstone.ts:104`). A DB row
-`upgrade_fence {owner_pid, run_id, acquired_at, expires_at, phase}`. The lane requests it; the daemon **acquires** it at a
-safe point: it stops admitting work at every entry (Telegram intake, schedules, the detached ticks: mail, grow, roles,
-agy self-test, improve; planner respawns), lets in-flight turns and any self-write pipeline finish (bounded wait, AGENTS.md
-restart checks), then marks the fence held. While held, intake is stored and acknowledged, never refused; `/status`,
-`/kill`, `/upgrade` answer. On release (or expiry, enforced by the daemon itself, default 20 min), stored intake and due
-schedules run once (idempotency keys). The fence survives a daemon restart (it is a DB row; the daemon re-reads it at
-boot). With candidates checked off production (§4.1–4.2), the fence covers only install + restart: minutes.
+`upgrade_fence {run_id, lane_pid, acquired_at, deadline_at, phase}`. The lane requests it; the daemon **acquires** it:
+- **Gated at the spawn seams, not by a caller list:** the one-shot spawn, the planner start, the agy leg, every codex
+  exec and the catalog read refuse to start while the fence is requested or held (a fenced refusal is a queued retry,
+  never a failure). A test enumerates every spawn of omp, agy and codex in `src/` and asserts each goes through a gated
+  seam. Telegram intake is stored and acknowledged, never refused.
+- **Answered while fenced** (no spawn): `/status`, `/kill`, `/disarm`, `/upgrade`, approval taps (they resolve state).
+- **Acquisition** waits for in-flight turns, pending approvals (the approval wait is up to 30 min) and any self-write
+  pipeline to finish; if they do not within the tool's acquisition budget, the lane gives up this week and releases.
+- **Release only from a verified state:** the deadline never lifts admission by time alone. At the deadline the daemon
+  runs recovery (§5.4): reconcile or restore to a verified good state, then release. The same order runs at boot.
+- The fence is a DB row and survives the daemon's own kickstart in §5.1; boot recovery recognises its own run
+  (`phase = restarting:daemon`, `run_id` journaled) and lets the lane finish verification instead of reconciling over it.
+- With candidates checked off production (§4.1–4.2), the fence covers install + restart (and agy's in-place check, §4.3).
 
-5.3 **Restore (rollback).** `install(good_artifact)` after its checksum verifies; restart the same consumers with the same
+5.3 **Restore (rollback).** `/kill`, `/disarm` and `houge.kill` stop new runs and every forward phase; they never stop
+the restore of a transaction already begun (that is the safety path). Restore: `install(good_artifact)` after its checksum verifies; restart the same consumers with the same
 verification; for omp, the vault store backup is restored if the candidate vault changed it. Record `changed_by=restore`
 with the reason. A restore that fails opens `upgrade_restore_failed` (pages).
 
 5.4 **Journal and recovery.** Before each mutation the lane writes an `upgrade_phase` row (run id, tool, phase:
-`fenced` | `installed` | `restarted:<label>` | `verified` | `restored` | `released`, old and candidate identities). At
-lane start and at daemon boot, an unfinished run is reconciled: a production path whose identity is neither the recorded
-good nor a verified candidate is restored; a fence whose owner pid is gone is released after the restore. Every phase is
-idempotent.
+`fenced` | `installed` | `restarted:<label>` | `verified` | `restored` | `released`, old and candidate identities). Each
+`restarted:<label>` row records the consumer's observed identity (launchd pid, executable sha256, version). **Policy: a
+run that did not reach `verified` is always restored, never finished forward:** recovery installs the good artifact and
+restarts every consumer whose observed identity is not the good one (the vault's store backup restored if the vault ran
+the candidate), verifies each, then releases the fence. Recovery runs at lane start, at the fence deadline and at daemon
+boot (except its own in-progress run, §5.2). Every phase is idempotent.
 
-5.5 **24 h watch.** A daemon tick (not the weekly job) runs 24 h after a promote: for that tool, a new open incident of its
-kinds (excluding the lane's own window, §7.2) or a leg error rate above 2× its previous 7-day rate over at least 5
+5.5 **24 h watch.** A daemon tick (not the weekly job) runs 24 h after a promote: for that tool, any incident of its kinds
+opened during the 24 h (from incident history, resolved ones included; the lane's own fenced window excluded, §7.2) or a leg error rate above 2× its previous 7-day rate over at least 5
 attempts → restore under the fence. Otherwise the previous artifact is released.
 
 ## 6. Control: stop switches and when it runs
 
 - `HOUGE_UPGRADE_ENABLED` (default on after the slice ships) joins `DISARM_FLAGS` (`disarm-posture.ts:32`): `/disarm`
-  stops the lane. The lane re-reads `houge.kill`, `houge.parked` and the disarm posture before every mutation (fence,
-  install, restart, restore).
+  stops the lane. The lane re-reads `houge.kill`, `houge.parked` and the disarm posture before every forward phase (fence,
+  fetch, install, restart); a restore always runs (§5.3).
 - `com.houge.upgrade`: a launchd calendar job, weekly, Sunday 03:00 in the Mac's timezone (Australia/Sydney today; a
-  timezone change moves it). Its plist template is on the protected list. `/upgrade check` runs it now; `/upgrade status`
+  timezone change moves it). Its plist template and `src/upgrade/` are on the protected list (`PROTECTED_DIRS`). `/upgrade check` runs it now; `/upgrade status`
   shows the journal.
 - Per-tool budgets measured in task 0 (Rev 0.1's 60 min for everything did not fit: the smoke alone allows 900 s a case).
   Checks run before the fence, so the budget does not hold intake.
@@ -189,11 +223,12 @@ rows) is what slice B's pipeline, and until then an orchestrator session, starts
    Code: `npm pack`/`npm i --prefix`; agy: whether any fetch exists besides `agy update`); for npm tools, the unit kept
    as the good artifact.
 2. The global omp config keys that stop both update paths; codex's switch.
-3. omp's per-version state besides `natives/` (this week: `run/session-owners`) and whether the vault store changes across
-   a version (a migration makes §5.3's backup restore mandatory).
+3. omp's per-version state besides `natives/` (this week: `run/session-owners`), in the root and in the `houge` profile,
+   and whether the vault store changes across a version (a migration makes §5.3's backup restore mandatory).
 4. Vault and gateway restart timing and their health checks; the fence's safe-point wait on a busy daemon.
 5. Each gate's duration on a quiet machine (per-tool budgets).
 6. The codex writer check on a fixture repo, timed.
+7. agy's in-place check duration (it runs under the fence) and the fence's acquisition time on a busy daemon.
 
 ## 10. Testing
 
@@ -201,7 +236,8 @@ Unit (`tests/upgrade/`): registry parsing; candidate binding; drift; the fence (
 and replayed once, expiry enforced by the daemon, survives a restart); promote order with each verification; restore from
 the kept artifact (checksum mismatch refuses); journal reconciliation for each phase (a lane killed after `installed`, after
 each `restarted:*`); exit-code mapping; muting the lane's own incidents; every card route. ADR conformance (`tests/adr/0036-*`):
-no candidate path is installed before its checks pass; a restore never installs an unchecksummed artifact; the lane obeys
+no candidate is installed before its checks pass, except `inPlaceOnly` tools and drift, whose checks run under the
+fence; a run that did not reach `verified` ends restored; a kill or disarm never stops a begun restore; a restore never installs an unchecksummed artifact; the lane obeys
 `/disarm`. Live gate `scripts/live-gate-upgrade-lane.mjs`, each line shown failing once against a planted fault:
 (a) a no-op run with today's versions as candidates (all PASS, the fence held and released, nothing restarted except by
 adopt); (b) the omp checks go red against the pre-hotfix sandbox build (§4.1 planted regression), production untouched;
@@ -225,7 +261,13 @@ included; only the two hard lines are his). The reviews set these prerequisites,
    pasted into a committed spec.
 6. **Publication gate:** the redactor and a secret scan over every outgoing commit and its metadata, fail closed.
 7. The existing-tests rule (`self-write-guard.ts:365-377` allows only new tests; both hotfixes changed one).
-8. The ADR 0011 merge rule, AGENTS.md's protected-surface invariant, ADR 0035 and ADR 0019 amendments.
+8. The ADR 0011 merge rule, AGENTS.md's protected-surface invariant, ADR 0035 and ADR 0019 amendments; autonomous merge
+   and push are not built before those rules change in the same branch.
+9. The hard lines as refusals (Rev 0.1 §7.1): no credential or token into a child env or a passthrough; the kill switch
+   (`houge.kill`, `/kill`, `/disarm`, tombstone handling) untouchable; the guard and its tests untouchable.
+10. The stop rule (at most 5 fix rounds, rounds 4–5 on a stronger tier of each family, named per family) and a card on
+    stop; the fix-run cap, sized by a probe of this week's three fixes; the cards for a refusal and for the stop rule.
+11. A floor widening (as this week's omp fix had to be) ships with its ADR amendment and a `/changes` line naming it.
 
 ## 12. Review findings and dispositions (Rev 0.1)
 
@@ -243,11 +285,22 @@ agy ordering and model assertion → §4.2; the outside-read residual stays ADR 
 R1; restart verification → §5.1; the self-write seam's human merge → §11.8; sustained inconclusive → §7.3. Minors: Claude
 Code wording → §4.5; task 0 results become part of this spec before approval → §9.
 
+**Rev 0.2 re-reviews.** Fable N1 (the vault store copy duplicates refresh tokens) → §4.1 rig over the live vault, R3;
+N2 exit map → §4.6 table; N3 fence entries → §5.2 spawn seams and the answered list; N4 npm tools → §3.1, §3.5, §2;
+N5 shared root state → §4.1 scratch planner profile, R6, §9.3; N6 in-place contradictions and the agy loop → §4.3, §10;
+N7 → §5.2 (run_id, boot recognises its own run), §5.1 (one vault restart), §2 (codex consumers), §6 (`src/upgrade/`
+protected), §3.1 (vendor checksum); N8 → §11.9–11; I5 → §3.6 (18.22.2 fetched as the good artifact). Codex: kill/disarm
+blocking a restore → §5.3, §6; fence expiry → §5.2 release only from a verified state; partial restarts → §5.4 policy;
+exit codes → §4.6; vault backup order → §5.1; admission points → §5.2; watch history → §5.5; "no run in flight" before a
+daemon kickstart → §5.1.
+
 ## Residuals
 
 - R1 agy has no self-update switch: a new agy can serve up to a day before the drift check runs it through the checks.
 - R2 agy's outside read may finish inside agy before Houge's kill (ADR 0032 7.11, accepted 2026-12-08).
-- R3 The candidate vault is proven on a copy of the store; the live vault's first run on a new version is in production,
-  covered by the backup and restore (§5.1, §5.3).
+- R3 The vault never runs the candidate before promote; its first run on a new version is in production, covered by
+  the store backup taken while it is stopped and the restore (§5.1, §5.3).
 - R4 Claude Code's check proves the binary starts, not that the orchestrator works.
 - R5 A red candidate stays unfixed until slice B ships (or an orchestrator session fixes it).
+- R6 A candidate may write shared root state before its verdict (`~/.omp/natives/<v>`, `run/session-owners`, what
+  task 0.3 finds); none of it is loaded by a production process of the old version.
