@@ -223,7 +223,10 @@ scripts) routes the four providers to the gateway (`agent/models.yml`, written o
 with one client token scoped to those providers. Floors: (1) `~/.omp` is denied to both Seatbelt profiles; `planner.sb`
 re-allows after it read of its own profile dir and write of omp's measured state files and dirs only (`OMP_PROFILE_STATE_*`),
 then pins the profile, `agent/` and the state dirs against rename or replace, then re-denies credential and dotenv files
-inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. (2) The client
+inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. *Amended
+2026-12-09 (Paco):* `planner.sb` also reads `<root>/natives` (omp 19 extracts and loads its native module there and
+exits without it); read and load only, no write anywhere under it, so the planner cannot plant code omp loads;
+`shell.sb` keeps it denied. (2) The client
 token is read per spawn from `<root>/profiles/houge-gateway/houge-client.token` (0600; a dir both profiles and the gate
 deny), never from `.env` or `process.env`; absent, empty or not owner-only fails closed (`omp_gateway_token_missing`);
 the daemon copies it (0600, atomic, only when the bytes differ) to `<root>/profiles/<planner profile>/agent/houge-gateway.token`
@@ -468,6 +471,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-13 | 5.1 (k): omp's discovery of planted code off; 5.1 (l): no `.omp` writable in or above the workspace; 5.1 (a) notes the exception (floor hotfixes found by the P3 probe) | — | 2026-11-13 |
 | 2026-11-16 | 4.12 error stall: a child wedged after a quota/auth error is stopped and the turn retried on a respawn; 4.7 steers re-sent | — (hotfix) | 2026-11-16 ("hotfix first") |
 | 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | signed by Paco 2026-12-04 |
+| 2026-12-09 | 5.1 (m): planner.sb reads `<root>/natives`, read and load only (omp 19.4.8 loads its native module there; every planner start failed from 2026-12-07) | — (hotfix, Paco's ruling in chat) | Paco 2026-12-09 |
 
 ## Reference map
 

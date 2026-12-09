@@ -63,7 +63,9 @@ export function assertPlannerProfile(ctx: PathContext): void {
  * profile dir and write of omp's state files and dirs there (OMP_PROFILE_STATE_*), metadata on the two ancestors,
  * and omp's install id. The logins live in a separate vault profile, which no rule here names. Order is the policy:
  * allows, then pins (so no state dir, `agent/` or the profile dir can be renamed or replaced), then the credential and
- * dotenv denies again scoped to the profile (the read allow would otherwise reopen `.env`, which omp loads), then the id.
+ * dotenv denies again scoped to the profile (the read allow would otherwise reopen `.env`, which omp loads), then the id,
+ * then read of `<root>/natives` (Paco 2026-12-09: omp 19 loads its native module from there and dies without it). Read
+ * and load only: no rule here allows a write under natives, so the planner cannot plant code that omp then loads.
  */
 export function plannerOmpRules(ctx: PathContext): string[] {
   assertPlannerProfile(ctx);
@@ -77,7 +79,8 @@ export function plannerOmpRules(ctx: PathContext): string[] {
     ...profiles.flatMap((p) => OMP_PROFILE_STATE_DIRS.map((d) => `(allow file-write* (subpath "${esc(join(p, d))}"))`)),
     ...pinned.map((v) => `(deny file-write* (literal "${esc(v)}"))`),
     ...profiles.flatMap((p) => [...credentialRules(p, false), ...dotenvRules(p)]),
-    ...roots.map((r) => `(allow file-read* (literal "${esc(join(r, "install-id"))}"))`)
+    ...roots.map((r) => `(allow file-read* (literal "${esc(join(r, "install-id"))}"))`),
+    ...roots.map((r) => `(allow file-read* (subpath "${esc(join(r, "natives"))}"))`)
   ])]; // a Set: credentialRules/dotenvRules expand the variants of a path that is already a variant
 }
 
