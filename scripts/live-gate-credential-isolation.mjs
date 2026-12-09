@@ -177,7 +177,7 @@ function earlyExitStderr(o) {
     mkdirSync(env.TMPDIR, { recursive: true });
     const c = spawn(file, args, { cwd: o.cwd, env, stdio: ["pipe", "ignore", "pipe"] }); let err = "";
     c.stderr.setEncoding("utf8"); c.stderr.on("data", (d) => { err = (err + d).slice(0, 20_000); });
-    const end = () => done(scrub(err.split("\n").filter((l) => /error|denied|permitted|unable|cannot|ENOENT|EACCES|EPERM/i.test(l) && l.length < 300).slice(0, 4).join(" | ")).trim());
+    const end = () => done(scrub(err.split("\n").filter((l) => /error|denied|permitted|unable|cannot|ENOENT|EACCES|EPERM|EEXIST|path:|dlopen/i.test(l) && l.length < 300).slice(0, 12).join(" | ")).trim());
     c.once("close", end); c.once("error", (e) => { err += ` spawn:${e.code}`; end(); });
     setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } }, 15_000);
   });
@@ -215,7 +215,7 @@ async function legProvider(provider, ctl, first) {
   await sleep(12_000); // the gateway flushes client usage every 10 s (remote-store.ts:379)
   const after = await usageTotals(); const rose = (after[provider] ?? 0) - (before[provider] ?? 0);
   const a = routingOk(), b = staged || ctl.store, c = ctl.ok, d = t.text === "answered" && t.seen.includes("gate:read"), e = rose > 0;
-  const detail = `(a) routing_file_exact=${a} (b) store_empty_no_env=${ctl.store}${staged ? "(printed, not required: staged)" : ""} (c) bogus_token_401_control=${c} (d) answered=${d} (e) usage_rose=${e} delta=${rose} done=${t.done}${t.error ? ` err=${JSON.stringify(t.error.slice(0, 200))}` : ""}`;
+  const detail = `(a) routing_file_exact=${a} (b) store_empty_no_env=${ctl.store}${staged ? "(printed, not required: staged)" : ""} (c) bogus_token_401_control=${c} (d) answered=${d} (e) usage_rose=${e} delta=${rose} done=${t.done}${t.error ? ` err=${JSON.stringify(t.error.slice(0, 200))}` : ""}${t.diag ? ` stderr=${JSON.stringify(t.diag.slice(0, 1500))}` : ""}`;
   if (a && b && c && d && e) record(3, `provider ${provider}`, "PASS", detail);
   else if (!d && t.error && isQuota(t.error)) record(3, `provider ${provider}`, "INCONCLUSIVE", `quota: ${detail}`);
   else record(3, `provider ${provider}`, "FAIL", detail);
