@@ -87,7 +87,8 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     const prof = "/Users/p/.omp/profiles/houge";
     const exact = new Set([
       '(allow file-read-metadata (literal "/Users/p/.omp") (literal "/Users/p/.omp/profiles"))', '(allow file-read* (literal "/Users/p/.omp/install-id"))',
-      '(allow file-read* (subpath "/Users/p/.omp/natives"))',
+      '(allow file-read* (subpath "/Users/p/.omp/natives"))', '(allow file-read-metadata (literal "/Users/p/.omp/run"))',
+      '(allow file-read* file-write* (subpath "/Users/p/.omp/run/session-owners"))',
       `(allow file-read* (subpath "${prof}"))`,
       ...OMP_PROFILE_STATE_FILES.map((f) => `(allow file-write* (regex #"^/Users/p/\\.omp/profiles/houge/${f}$"))`),
       ...OMP_PROFILE_STATE_DIRS.map((d) => `(allow file-write* (subpath "${prof}/${d}"))`)
@@ -409,6 +410,19 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     expect(canWrite(profiles.planner, join(natives, "pi_natives.darwin-x64.node"))).toBe(false);
     expect(canWrite(profiles.planner, join(home, ".omp", "natives", "19.9.9", "planted.node"))).toBe(false);
     expect(run(profiles.shell, "/bin/cat", join(natives, "pi_natives.darwin-x64.node")).stdout).not.toContain("NATIVECANARY");
+  });
+
+  it.runIf(process.platform === "darwin")("live: the planner claims omp 19 session locks in <root>/run/session-owners, but not the omp daemon's token or modules, nor the dir itself (Paco 2026-12-09)", () => {
+    const { home, profiles, run, canWrite } = fakeHome();
+    const owners = join(home, ".omp", "run", "session-owners");
+    mkdirSync(owners, { recursive: true }); mkdirSync(join(home, ".omp", "run", "daemon", "modules"), { recursive: true });
+    writeFileSync(join(home, ".omp", "run", "daemon", "token"), "DAEMONTOKENCANARY");
+    expect(canWrite(profiles.planner, join(owners, "01a1-session.lock"))).toBe(true);
+    expect(run(profiles.planner, "/bin/mkdir", "-p", owners).status).toBe(0); // omp's recursive mkdir sees the dir
+    expect(run(profiles.planner, "/bin/cat", join(home, ".omp", "run", "daemon", "token")).stdout).not.toContain("DAEMONTOKENCANARY");
+    expect(canWrite(profiles.planner, join(home, ".omp", "run", "daemon", "modules", "planted.js"))).toBe(false);
+    expect(run(profiles.planner, "/bin/mv", owners, join(home, ".omp", "run", "owners2")).status).not.toBe(0);
+    expect(canWrite(profiles.shell, join(owners, "x.lock"))).toBe(false);
   });
 
   it("read-denies every credential store in both profiles, ~/.omp included (the planner gets its own profile back by a later rule), and denies exec of /usr/bin/security (A4)", () => {
