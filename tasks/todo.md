@@ -1,4 +1,4 @@
-# 🧭 CURRENT SYSTEM STATE — 2026-12-08
+# 🧭 CURRENT SYSTEM STATE — 2026-12-09
 
 One line per item; the evidence and history sit in the 2026-11-12 block below. Keep this block short: when an item
 ships or closes, update its line here and put the detail in the block below.
@@ -11,10 +11,12 @@ ships or closes, update its line here and put the detail in the block below.
   auth gateway, P4 D11 (2026-11-17); planner wedge on a quota error retries the next model (2026-11-16); omp loads no
   planner-planted code (2026-11-13); P2 weekly use number on `/status`; lookup lane rewrites every query; photos have a
   Kimi leg; grow zone 1a; SP2 mail. Interim since 2026-11-18: `/models set reader kimi` and `/models set vision kimi`.
-- **In flight — P0 reopened, Google models only through `agy`:** built on branch `google-via-agy`
-  (`.worktrees/google-via-agy`, last commit 2026-12-07), not merged. Owed in order: Task 17 reviews; gates on the branch
-  build; merge, rebuild, kickstart; Paco's `/models reset reader|vision`; production gateway grant and gates; the vault
-  runbook (Paco's hand); the 24 h check. Its merge also closes the google-antigravity 429 and agy's `search_web` egress.
+- **In flight — P0 reopened, Google models only through `agy`:** MERGED 2026-12-09 (Gemini on agy: Hydrogen is the
+  flash tier, Neon pro, Paco 2026-12-08; the mail judge's chain ends on Gemini; self-test call c passes on Houge's kill,
+  agy 1.5.25+ no longer refuses outside reads). Owed in order: Paco's `/models reset reader` and `/models reset vision`;
+  `omp-gateway-setup.mjs --grant` on production, then gate line 9, credential isolation and the omp smoke against it; the
+  vault runbook (Paco's hand; it also restarts the vault on omp 19); the 24 h check. Residual: `judge_missed_canary` has
+  no direct test.
 - **Queue (direction review 2026-11-12, top-down):** P3 Workspace MCP through to actions (unblocked 2026-11-17; done when
   Paco drafts a reply and holds a calendar slot from Telegram, each behind `/approve`). P1 standing approval is unproven
   live; it waits for a schedule that needs the same approved command more than three times. The planner-tool-gap finding

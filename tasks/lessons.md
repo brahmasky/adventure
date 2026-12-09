@@ -835,3 +835,13 @@ The clean-room merge rebuilt `dist/` (new `omp/shell-wrapper.sh`) and the kickst
 - **Read the child's stderr before guessing.** The supervisor classifies and drops the planner's stderr tail; one debug
   print in a worktree's built copy showed the second cause (EEXIST under a denied dir) after the first fix looked done.
 
+## 2026-12-09 — google-via-agy ship
+- **A self-test that requires the vendor's own refusal fails when the vendor relaxes.** agy 1.5.25 stopped refusing
+  outside reads; call c then latched agy off on every run although Houge's judge would have killed the read. Test the
+  control you own (the production judge on the same stream); treat the vendor's refusal as defense in depth.
+- **A retired adopted head must not gate its successor's probe.** The self-test ran the adopted (retired) flash id, and
+  the tick's probe of the new head is an agy leg gated on that self-test: a deadlock until the next daily tick. Choose
+  the probe model from the live catalog.
+- **A gate on a copy of the live DB inherits the live tier rows.** Lines 1–7 found no agy leg until line 8's tick had
+  adopted the new heads; order a gate the way deploy happens (tick first).
+
