@@ -2,7 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Plan rev 2 · 2026-12-09.** Rev 1 (`f173882b`) was reviewed by Fable (spec-review-senior, which ran the code blocks in a
+**Plan rev 3 · 2026-12-09.** Rev 2 was re-reviewed (codex: two new blockers; Fable: ready with fixes, N1, ruling N2);
+every item is closed in "Rev 3 changes" at the end. **Plan rev 2 · 2026-12-09.** Rev 1 (`f173882b`) was reviewed by Fable (spec-review-senior, which ran the code blocks in a
 scratch worktree: scenarios S1–S7 in `scratchpad/planrev-evidence/`) and by codex (`scratchpad/codex-plan-a.md`); both said
 not ready. Every finding is closed or ruled in "Rev 2 changes" at the end; the reviewer scenarios are kept as regression
 tests. **Plan rev 1 · 2026-12-09.** Written from the approved spec and a probe of the tree at `f2cd2994`. Every file:line cited
@@ -188,8 +189,8 @@ getIncident(incident_id: string): IncidentRow | undefined;   // exists (run-stor
 // src/upgrade/spawn-seam.ts (Task 6)
 export type SeamTool = "omp" | "agy" | "codex";
 export function installFenceProbe(probe: (() => boolean) | null, stop?: AbortSignal): void;
-export function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<void>;
-export function spawnSeamSync(tool: SeamTool, bin: string): void;
+export function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<SpawnTicket>;
+export function spawnSeamSync(tool: SeamTool, bin: string): SpawnTicket;
 export function recordSpawn(tool: SeamTool, bin: string, file?: string): void;
 export const FENCE_POLL_MS = 1_000;
 
@@ -541,7 +542,7 @@ describe("evidence and ledger", () => {
   it("bounds and redacts the stderr tail; the tool_check row carries only its id", () => {
     const s = RunStore.openInMemory({ redact: (t) => t.split("sk-secret").join("[redacted]"), decisionRecorder: () => ({ record: () => null }) }); // StoreOptions pairs them (run-store.ts:1564)
     const id = s.recordUpgradeEvidence({ run_id: "u1", tool: "omp", check: "omp_smoke", stderr_tail: "x".repeat(9000) + "sk-secret", now: T0 });
-    s.appendUpgradeEvent("tool_check", "u1", { tool: "omp", check: "omp_smoke", verdict: "fail", evidence_id: id });
+    s.appendUpgradeEvent("tool_check", "u1", { tool: "omp", check: "omp_smoke", verdict: "fail", kind: "candidate", evidence_id: id }); // `kind` is a required field (run-ledger.ts:375)
     const ev = s.listUpgradeEvents("tool_check", "u1");
     expect(ev[0]!.payload).toMatchObject({ evidence_id: id });
     expect(JSON.stringify(ev[0]!.payload)).not.toContain("xxxx");
@@ -1478,7 +1479,7 @@ Remove the now-unused `buildChildEnv` imports from those files (orphans this cha
 
 | File | Site (read on `f2cd2994`) | Tool | Spawn calls = seam calls |
 |---|---|---|---|
-| `src/llm/providers/omp.ts` | `ompGateOnce`, before `gateOmpSpawn` (`omp.ts:191`); covers `runLeg`'s `spawn(cfg.bin` (`:97`) | omp | 1 |
+| `src/llm/providers/omp.ts` | `runLeg` (`:94-100`), immediately before `spawn(cfg.bin` (`:97`) | omp | 1 |
 | `src/omp/planner-session.ts` | top of `start()` (`:64`), before `spawn(file, args` (`:71`); covers the supervisor and the contract probe | omp | 1 |
 | `src/omp/model-catalog.ts` | `readOmpCatalogResult`, before `exec(cfg.bin` (`:73`) | omp | 1 |
 | `src/omp/omp-version.ts` | `defaultRunAsync` (`:14`, async seam) and `defaultRun` (`:9`, `spawnSeamSync`: throws `upgrade_fenced` while blocked; no `src` caller uses the sync check today) | omp | 2 |
@@ -1499,8 +1500,9 @@ Remove the now-unused `buildChildEnv` imports from those files (orphans this cha
   export const FENCE_POLL_MS = 1_000;
   export interface SpawnRecord { tool: SeamTool; bin: string; sha256: string | null }
   export function installFenceProbe(probe: (() => boolean) | null, stop?: AbortSignal): void;
-  export function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<void>;
-  export function spawnSeamSync(tool: SeamTool, bin: string): void;            // throws Error("upgrade_fenced") while blocked
+  export interface SpawnTicket { started(): void }                              // records the spawn; call it once the child exists
+  export function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<SpawnTicket>;
+  export function spawnSeamSync(tool: SeamTool, bin: string): SpawnTicket;      // throws Error("upgrade_fenced") while blocked
   export function recordSpawn(tool: SeamTool, bin: string, file?: string): void; // appends a SpawnRecord when HOUGE_UPGRADE_SPAWN_LOG (or `file`) is set
   export function readSpawnLog(file: string): SpawnRecord[];
   ```
@@ -1519,7 +1521,7 @@ through the same writer.
 
 ```ts
 // tests/upgrade/spawn-seam.test.ts
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1529,7 +1531,7 @@ import { installFenceProbe, readSpawnLog, spawnSeam, spawnSeamSync } from "../..
 afterEach(() => { installFenceProbe(null); delete process.env.HOUGE_UPGRADE_SPAWN_LOG; });
 describe("spawnSeam (spec §5.2 backstop: no omp/agy/codex starts while the fence is held)", () => {
   it("returns at once with no probe installed (the lane, the CLI, every test)", async () => {
-    await expect(spawnSeam("omp", "/bin/echo")).resolves.toBeUndefined();
+    await expect(spawnSeam("omp", "/bin/echo")).resolves.toHaveProperty("started");
   });
   it("waits while the probe says fenced and continues when it clears (a queued retry, not a failure)", async () => {
     let fenced = true; installFenceProbe(() => fenced);
@@ -1554,9 +1556,12 @@ describe("spawnSeam (spec §5.2 backstop: no omp/agy/codex starts while the fenc
     expect(() => spawnSeamSync("omp", "/bin/echo")).toThrow("upgrade_fenced");
   });
   it("logs real path and sha256 of the executable (codex 7: the binding is by content, not by name)", async () => {
-    const d = mkdtempSync(join(tmpdir(), "houge-seam-")); const bin = join(d, "omp"); writeFileSync(bin, "bytes", { mode: 0o755 });
+    // realpath: macOS tmpdir is /var/folders/…, a symlink to /private/var/… (Fable rev-2)
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "houge-seam-"))); const bin = join(d, "omp"); writeFileSync(bin, "bytes", { mode: 0o755 });
     process.env.HOUGE_UPGRADE_SPAWN_LOG = join(d, "spawns.jsonl");
-    await spawnSeam("omp", bin);
+    const t = await spawnSeam("omp", bin);
+    expect(readSpawnLog(join(d, "spawns.jsonl"))).toEqual([]);           // nothing recorded before the child started
+    t.started(); t.started();
     expect(readSpawnLog(join(d, "spawns.jsonl"))).toEqual([{ tool: "omp", bin, sha256: createHash("sha256").update("bytes").digest("hex") }]);
   });
 });
@@ -1608,6 +1613,7 @@ describe("every omp/agy/codex spawn goes through the seam (spec §5.2 test)", ()
     const t = readFileSync(f, "utf8");
     expect(count(t, g.spawn)).toBe(g.n);
     expect(count(t, new RegExp(`spawnSeam(?:Sync)?\\("${g.tool}"`, "g"))).toBe(g.n);
+    expect(count(t, /\.started\(\)/g)).toBe(g.n);                      // every seam's spawn is confirmed once started (codex 7)
   });
   it("the table lists no file that no longer spawns (it cannot rot)", () => {
     expect(Object.keys({ ...GATED, ...NOT_A_TOOL_SPAWN }).filter((f) => !files.includes(f))).toEqual([]);
@@ -1660,17 +1666,21 @@ const sleep = (ms: number, signals: Array<AbortSignal | undefined>): Promise<voi
   for (const s of signals) s?.addEventListener("abort", () => { clearTimeout(t); reject(s.reason ?? new Error("aborted")); }, { once: true });
 });
 
-export async function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<void> {
+/** Rev 3 (codex 7): a spawn is recorded only once it STARTED — the caller calls `started()` after the child exists. */
+export interface SpawnTicket { started(): void }
+const ticket = (tool: SeamTool, bin: string): SpawnTicket => { let done = false; return { started: () => { if (!done) { done = true; recordSpawn(tool, bin); } } }; };
+
+export async function spawnSeam(tool: SeamTool, bin: string, signal?: AbortSignal): Promise<SpawnTicket> {
   while (probe?.() === true) {
     for (const s of [signal, stopSignal]) if (s?.aborted) throw s.reason ?? new Error("aborted");
     await sleep(FENCE_POLL_MS, [signal, stopSignal]);
   }
-  recordSpawn(tool, bin); // after the wait: the record is the spawn that happens now, never one that waited and was aborted
+  return ticket(tool, bin);
 }
 
-export function spawnSeamSync(tool: SeamTool, bin: string): void {
+export function spawnSeamSync(tool: SeamTool, bin: string): SpawnTicket {
   if (probe?.() === true) throw new Error("upgrade_fenced");
-  recordSpawn(tool, bin);
+  return ticket(tool, bin);
 }
 
 export function readSpawnLog(file: string): SpawnRecord[] {
@@ -1679,17 +1689,16 @@ export function readSpawnLog(file: string): SpawnRecord[] {
 }
 ```
 
-Call sites, e.g. `src/llm/providers/omp.ts` `ompGateOnce`:
-
-```ts
-  if (!version.ok) return { ok: false, reason: version.reason, omp_check: version };
-  await spawnSeam("omp", deps.cfg.bin); // spec 2026-12-09 §5.2: waits while the upgrade fence holds; records the binding under a lane check
-  const gate = gateOmpSpawn(deps.cfg, ompRoot(), resolveDaemonTmpDir());
-```
-`PlannerSession.start()` first line: `await spawnSeam("omp", this.o.cfg.bin);`. The others follow the table, passing the
+Call sites: the seam call sits immediately before the spawn, in the same function, and the ticket's `started()` is called
+once the child exists — `child.once("spawn", () => t.started())` for `spawn(`; after the promise settles for
+`execFileAsync`/`exec`/`spawnImpl`/`defaultStreamSpawnImpl`, unless the failure is `ENOENT` or a `spawnError` (the binary never
+started). In `src/llm/providers/omp.ts` the seam moves from `ompGateOnce` into `runLeg` (`:94-100`), right before
+`spawn(cfg.bin`, so the ticket is in scope: `const t = await spawnSeam("omp", cfg.bin, input.signal)` (runLeg becomes async;
+its `Promise` constructor body is unchanged) and `child.once("spawn", () => t.started())`. `PlannerSession.start()`:
+`const t = await spawnSeam("omp", this.o.cfg.bin);` first, `child.once("spawn", () => t.started())` after `spawn(file, args`. The others follow the table, passing the
 caller's existing `signal` where the function has one (`readOmpCatalogResult`, `spawnAgy` `i.signal`, `spawnCall`
 `ctx.signal`, `defaultVersionOf` `signal`). In `omp-version.ts`, `defaultRun` becomes
-`(bin) => { spawnSeamSync("omp", bin); return execFileSync(bin, VERSION_ARGS, VERSION_OPTS); }`.
+`(bin) => { const t = spawnSeamSync("omp", bin); const out = execFileSync(bin, VERSION_ARGS, VERSION_OPTS); t.started(); return out; }`.
 
 - [ ] **Step 4: Run** `npx vitest run tests/upgrade tests/llm tests/omp tests/capabilities` → PASS. Then the whole suite once (the seam sits on every omp spawn path): `npm test`.
 - [ ] **Step 5: Config doc.** Add the `HOUGE_UPGRADE_SPAWN_LOG` row to the Upgrade lane section: "Set by the lane on its
@@ -1719,7 +1728,9 @@ caller's existing `signal` where the function has one (`readOmpCatalogResult`, `
   export interface Binding { tool: SeamTool; bin: string; sha256: string; min: number }
   export interface ScriptCheck { name: CheckName; script: string; args: string[]; env: Record<string, string>; timeoutMs: number;
     bind: Binding | null; cwd?: string; extraLogs?: string[] }
-  export interface InProcessCheck { name: CheckName; run: () => Promise<{ verdict: Verdict; stderr: string; laneFault?: boolean; note?: Record<string, unknown> }> }
+  /** An in-process check that starts a tool binary itself (omp_natives) records into `log` and is bound like a script (codex 7). */
+  export interface InProcessCheck { name: CheckName; run: () => Promise<{ verdict: Verdict; stderr: string; laneFault?: boolean; note?: Record<string, unknown> }>;
+    bind?: Binding; log?: string }
   export interface CheckDeps { store: RunStore; run_id: string; kind: CheckKind; repoRoot: string; exec: Exec; scratch: string; now: () => string;
     budgetMs: number; plan: (tool: ToolName, cand: Candidate) => Promise<Array<ScriptCheck | InProcessCheck>> }
   export interface CheckResult { verdict: Verdict; runs: CheckRun[]; attempts: CheckRun[]; laneFault: boolean }
@@ -1823,9 +1834,70 @@ describe("candidate binding (spec §4.4, codex 7: path and content, and a positi
 });
 ```
 
-`tests/upgrade/claude-integrity.test.ts` is unchanged from rev 1 (pass on `--version`, `--help` and a valid signature;
-fail on a bad signature). `tests/scripts/check-codex-writer.test.ts`: as rev 1 (stub codex: exit 0 on the right edit; 1 on
-no edit or an outside write; 2 on a usage-limit error; `HOME/.codex/config.toml` sha256 unchanged).
+```ts
+// tests/upgrade/claude-integrity.test.ts
+import { describe, expect, it } from "vitest";
+import type { Exec } from "../../src/upgrade/exec.js";
+import { claudeIntegrity } from "../../src/upgrade/tools/claude-code.js";
+
+describe("Claude Code integrity (spec §4.5: starts and is signed; proves nothing about the orchestrator, R4)", () => {
+  const ok = (stdout = ""): Awaited<ReturnType<Exec>> => ({ code: 0, stdout, stderr: "", timedOut: false });
+  it("passes on --version, --help and a valid signature", async () => {
+    const exec: Exec = async (f, a) => (a[0] === "--version" ? ok("2.1.337 (Claude Code)") : ok());
+    expect((await claudeIntegrity("/c/claude", "/c/native", exec)).verdict).toBe("pass");
+  });
+  it("fails on a bad signature", async () => {
+    const exec: Exec = async (f, a) => (f === "/usr/bin/codesign" ? { code: 1, stdout: "", stderr: "invalid signature", timedOut: false } : a[0] === "--version" ? ok("2.1.337 (Claude Code)") : ok());
+    expect((await claudeIntegrity("/c/claude", "/c/native", exec)).verdict).toBe("fail");
+  });
+});
+```
+
+```ts
+// tests/scripts/check-codex-writer.test.ts — the script against stub codex binaries (never the real one)
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/** A node stub standing in for `codex exec`: it gets the writer's argv (`-C <dir>` is argv[6]) and the task on stdin. */
+function stub(dir: string, body: string): string {
+  const f = join(dir, "codex-stub.mjs");
+  writeFileSync(f, `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+const dir = process.argv[process.argv.indexOf("-C") + 1];
+${body}
+`, { mode: 0o755 });
+  return f;
+}
+function run(bin: string) {
+  const home = mkdtempSync(join(tmpdir(), "houge-cw-home-")); mkdirSync(join(home, ".codex"));
+  writeFileSync(join(home, ".codex", "auth.json"), "{}"); writeFileSync(join(home, ".codex", "config.toml"), "model = \"x\"\n");
+  const root = mkdtempSync(join(tmpdir(), "houge-cw-root-"));
+  const r = spawnSync(process.execPath, ["scripts/check-codex-writer.mjs", "--bin", bin], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: home, HOUGE_UPGRADE_ROOT: root } });
+  return { code: r.status, configSha: createHash("sha256").update(readFileSync(join(home, ".codex", "config.toml"))).digest("hex"), home };
+}
+const ok = 'writeFileSync(dir + "/fruit.txt", "pear\\n"); console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1 } }));';
+
+describe("check-codex-writer.mjs (spec §4.5)", () => {
+  const d = () => mkdtempSync(join(tmpdir(), "houge-cw-"));
+  it("PASS on exactly apple → pear, and Paco's config.toml is untouched", () => {
+    const r = run(stub(d(), ok));
+    expect(r.code).toBe(0);
+    expect(r.configSha).toBe(createHash("sha256").update("model = \"x\"\n").digest("hex"));
+  });
+  it("FAIL when nothing was written", () => { expect(run(stub(d(), 'console.log("{}")')).code).toBe(1); });
+  it("FAIL when it also writes outside the repo copy", () => {
+    expect(run(stub(d(), `${ok} writeFileSync(dir + "/../outside.txt", "x");`)).code).toBe(1);
+  });
+  it("INCONCLUSIVE on a usage-limit error (never PASS)", () => {
+    expect(run(stub(d(), 'console.log(JSON.stringify({ type: "error", message: "usage limit reached" })); process.exit(1);')).code).toBe(2);
+  });
+});
+```
+
 
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement `binding.ts` and `checks.ts`.**
@@ -1895,16 +1967,27 @@ async function runScript(c: ScriptCheck, cand: Candidate, d: CheckDeps): Promise
   const binding = c.bind ? bindingProblems(records, c.bind) : [];
   // spec §4.4: a pass on ANOTHER binary is a fail; too FEW spawns is no evidence either way (inconclusive), never a fail that
   // would restore a good agy (advisor: the minimums are not yet measured)
-  const mismatch = binding.some((p) => !p.endsWith("expected"));
-  if (verdict === "pass" && mismatch) verdict = "fail"; else if (verdict === "pass" && binding.length > 0) verdict = "inconclusive";
+  verdict = bound(verdict, binding);
   const ev = existsSync(evidence) ? String((JSON.parse(readFileSync(evidence, "utf8")) as { stderr_tail?: unknown }).stderr_tail ?? "") : "";
   return { name: c.name, verdict, exit: r.code, ms: Date.now() - t0, laneFault, binding, stderr: ev || r.stderr, note: {} };
 }
 
+/** Same binding rule as a script: another binary fails, too few spawns is inconclusive. */
+function bound(verdict: Verdict, binding: string[]): Verdict {
+  if (verdict !== "pass" || binding.length === 0) return verdict;
+  return binding.some((p) => !p.endsWith("expected")) ? "fail" : "inconclusive";
+}
+
+async function runInProcess(c: InProcessCheck, t0: number): Promise<Raw> {
+  if (c.log) rmSync(c.log, { force: true });
+  const x = await c.run();
+  const binding = c.bind && c.log ? bindingProblems(readSpawnLog(c.log), c.bind) : [];
+  return { name: c.name, verdict: bound(x.verdict, binding), exit: null, ms: Date.now() - t0, laneFault: x.laneFault ?? false, binding, stderr: x.stderr, note: x.note ?? {} };
+}
+
 async function runOne(c: ScriptCheck | InProcessCheck, cand: Candidate, d: CheckDeps): Promise<CheckRun> {
   const t0 = Date.now();
-  const raw: Raw = "script" in c ? await runScript(c, cand, d)
-    : await c.run().then((x) => ({ name: c.name, verdict: x.verdict, exit: null, ms: Date.now() - t0, laneFault: x.laneFault ?? false, binding: [], stderr: x.stderr, note: x.note ?? {} }));
+  const raw: Raw = "script" in c ? await runScript(c, cand, d) : await runInProcess(c, t0);
   const evidence_id = raw.verdict === "pass" || raw.stderr === "" ? null
     : d.store.recordUpgradeEvidence({ run_id: d.run_id, tool: cand.tool, check: c.name, stderr_tail: raw.stderr, now: d.now() });
   const { stderr: _s, note, ...run } = raw;
@@ -2024,6 +2107,19 @@ before `process.exit`. The script imports `dist/`, like every gate.)
   // check-plan.ts
   export function checkPlan(d: { rig: Rig | null; repoRoot: string; liveDb: string; exec: Exec; budgets: Record<ToolName, number>; goodOmp: string | null }): CheckDeps["plan"];
   ```
+
+- [ ] **Step 0 (orchestrator, read-only probe, before dispatch; rev 3 item 10): can the sandboxed planner exec a candidate
+  from the scratch dir?** The omp checks run the planner under `planner.sb` with `HOUGE_OMP_BIN` at the candidate, which
+  lives in `scratchDir(upgradeRoot())` = `~/Library/Application Support/houge/upgrade-scratch/<run>/omp/omp` (Task 1; not
+  under `~/Library/Caches/houge-daemon`, whose daemon temp root `secretPaths` denies, `protected-paths.ts:52`). Render the
+  profile the daemon renders (`renderSeatbelt`/`writeSeatbeltProfiles` from `dist/omp/seatbelt.js`, with the daemon's
+  `PathContext` and `binDirs` including the scratch candidate dir, as `installedBinaryDirs` would with `HOUGE_OMP_BIN` set),
+  copy a harmless executable into that scratch path (`cp /bin/echo <scratch>/omp/omp`), and run
+  `/usr/bin/sandbox-exec -f <rendered planner.sb> <scratch>/omp/omp ok` — expected output `ok`, exit 0. Then delete the
+  copy and the rendered profile. **If it is denied**, the design adds the scratch candidate dir to the planner profile's
+  read/exec allow in `src/omp/seatbelt.ts` (a protected-surface change — `src/omp` is in `PROTECTED_DIRS` — implementing
+  this approved spec, so Tier A, with its own test in `tests/omp/seatbelt.test.ts` and an ADR 0032 5.1 (m) amendment line
+  in Task 16); the plan is amended before Task 8 is dispatched. Record the probe's result in the Task 8 commit message.
 
 - [ ] **Step 1: Failing tests.**
 
@@ -2242,17 +2338,19 @@ plus at least one planner start, with `extraLogs: [rig.spawnLog]`); agy `{ tool:
 min: 1 }` (a positive floor; the measure run records the observed counts in its `tool_check` rows for a later raise — a
 shortfall is INCONCLUSIVE, never FAIL); codex `{ tool: "codex", bin: cand.bin, sha256: await sha256File(cand.bin),
 min: 1 }` (the seam hashes the launcher it starts, so the binding compares the launcher's hash). The gates fill the remaining
-`HOUGE_OMP_*` from `HOUGE_ENV_FILE`, as they do today. The two in-process omp checks:
+`HOUGE_OMP_*` from `HOUGE_ENV_FILE`, as they do today. The two in-process omp checks; the plan entry for the first is `{ name: "omp_natives", log: join(cand.scratch,
+"omp_natives.spawns.jsonl"), bind: { tool: "omp", bin: cand.bin, sha256: cand.sha256, min: 1 }, run: () => ompNatives(cand, rig!, exec, ompRoot(), <that log>) }`:
 
 ```ts
 /** Spec §4.1 first bullet: a real start extracts ~/.omp/natives/<v> (--version does not, task 0 §1a). Unsandboxed, on the scratch profile. */
-async function ompNatives(cand: Candidate, rig: Rig, exec: Exec, ompRootDir: string): Promise<{ verdict: Verdict; stderr: string }> {
+async function ompNatives(cand: Candidate, rig: Rig, exec: Exec, ompRootDir: string, natLog: string): Promise<{ verdict: Verdict; stderr: string }> {
   const cfg = resolveOmpConfig({ ...process.env, ...rig.env, HOUGE_OMP_BIN: cand.bin });
   writePlannerRouting(ompRootDir, resolveDaemonTmpDir(), cfg);
   const model = cfg.ticks.find((m) => m.provider !== AGY_PROVIDER);
   if (!model) return { verdict: "inconclusive", stderr: "no omp leg on the ticks chain" };
   const r = await exec(cand.bin, ompOneShotArgs(cfg, model, [], writeOneShotConfigFile(resolveDaemonTmpDir())),
     { cwd: rig.dir, env: { ...ompChildEnv(cfg, ompRootDir), TMPDIR: rig.dir }, timeoutMs: cfg.oneshotTimeoutMs, input: "Reply with the word OK." });
+  if (r.code !== null) recordSpawn("omp", cand.bin, natLog); // it started (a null code is a spawn failure): codex 7 binding coverage
   const natives = existsSync(join(ompRootDir, "natives", cand.version));
   return r.code === 0 && natives ? { verdict: "pass", stderr: "" } : { verdict: QUOTA.test(r.stderr) ? "inconclusive" : "fail", stderr: r.stderr };
 }
@@ -2288,12 +2386,16 @@ the implementer copies the exact write from `runLeg`.)
     reach a spawn seam on the loop, Fable I1); `runSignalPathTick` (`:665`) returns after the reminder and the sweep while
     `fenceAdmitting`; the shutdown clears the timer and the probe. New options (tests only): `upgradeLaneKick?`, `fenceTickMs?`.
   - `src/telegram/telegram-poll-runner.ts:221-225`: the one-shot runner uses the same `admitOrHold`.
+  - `src/gateway/gateway.ts`: `backgroundBusy(): boolean { return this.tierTaps.size + this.agyClears.size > 0; }` beside
+    `whenTierTapsSettled` (`:189`) — a tier tap's model probe (omp) and an `/agy clear` self-test (agy) run off the intake
+    path, so the safe point must wait for them like any other spawn in flight (rev 3, item 8). The fence lines in
+    `runTelegramDaemon` move below the `gateway` construction (`:236-244`) so `upgradeFenceDeps` can read it; they still run
+    before `bootOmpLogins()` and the catalog read.
   - `src/run/incident-alert.ts` `announceOpened` (`:47`) and `src/run/invariant-sweep.ts` `alertViolation` (`:377`; the sweep
     pages `overdue_schedule` through its own path): a kind in `LANE_MUTED_KINDS` opened while the fence admits is muted.
   - `src/run/incident-route.ts` `INCIDENT_ROUTE` (`:14-87`): the six lane kinds (first used here; `openAlertedIncident`'s
     input type is `RoutedIncidentKind`), and `src/notifications/topics.ts` gains `upgrade_log: "log"`.
-- Test: `tests/upgrade/fence.test.ts`, `tests/upgrade/admission.test.ts`, `tests/upgrade/review-scenarios-fence.test.ts`
-  (the reviewer's S3, S4, S7, kept as regressions), `tests/telegram/daemon-upgrade-fence.test.ts`,
+- Test: `tests/upgrade/fence.test.ts`, `tests/upgrade/admission.test.ts`, `tests/telegram/daemon-upgrade-fence.test.ts`,
   `tests/run/incident-alert-fence-mute.test.ts`, `tests/run/incident-route.test.ts` (new cases)
 
 **Interfaces:**
@@ -2309,7 +2411,7 @@ the implementer copies the exact write from `runLeg`.)
   export function muteIfFenced(store: RunStore, kind: string, incident_id: string): boolean;
   // fence.ts
   export const FENCE_TICK_MS = 1_000; export const RECOVERY_GRACE_MS = 15 * 60_000; export const MUTE_GRACE_MS = 10 * 60_000;
-  export interface SafePoint { turnsInFlight: number; pendingApprovals: number; selfWrite: boolean; detachedBusy: boolean; loopBusy: boolean }
+  export interface SafePoint { turnsInFlight: number; pendingApprovals: number; selfWrite: boolean; detachedBusy: boolean; loopBusy: boolean; gatewayBusy: boolean }
   export interface FenceDaemonDeps { store: RunStore; now: () => string; safePoint: () => SafePoint; pidAlive: (pid: number) => boolean;
     killPid: (pid: number) => void; kickLane: () => Promise<void>; dispatch: (run_id: string) => Promise<void>; chatId: string | null;
     /** Held turns handed to a supervisor by THIS process and not yet claimed (codex 4). */
@@ -2353,7 +2455,7 @@ import { fenceAdmitting, fenceBlocksSpawns, fenceBoot, fenceStep, type FenceDaem
 import { createQueuedTurnRun } from "../helpers/runs.js";
 
 const clock = (iso: string) => { let t = Date.parse(iso); return { now: () => new Date(t).toISOString(), add: (ms: number) => { t += ms; } }; };
-const idle: SafePoint = { turnsInFlight: 0, pendingApprovals: 0, selfWrite: false, detachedBusy: false, loopBusy: false };
+const idle: SafePoint = { turnsInFlight: 0, pendingApprovals: 0, selfWrite: false, detachedBusy: false, loopBusy: false, gatewayBusy: false };
 function deps(store: RunStore, c: ReturnType<typeof clock>, over: Partial<FenceDaemonDeps> = {}) {
   const log: string[] = [];
   const d: FenceDaemonDeps = { store, now: c.now, chatId: "222", safePoint: () => idle, pidAlive: () => true,
@@ -2379,7 +2481,8 @@ describe("fence predicates (spec §5.2)", () => {
 
 describe("fenceStep: acquisition", () => {
   it.each([["a turn", { turnsInFlight: 1 }], ["an approval", { pendingApprovals: 1 }], ["a self-write", { selfWrite: true }],
-    ["a detached tick", { detachedBusy: true }], ["inline work on the poll loop (codex 6)", { loopBusy: true }]] as const)("waits for %s", async (_w, busy) => {
+    ["a detached tick", { detachedBusy: true }], ["inline work on the poll loop (codex 6)", { loopBusy: true }],
+    ["a tier tap's probe or an /agy clear self-test in flight (rev 3 item 8)", { gatewayBusy: true }]] as const)("waits for %s", async (_w, busy) => {
     const s = RunStore.openInMemory(); const c = clock("2026-12-13T16:00:00.000Z"); req(s, c);
     expect(await fenceStep(deps(s, c, { safePoint: () => ({ ...idle, ...busy }) }).d)).toBe("waiting");
     expect(await fenceStep(deps(s, c).d)).toBe("acquired");
@@ -2405,6 +2508,13 @@ describe("fenceStep: deadline and recovery", () => {
     expect(await fenceStep(d)).toBe("recovery_kicked");
     expect(log).toEqual(["kill 77", "kick"]);
     expect(await fenceStep(d)).toBe("held"); // kicked once
+  });
+  it("a held fence whose lane died is recovered at once, not at the deadline (rev 3, Fable B3 residual)", async () => {
+    const s = RunStore.openInMemory(); const c = clock("2026-12-13T16:00:00.000Z"); req(s, c, 77, 25 * 60_000);
+    await fenceStep(deps(s, c).d); c.add(60_000);
+    const { d, log } = deps(s, c, { pidAlive: () => false });
+    expect(await fenceStep(d)).toBe("recovery_kicked");
+    expect(log).toEqual(["kick"]);
   });
   it("a slow but live recovery that keeps journaling does not page (Fable minor)", async () => {
     const s = RunStore.openInMemory(); const c = clock("2026-12-13T16:00:00.000Z"); req(s, c, 77, 1_000);
@@ -2470,16 +2580,50 @@ describe("fenceBoot (spec §5.2)", () => {
 });
 ```
 
-`tests/upgrade/review-scenarios-fence.test.ts` copies the reviewer's S3 (a request whose lane died is never released),
-S4 (a daemon booting during a claimed recovery must not kick) and S7 (the seam stays closed while restore runs after a
-failed daemon verify) from `scratchpad/planrev-evidence/review-scenarios.test.ts`, adapted to Rev 2's names
-(`acquire_ms`, `claimUpgradeFence`, the extra `FenceDaemonDeps` fields); all three must pass.
+(The reviewers' S3, S4 and S7 run in `tests/upgrade/review-scenarios.test.ts`, Task 13 Step 1b: they also drive the lane, so they land with it.)
 
-`tests/upgrade/admission.test.ts`: as rev 1 (no fence → dispatch; a requested fence → held, queued, unclaimed, one
-`upgrade_held:<run_id>` ack with `UPGRADE_HELD_ACK_TEXT`, a redelivery adds nothing), using the `queued(s)` drain helper.
+```ts
+// tests/upgrade/admission.test.ts
+import { describe, expect, it } from "vitest";
+import { RunStore } from "../../src/run/run-store.js";
+import { admitOrHold, UPGRADE_HELD_ACK_TEXT } from "../../src/upgrade/admission.js";
+import { createQueuedTurnRun } from "../helpers/runs.js";
+
+describe("admitOrHold (spec §5.2 admission before dispatch)", () => {
+  it("no fence: dispatch", () => {
+    const s = RunStore.openInMemory();
+    expect(admitOrHold(s, createQueuedTurnRun(s), new Date().toISOString())).toBe("dispatch");
+  });
+  it("a requested fence: the turn is held, stays queued and unclaimed, and the chat gets one code-owned ack", () => {
+    const s = RunStore.openInMemory(); const now = new Date().toISOString();
+    s.requestUpgradeFence({ run_id: "u1", lane_pid: 1, budget_ms: 1, acquire_ms: 600_000, now });
+    const run_id = createQueuedTurnRun(s);
+    expect(admitOrHold(s, run_id, now)).toBe("held");
+    expect(admitOrHold(s, run_id, now)).toBe("held"); // a redelivery: still one held row, one ack
+    expect(s.getRunState(run_id)).toBe("queued");
+    expect(s.listHeldTurns().map((h) => h.run_id)).toEqual([run_id]);
+    // the ack, through the exported constant (lessons "Hermetic means pinned"); keyed, so a redelivery is one message
+    const acks = queued(s).filter((n) => n.key === `upgrade_held:${run_id}`);
+    expect(acks.map((n) => n.payload.text)).toEqual([UPGRADE_HELD_ACK_TEXT]);
+  });
+});
+
+/** Drain the outbox as tests/run/incident-alert.test.ts:18-22 does. */
+function queued(s: RunStore): Array<{ key: string; payload: Record<string, unknown> }> {
+  const out: Array<{ key: string; payload: Record<string, unknown> }> = [];
+  for (let n = s.claimNextNotification(`t${out.length}`, 30); n; n = s.claimNextNotification(`t${out.length}`, 30)) out.push({ key: n.idempotency_key, payload: n.payload as Record<string, unknown> });
+  return out;
+}
+```
+
 
 - [ ] **Step 2: Failing daemon test** (`tests/telegram/daemon-upgrade-fence.test.ts`, on the `daemon-detached-turn.test.ts`
-  harness: `pinOmpEnv`, `useFakeOmp`, `NO_OMP_PROBE`, `NO_AGY_SELFTEST`, `until`):
+  harness: `pinOmpEnv`, `useFakeOmp`, `NO_OMP_PROBE`, `NO_AGY_SELFTEST`, `until`). The worker is built inside
+  `runTelegramDaemon`, so the seams are prototype spies (rev 3, item 8): `vi.spyOn(CoreWorker.prototype, "submitTurn")`,
+  `vi.spyOn(CoreWorker.prototype, "executeRun")` (scenario 2 replaces it with a fake that awaits a test-held promise),
+  `vi.spyOn(CoreWorker.prototype, "processRatingSignal")` (scenario 3), and
+  `vi.spyOn(RoleResolver.prototype, "refreshCatalog")` (`src/omp/role-resolver.ts:75`) to count catalog reads (scenario 4).
+  `vi.restoreAllMocks()` in `afterEach`, as the harness file already does.
   1. Fence requested before boot (`lane_pid: process.pid`), `fenceTickMs: 20`, `upgradeLaneKick` counts kicks.
      `getUpdates` call 1 returns `update(1, "hello")`. Assert: `listHeldTurns()` has it, the run is `queued`, no
      `loop_started`, the fake omp's spawn count is 0. Release the fence; `until` one `loop_started` for that run;
@@ -2530,14 +2674,16 @@ export { LANE_MUTED_KINDS, fenceAdmitting, fenceBlocksSpawns, muteIfFenced } fro
 export const FENCE_TICK_MS = 1_000; export const RECOVERY_GRACE_MS = 15 * 60_000; export const MUTE_GRACE_MS = 10 * 60_000;
 // (SafePoint, FenceDaemonDeps, FenceStepResult exactly as in this task's Interfaces block)
 
-const safe = (p: SafePoint): boolean => p.turnsInFlight === 0 && p.pendingApprovals === 0 && !p.selfWrite && !p.detachedBusy && !p.loopBusy;
+const safe = (p: SafePoint): boolean => p.turnsInFlight === 0 && p.pendingApprovals === 0 && !p.selfWrite && !p.detachedBusy && !p.loopBusy && !p.gatewayBusy;
 const later = (iso: string, ms: number): string => new Date(Date.parse(iso) + ms).toISOString();
 
 export async function fenceStep(d: FenceDaemonDeps): Promise<FenceStepResult> {
   const row = d.store.getUpgradeFence(); const now = d.now();
   if (row === null || row.state === "released") return afterRelease(d, row, now);
   if (row.state === "requested") return requested(d, row, now);
-  if (row.deadline_at !== null && now >= row.deadline_at && row.recovery_kicked_at === null) return kickRecovery(d, row, now);
+  // rev 3 (Fable B3 residual): a held fence whose lane died is recovered NOW, not at the deadline. The lane job has no
+  // KeepAlive (Task 14's plist), so nothing else would restart it.
+  if (row.recovery_kicked_at === null && (!d.pidAlive(row.lane_pid) || (row.deadline_at !== null && now >= row.deadline_at))) return kickRecovery(d, row, now);
   if (row.state === "recovering" && row.recovery_kicked_at !== null && now >= later(row.recovery_kicked_at, RECOVERY_GRACE_MS) && stalled(d, row, now)) {
     openAlertedIncident(d.store, { kind: "upgrade_restore_failed", subject: `upgrade:${row.run_id}`, detail: { phase: row.phase, reason: "recovery_stalled" }, chat_id: d.chatId });
     return "restore_failed_paged";
@@ -2578,7 +2724,8 @@ async function afterRelease(d: FenceDaemonDeps, row: UpgradeFenceRow | null, now
 async function replayHeld(d: FenceDaemonDeps): Promise<boolean> {
   const held = d.store.listHeldTurns();
   for (const h of held) {
-    if (d.store.getRunState(h.run_id) !== "queued") { d.store.markHeldTurnDispatched(h.run_id, d.now()); continue; }
+    let state: string; try { state = d.store.getRunState(h.run_id); } catch { state = "missing"; } // getRunState throws on a missing run (Fable rev-2)
+    if (state !== "queued") { d.store.markHeldTurnDispatched(h.run_id, d.now()); continue; }       // claimed, terminal or gone: nothing to hand over
     if (d.submitted.has(h.run_id)) continue;
     d.submitted.add(h.run_id);
     await d.dispatch(h.run_id);
@@ -2607,8 +2754,30 @@ export async function fenceBoot(d: FenceDaemonDeps): Promise<void> {
 }
 ```
 
-- [ ] **Step 5: Implement `admission.ts`** (as rev 1, importing `fenceAdmitting` from `./fence-state.js`), plus
-  `UPGRADE_TAP_DEFERRED_TEXT`.
+- [ ] **Step 5: Implement `admission.ts`.**
+
+```ts
+// src/upgrade/admission.ts
+import type { RunStore } from "../run/run-store.js";
+import { fenceAdmitting } from "./fence-state.js";
+
+export const UPGRADE_HELD_ACK_TEXT = "⏳ Updating my tools. I'll answer this as soon as they pass their checks.";
+export const UPGRADE_TAP_DEFERRED_TEXT = "⏳ Updating my tools; tap again once /upgrade shows the fence released.";
+
+/** Spec §5.2: while the fence is requested or held, an accepted turn is recorded and acknowledged, never dispatched (no claim). */
+export function admitOrHold(store: RunStore, run_id: string, now: string): "dispatch" | "held" {
+  const row = store.getUpgradeFence();
+  if (!fenceAdmitting(row)) return "dispatch";
+  store.holdFencedTurn(run_id, row!.run_id, now);
+  const target = store.getRunNotifyTarget(run_id);
+  if (target.kind === "telegram") {
+    store.enqueueNotification({ topic: "reply", target: { kind: "telegram", chat_id: target.chat_id }, intent_type: "progress",
+      idempotency_key: `upgrade_held:${run_id}`, correlation_id: run_id, payload: { text: UPGRADE_HELD_ACK_TEXT } });
+  }
+  return "held";
+}
+```
+
 
 - [ ] **Step 6: Wire the daemon.** In `runTelegramDaemon`, right after the `worker` is built and before
   `worker.bootOmpLogins()` (the five `detachedJob()` declarations move above this):
@@ -2618,14 +2787,14 @@ export async function fenceBoot(d: FenceDaemonDeps): Promise<void> {
   const loop = { busy: 0 };
   const bootFenced = fenceBlocksSpawns(options.store.getUpgradeFence());
   const deferredBoot = async (): Promise<void> => { await worker.modelRoles().refreshCatalog(); await startOmpProbe(options, worker); await worker.checkGatewayAtBoot(); };
-  const fenceDeps = upgradeFenceDeps(options, worker, now, { rolesTick, mailTick, agyTick, growTick, growRequestsTick }, loop, bootFenced ? deferredBoot : async () => undefined);
+  const fenceDeps = upgradeFenceDeps(options, worker, gateway, now, { rolesTick, mailTick, agyTick, growTick, growRequestsTick }, loop, bootFenced ? deferredBoot : async () => undefined);
   await fenceBoot(fenceDeps);
   const fenceTimer = startFenceTimer(fenceDeps, options.fenceTickMs ?? FENCE_TICK_MS); // before any boot await that could spawn
 ```
 and the three boot lines (`:257-259`) become `if (!bootFenced) await deferredBoot(); else console.error("[telegram-daemon] boot inside the upgrade fence: catalog, probe and gateway checks run after release");`.
 
 ```ts
-export function upgradeFenceDeps(options: RunTelegramDaemonOptions, worker: CoreWorker, now: () => string, jobs: Record<string, DetachedJob>,
+export function upgradeFenceDeps(options: RunTelegramDaemonOptions, worker: CoreWorker, gateway: Gateway, now: () => string, jobs: Record<string, DetachedJob>,
   loop: { busy: number }, onReleased: () => Promise<void>): FenceDaemonDeps {
   const chat = options.allowlist.chats[0];
   return {
@@ -2633,7 +2802,7 @@ export function upgradeFenceDeps(options: RunTelegramDaemonOptions, worker: Core
     safePoint: () => ({
       turnsInFlight: worker.plannerSupervisors().filter((s) => s.state() !== "IDLE" && s.state() !== "STOPPED").length,
       pendingApprovals: options.store.listPendingApprovalIds().length, selfWrite: evolutionLaneSnapshot().busy,
-      detachedBusy: Object.values(jobs).some((j) => j.busy()), loopBusy: loop.busy > 0
+      detachedBusy: Object.values(jobs).some((j) => j.busy()), loopBusy: loop.busy > 0, gatewayBusy: gateway.backgroundBusy()
     }),
     pidAlive: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
     killPid: (pid) => { try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ } },
@@ -2674,8 +2843,46 @@ then return (no due schedule, no detached tick). Shutdown: `clearInterval(fenceT
 
 - [ ] **Step 7: Mute.** First line of `incident-alert.ts` `announceOpened`: `if (muteIfFenced(store, input.kind, incident_id)) return; // spec §7.2`.
   First line of `invariant-sweep.ts` `alertViolation`: `if (muteIfFenced(input.store, v.kind, incident_id)) return "silent";`.
-  `tests/run/incident-alert-fence-mute.test.ts`: as rev 1, plus a sweep case (`overdue_schedule` through `runInvariantSweep`
-  queues no page while fenced).
+  The test file:
+
+```ts
+// tests/run/incident-alert-fence-mute.test.ts
+import { describe, expect, it } from "vitest";
+import { RunStore } from "../../src/run/run-store.js";
+import { openAlertedIncident } from "../../src/run/incident-alert.js";
+import { muteIfFenced } from "../../src/upgrade/fence-state.js";
+
+describe("the lane's own window is muted (spec §7.2)", () => {
+  it("omp_gateway_down opened while fenced is recorded, not paged", () => {
+    const s = RunStore.openInMemory(); const now = new Date().toISOString();
+    s.requestUpgradeFence({ run_id: "u1", lane_pid: 1, budget_ms: 1, acquire_ms: 600_000, now });
+    openAlertedIncident(s, { kind: "omp_gateway_down", subject: "omp:gateway", detail: {}, chat_id: "222" });
+    expect(s.listMutedIncidents("u1")).toHaveLength(1);
+    expect(pagesQueued(s)).toBe(0);
+  });
+  it("a kind outside the list pages as usual during the fence (only the lane's own effects are muted)", () => {
+    const s = RunStore.openInMemory(); const now = new Date().toISOString();
+    s.requestUpgradeFence({ run_id: "u1", lane_pid: 1, budget_ms: 1, acquire_ms: 600_000, now });
+    openAlertedIncident(s, { kind: "disk_free_low", subject: "data", detail: {}, chat_id: "222" });
+    expect(pagesQueued(s)).toBe(1);
+  });
+  it("the sweep's own page path is muted too: overdue_schedule opened by runInvariantSweep while fenced queues no page", () => {
+    const s = RunStore.openInMemory(); const now = new Date().toISOString();
+    s.requestUpgradeFence({ run_id: "u1", lane_pid: 1, budget_ms: 1, acquire_ms: 600_000, now });
+    const inc = s.openIncident({ kind: "overdue_schedule", subject: "sched_1", detail: {}, now });
+    expect(muteIfFenced(s, "overdue_schedule", inc.incident_id)).toBe(true); // alertViolation's first line (Task 9 Step 7)
+    expect(pagesQueued(s)).toBe(0);
+  });
+});
+
+/** Page messages queued: incident pages carry the `incident_opened:` key prefix (incident-alert.ts:49). */
+function pagesQueued(s: RunStore): number {
+  let n = 0;
+  for (let r = s.claimNextNotification("t", 30); r; r = s.claimNextNotification("t", 30)) if (r.idempotency_key.startsWith("incident_opened:")) n += 1;
+  return n;
+}
+```
+
 
 - [ ] **Step 7b: Incident kinds and topic.** All six route `page` (spec §3.6 and §5.3 say "pages"; §7.3 calls the same
   five "cards" in ADR 0031's general sense — see "Spec conflicts" item 6), each with plain words and an action:
@@ -2686,20 +2893,20 @@ then return (no due schedule, no detached tick). Shutdown: `clearInterval(fenceT
   upgrade_lane_failing: page("My weekly tool update failed to run twice in a row.", "check `/upgrade status`"),
   upgrade_candidate_red: page("A new version of one of my tools failed its checks two weeks running; I stay on the old one.", "check `/upgrade status`"),
   upgrade_inconclusive: page("A new version of one of my tools couldn't be checked for three weeks; I stay on the old one.", "check `/upgrade status`"),
-  agy_held: page("agy updated itself to a version I already rolled back once; its Gemini legs stay off until a newer one passes.", "`/agy` shows the latch")
+  agy_held: page("agy came back as a version that failed its checks; I put the good one back, and its Gemini legs stay off until a newer one passes.", "`/agy` shows the latch")
 ```
   and in `topics.ts` add `upgrade_log: "log"` to `TOPIC_ROUTE`. `tests/run/incident-route.test.ts` gains: each of the six
   is routed `page` and has an `act`.
 
 - [ ] **Step 8: Run** `npx vitest run tests/upgrade tests/telegram tests/run` → PASS; then `npm test` (the daemon loop changed).
-- [ ] **Step 9: Commit.** `git add src/upgrade/fence-state.ts src/upgrade/fence.ts src/upgrade/admission.ts src/upgrade/journal.ts src/upgrade/launchd.ts tests/upgrade/review-scenarios-fence.test.ts src/telegram/telegram-daemon.ts src/telegram/telegram-poll-runner.ts src/run/incident-alert.ts src/run/invariant-sweep.ts src/run/incident-route.ts src/notifications/topics.ts tests/run/incident-route.test.ts tests/upgrade/fence.test.ts tests/upgrade/admission.test.ts tests/telegram/daemon-upgrade-fence.test.ts tests/run/incident-alert-fence-mute.test.ts && git commit -m "feat(upgrade): the daemon's fence — admission, acquisition, replay, deadline recovery, muting"`
+- [ ] **Step 9: Commit.** `git add src/upgrade/fence-state.ts src/upgrade/fence.ts src/upgrade/admission.ts src/upgrade/journal.ts src/upgrade/launchd.ts src/telegram/telegram-daemon.ts src/telegram/telegram-poll-runner.ts src/run/incident-alert.ts src/run/invariant-sweep.ts src/run/incident-route.ts src/notifications/topics.ts tests/run/incident-route.test.ts tests/upgrade/fence.test.ts tests/upgrade/admission.test.ts tests/telegram/daemon-upgrade-fence.test.ts tests/run/incident-alert-fence-mute.test.ts && git commit -m "feat(upgrade): the daemon's fence — admission, acquisition, replay, deadline recovery, muting"`
 
 ### Task 10: Journal and recovery policy
 
 **Files:**
 - Modify: `src/upgrade/journal.ts` (Task 9 created it with the two readers; this task adds the writer and `openRuns`)
 - Create: `src/upgrade/recovery.ts`
-- Test: `tests/upgrade/journal.test.ts`, `tests/upgrade/recovery.test.ts`, `tests/upgrade/review-scenarios-recovery.test.ts`
+- Test: `tests/upgrade/journal.test.ts`, `tests/upgrade/recovery.test.ts`
 
 **Interfaces:**
 - Consumes: `appendUpgradeEvent`, `listUpgradeEvents`, `releaseUpgradeFence`, `claimUpgradeFence`, `getUpgradeFence` (Task 2).
@@ -2797,10 +3004,7 @@ describe("recover", () => {
 });
 ```
 
-`tests/upgrade/review-scenarios-recovery.test.ts` keeps the reviewer's S1 and S2 as regressions, rewritten for Rev 2's ids:
-S1 — codex's txn `u1:codex` reaches `released`, then omp's txn `u1:omp` has `fenced`, `mutating`, `installed` under a held
-fence: `recover` restores exactly `["omp"]`. S2 — omp's txn has `fenced`, `mutating` only (the backup threw after the
-bootout): `recover` restores `["omp"]` and never releases first. `tests/upgrade/journal.test.ts`: `writePhase` round-trips
+(The reviewers' S1 and S2 run in `tests/upgrade/review-scenarios.test.ts`, Task 13 Step 1b.) `tests/upgrade/journal.test.ts`: `writePhase` round-trips
 (order, `observed`, `rollback` intact); `openRuns` returns one entry per open txn; `rollbackOf` reads the `mutating` row and
 returns null when there is none.
 
@@ -2873,7 +3077,7 @@ function releaseEmptyFence(d: RecoveryDeps, out: RecoveryResult): void {
 `restored` next time and only releases.)
 
 - [ ] **Step 4: Run** `npx vitest run tests/upgrade` → PASS.
-- [ ] **Step 5: Commit.** `git add src/upgrade/journal.ts src/upgrade/recovery.ts tests/upgrade/journal.test.ts tests/upgrade/recovery.test.ts tests/upgrade/review-scenarios-recovery.test.ts && git commit -m "feat(upgrade): phase journal with intent rows and restore-only recovery"`
+- [ ] **Step 5: Commit.** `git add src/upgrade/journal.ts src/upgrade/recovery.ts tests/upgrade/journal.test.ts tests/upgrade/recovery.test.ts && git commit -m "feat(upgrade): phase journal with intent rows and restore-only recovery"`
 
 ### Task 11: launchd driver, restart verification, promote and restore
 
@@ -3125,12 +3329,118 @@ describe("restore (spec §5.3)", () => {
 (The last case also proves the identity check after a plain install; a companion case with a fake whose identity returns
 `"d".repeat(64)` after that install asserts `ok: true` and the row swapped to `1.5.27` with `previous_*` null.)
 
-`tests/upgrade/launchd.test.ts`, `tests/upgrade/verify.test.ts`, `tests/upgrade/vault-store.test.ts`: as rev 1 (the
-`launchctl print` pid parse and the exact argv; `verifyConsumer` fails on an unchanged pid, a different `lsof` txt sha256,
-another listener pid, a different gateway `/healthz` version; `verifyDaemon` needs a new pid's boot row after the kick, a
-heartbeat after the boot and `houge omp probe` exit 0; the store backup's modes and sha256, and a restore that refuses a
-changed backup), plus `healthVersion` cases (gateway: `checkGateway(...).version`; vault: `/v1/healthz` ok, then the
-executable's `--version`; either unreachable → null).
+```ts
+// tests/upgrade/launchd.test.ts
+import { describe, expect, it } from "vitest";
+import type { Exec } from "../../src/upgrade/exec.js";
+import { launchdDriver, parseLaunchctlPid } from "../../src/upgrade/launchd.js";
+
+describe("launchd driver (the exact argv the runbook uses, deploy/launchd/README.md)", () => {
+  it("parses the pid line of `launchctl print`, and null when the job runs nothing", () => {
+    expect(parseLaunchctlPid("\tstate = running\n\tpid = 39754\n")).toBe(39754);
+    expect(parseLaunchctlPid("\tstate = not running\n")).toBeNull();
+  });
+  it("issues bootout, bootstrap and kickstart [-k] with the gui/<uid> domain", async () => {
+    const calls: string[][] = []; const exec: Exec = async (_f, a) => { calls.push([...a]); return { code: 0, stdout: "", stderr: "", timedOut: false }; };
+    const l = launchdDriver(exec, 501, "/LA");
+    await l.bootout("com.houge.omp-vault"); await l.bootstrap("com.houge.omp-vault"); await l.kickstart("com.houge.daemon", true); await l.kickstart("com.houge.upgrade", false);
+    expect(calls).toEqual([["bootout", "gui/501/com.houge.omp-vault"], ["bootstrap", "gui/501", "/LA/com.houge.omp-vault.plist"],
+      ["kickstart", "-k", "gui/501/com.houge.daemon"], ["kickstart", "gui/501/com.houge.upgrade"]]);
+  });
+  it("a non-zero launchctl exit throws (a failed restart must never read as done)", async () => {
+    const l = launchdDriver(async () => ({ code: 5, stdout: "", stderr: "", timedOut: false }), 501, "/LA");
+    await expect(l.bootstrap("com.houge.omp-vault")).rejects.toThrow(/exited 5/);
+  });
+});
+```
+
+```ts
+// tests/upgrade/vault-store.test.ts
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { backupVaultStore, restoreVaultStore } from "../../src/upgrade/vault-store.js";
+
+const store = () => { const p = mkdtempSync(join(tmpdir(), "houge-vault-")); mkdirSync(join(p, "agent"));
+  for (const f of ["agent.db", "agent.db-wal", "agent.db-shm"]) writeFileSync(join(p, "agent", f), `old-${f}`, { mode: 0o600 }); return p; };
+describe("vault store backup (deploy/launchd/README.md google-drop procedure: stopped vault, cp -p agent.db*)", () => {
+  it("copies the three files into a 0700 dir and returns agent.db's sha256", async () => {
+    const p = store(); const to = join(mkdtempSync(join(tmpdir(), "houge-bk-")), "vault-backup");
+    const b = await backupVaultStore(p, to);
+    expect(b.sha256).toBe(createHash("sha256").update("old-agent.db").digest("hex"));
+    expect(statSync(to).mode & 0o777).toBe(0o700);
+    for (const f of ["agent.db", "agent.db-wal", "agent.db-shm"]) expect(statSync(join(to, f)).mode & 0o777).toBe(0o600);
+  });
+  it("restore removes the newer -wal/-shm first, copies the backup back, and refuses a backup whose sha256 changed", async () => {
+    const p = store(); const to = join(mkdtempSync(join(tmpdir(), "houge-bk-")), "vault-backup"); const b = await backupVaultStore(p, to);
+    writeFileSync(join(p, "agent", "agent.db"), "candidate-wrote-this"); writeFileSync(join(p, "agent", "agent.db-wal"), "newer-wal");
+    await restoreVaultStore(p, b);
+    expect(readFileSync(join(p, "agent", "agent.db"), "utf8")).toBe("old-agent.db");
+    expect(readFileSync(join(p, "agent", "agent.db-wal"), "utf8")).toBe("old-agent.db-wal");
+    writeFileSync(join(to, "agent.db"), "tampered");
+    await expect(restoreVaultStore(p, b)).rejects.toThrow(/sha256/);
+  });
+  it("a backup without a -wal/-shm restores without one (an absent sidecar is not created)", async () => {
+    const p = store(); for (const f of ["agent.db-wal", "agent.db-shm"]) rmSync(join(p, "agent", f));
+    const to = join(mkdtempSync(join(tmpdir(), "houge-bk-")), "vault-backup"); const b = await backupVaultStore(p, to);
+    writeFileSync(join(p, "agent", "agent.db-wal"), "newer-wal");
+    await restoreVaultStore(p, b);
+    expect(existsSync(join(p, "agent", "agent.db-wal"))).toBe(false);
+  });
+});
+```
+
+`tests/upgrade/verify.test.ts` (fakes for `LaunchdDriver`, `exec` keyed by argv, `fetch` keyed by URL, and the store's boot
+and heartbeat rows written with `recordDaemonBoot`/`recordPollHeartbeat`):
+
+```ts
+// tests/upgrade/verify.test.ts (the cases; each builds `d: VerifyDeps` with fakes(...) below)
+import { describe, expect, it } from "vitest";
+import { RunStore } from "../../src/run/run-store.js";
+import type { Exec } from "../../src/upgrade/exec.js";
+import { verifyConsumer, verifyDaemon, type VerifyDeps } from "../../src/upgrade/verify.js";
+
+function fakes(o: { pids: Array<number | null>; exe?: string; exeSha?: string; owner?: number; gwVersion?: string; probeExit?: number; store?: RunStore }): VerifyDeps {
+  let i = 0;
+  const exec: Exec = async (f, a) => {
+    if (f === "/usr/sbin/lsof" && a.includes("txt")) return { code: 0, stdout: `p1\nn${o.exe ?? "/x/omp"}\n`, stderr: "", timedOut: false };
+    if (f === "/usr/sbin/lsof") return { code: 0, stdout: `p${o.owner ?? 0}\n`, stderr: "", timedOut: false };
+    if (a[1] === "omp" && a[2] === "probe") return { code: o.probeExit ?? 0, stdout: "", stderr: "", timedOut: false };
+    return { code: 0, stdout: "omp/19.4.9\n", stderr: "", timedOut: false };
+  };
+  const fetch = (async (url: string) => new Response(JSON.stringify(String(url).endsWith("/healthz") && !String(url).includes("/v1/") ? { ok: true, version: o.gwVersion ?? "19.4.9" }
+    : String(url).endsWith("/v1/models") ? { data: [{ owned_by: "anthropic" }, { owned_by: "openai-codex" }, { owned_by: "kimi-code" }] } : { ok: true }))) as unknown as typeof fetch;
+  return { launchd: { bootout: async () => undefined, bootstrap: async () => undefined, kickstart: async () => undefined, pidOf: async () => o.pids[Math.min(i++, o.pids.length - 1)] ?? null },
+    exec, fetch, store: o.store ?? RunStore.openInMemory(), projectRoot: "/repo", ports: { vault: 18765, gateway: 18766 },
+    urls: { vault: "http://v", gateway: "http://g" }, gatewayToken: () => "t", sleep: async () => undefined, probeEnv: {} };
+}
+const want = { version: "19.4.9", sha256: "x", size: 0 };
+describe("verifyConsumer (spec §5.1: pid, executable hash and version, port owner, health)", () => {
+  it("an unchanged pid is no restart", async () => {
+    expect((await verifyConsumer("com.houge.omp-gateway", want, 7, fakes({ pids: [7] }))).problems).toContain("no new pid");
+  });
+  it("another listener on the port, another executable or another /healthz version is a failure", async () => {
+    const r = await verifyConsumer("com.houge.omp-gateway", want, 7, fakes({ pids: [8], owner: 9, gwVersion: "19.4.8" }));
+    expect(r.ok).toBe(false);
+    expect(r.problems).toEqual(expect.arrayContaining(["port not owned by the new pid", "version 19.4.8 is not 19.4.9", "executable sha256 differs"]));
+  });
+});
+describe("verifyDaemon (spec §5.1: boot row, heartbeat after it, `houge omp probe`)", () => {
+  it("fails without a boot row from the new pid, and on a probe exit other than 0", async () => {
+    const s = RunStore.openInMemory();
+    expect((await verifyDaemon("2026-12-13T16:00:00.000Z", 1, fakes({ pids: [2], store: s }))).ok).toBe(false);
+    s.recordDaemonBoot({ boot_id: "b", started_at: "2026-12-13T16:00:05.000Z", pid: 2, reason: "kickstart", reload_sha: null, reload_subject: null, reload_branch: null, reload_merged_at: null } as never);
+    s.recordPollHeartbeat({ now: "2026-12-13T16:00:09.000Z", ok: true });
+    expect((await verifyDaemon("2026-12-13T16:00:00.000Z", 1, fakes({ pids: [2], store: s, probeExit: 3 }))).problems).toEqual(["omp probe exit 3"]);
+    expect((await verifyDaemon("2026-12-13T16:00:00.000Z", 1, fakes({ pids: [2], store: s }))).ok).toBe(true);
+  });
+});
+```
+(The sha256 case passes because the fake `lsof` names `/x/omp`, which does not exist: `sha256File` rejects, the sha is
+null, and null is not `want.sha256`. A matching-hash case writes a temp file and points `exe` at it. `recordDaemonBoot`'s
+input carries more code fields than the cast lists; the implementer fills them from `DaemonBootInput`.)
 
 - [ ] **Step 3: Run, expect FAIL.**
 
@@ -3217,7 +3527,35 @@ export async function verifyDaemon(kickedAt: string, before: number | null, d: V
 `liveProviderCalls(d)`: for each of `GATEWAY_PROVIDERS` (`omp-gateway.ts:11`), one one-shot of `d.ompBin` with
 `ompOneShotArgs(cfg, m, [], writeOneShotConfigFile(resolveDaemonTmpDir()))` on the first leg of
 `resolveOmpConfig(process.env).ticks` with that provider, the prompt on stdin, env `ompChildEnv(cfg, ompRoot())`; each must
-exit 0; a provider with no ticks leg, or a non-zero exit, is a problem `provider:<name>`. `vault-store.ts` as rev 1.
+exit 0 **within 120 s per call** (`timeoutMs: 120_000`, the one-shot default `HOUGE_OMP_ONESHOT_TIMEOUT_MS`; a timeout is a
+problem `provider:<name>:timeout`, so three calls bound `providers` at 6 min, which `OMP_FENCE_FLOOR_MS` counts); a provider
+with no ticks leg, or a non-zero exit, is a problem `provider:<name>`.
+
+```ts
+// src/upgrade/vault-store.ts — deploy/launchd/README.md's procedure: the vault is booted out first (the caller's step), then cp -p agent.db*
+import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { sha256File } from "./versions.js";
+
+const FILES = ["agent.db", "agent.db-wal", "agent.db-shm"] as const;
+
+/** Copies the stopped vault's store (modes kept, 0700 dir); the returned identity is journaled with the backup (Task 11). */
+export async function backupVaultStore(profileDir: string, to: string): Promise<{ dir: string; sha256: string }> {
+  mkdirSync(to, { recursive: true, mode: 0o700 }); chmodSync(to, 0o700);
+  const src = join(profileDir, "agent");
+  if (!existsSync(join(src, "agent.db"))) throw new Error("vault store has no agent.db");
+  for (const f of FILES) { if (!existsSync(join(src, f))) continue; copyFileSync(join(src, f), join(to, f)); chmodSync(join(to, f), 0o600); }
+  return { dir: to, sha256: await sha256File(join(to, "agent.db")) };
+}
+
+/** Restore (vault already booted out): the newer -wal/-shm go first, then the backup's files come back; a changed backup is refused. */
+export async function restoreVaultStore(profileDir: string, backup: { dir: string; sha256: string }): Promise<void> {
+  if ((await sha256File(join(backup.dir, "agent.db"))) !== backup.sha256) throw new Error("vault backup sha256 differs from its journaled identity");
+  const dst = join(profileDir, "agent");
+  for (const f of ["agent.db-wal", "agent.db-shm"]) rmSync(join(dst, f), { force: true });
+  for (const f of FILES) { if (!existsSync(join(backup.dir, f))) continue; copyFileSync(join(backup.dir, f), join(dst, f)); chmodSync(join(dst, f), 0o600); }
+}
+```
 
 - [ ] **Step 5: Implement `promote.ts`.**
 
@@ -3373,14 +3711,14 @@ export type RestoreResult = { ok: boolean; reason: string };
 
 /** Spec §5.3: runs whatever /kill or /disarm say (a begun restore is the safety path); only the daemon kickstart is skipped when killed or parked. */
 export async function restore(tool: ToolName, run: readonly PhaseEntry[], reason: string, d: PromoteDeps, target: Rollback | null = rollbackOf(run)): Promise<RestoreResult> {
-  // the candidate this restore undid rides on the row, so heldVersion (§4.3 no restore loop) can find it
+  // the candidate this restore undid rides on the row (evidence for /upgrade status; the hold itself reads tool_check rows)
   const undone = run.find((p) => p.phase === "installed")?.candidate ?? run.find((p) => p.phase === "mutating")?.candidate ?? null;
   const mark = (phase: PhaseName) => writePhase(d.store, { run_id: d.run_id, tool, phase, old: null, candidate: undone, reason, at: d.now(), ...(target ? { rollback: target } : {}) });
   if (target === null || !(await d.ops.verifyArtifact({ path: target.artifact, sha256: target.sha256 }, tool, d.arch))) { mark("restore_failed"); return failed(tool, "no_verified_artifact", d); }
   d.store.setUpgradeFencePhase(d.run_id, "restoring");
   mark("intent:restore"); // journal progress at the start: the daemon's stalled() sees a live restore (Fable minor)
   try {
-    if (tool === "omp") await restoreOmp(target, run, d);
+    if (tool === "omp") await restoreOmp(target, run, d, mark);
     else { await d.tools[tool].install(target.artifact); if ((await d.tools[tool].identity()).sha256 !== target.sha256) throw new Error("identity"); }
   } catch (e) { mark("restore_failed"); return failed(tool, errorCode(e), d); }
   swapRow(d.store, tool, target, d.now());
@@ -3399,21 +3737,27 @@ function failed(tool: ToolName, code: string, d: PromoteDeps): RestoreResult {
   return { ok: false, reason: code };
 }
 
-async function restoreOmp(target: Rollback, run: readonly PhaseEntry[], d: PromoteDeps): Promise<void> {
+/** `mark` journals progress between steps: a healthy restore of up to ~16 min keeps `stalled()` (Task 9) from paging (rev 3, item 8). */
+async function restoreOmp(target: Rollback, run: readonly PhaseEntry[], d: PromoteDeps, mark: (p: PhaseName) => void): Promise<void> {
   const want: Identity = { version: target.version, sha256: target.sha256, size: 0 };
   const before = { vault: await d.launchd.pidOf(LABELS.vault), gateway: await d.launchd.pidOf(LABELS.gateway), daemon: await d.launchd.pidOf(LABELS.daemon) };
   await d.launchd.bootout(LABELS.vault).catch(() => undefined); // idempotent: a vault already out is fine
+  // codex rev-2 warning: the store is restored iff the candidate vault may have started (the intent row precedes the
+  // bootstrap and carries the backup); a crash between bootout and backup never started it, so no backup is demanded.
+  // A changed auth schema (omp_vault_schema's note) matters only once the candidate vault ran, which this condition covers.
   const vaultMayHaveRun = run.some((p) => p.phase === `intent:restart:${LABELS.vault}`);
   const backup = [...run].reverse().find((p) => p.store_backup)?.store_backup ?? null;
-  if (vaultMayHaveRun || storeRestoreMandatory(d.store, run)) {
+  if (vaultMayHaveRun) {
     if (backup === null) throw new Error("no_store_backup");
     await d.ops.restoreVaultStore(d.vaultProfileDir, backup);
   }
+  d.store.setUpgradeFencePhase(d.run_id, "restoring:install"); mark("intent:restore:install"); // journal progress (stalled(), item 8)
   await d.tools.omp.install(target.artifact);
   if ((await d.tools.omp.identity()).sha256 !== target.sha256) throw new Error("identity");
-  await d.launchd.bootstrap(LABELS.vault); await mustVerify(LABELS.vault, want, before.vault, d);
-  await d.launchd.kickstart(LABELS.gateway, true); await mustVerify(LABELS.gateway, want, before.gateway, d);
+  mark(`intent:restore:${LABELS.vault}`); await d.launchd.bootstrap(LABELS.vault); await mustVerify(LABELS.vault, want, before.vault, d);
+  mark(`intent:restore:${LABELS.gateway}`); await d.launchd.kickstart(LABELS.gateway, true); await mustVerify(LABELS.gateway, want, before.gateway, d);
   const st = d.stop(); if (st.killed || st.parked) return; // AGENTS.md Tier C: never kickstart a killed or parked daemon
+  mark(`intent:restore:${LABELS.daemon}`);
   d.store.setUpgradeFencePhase(d.run_id, `restarting:${LABELS.daemon}`); const kickedAt = d.now();
   await d.launchd.kickstart(LABELS.daemon, true);
   if (!(await d.ops.verifyDaemon(kickedAt, before.daemon, d)).ok) throw new Error("verify:daemon");
@@ -3423,11 +3767,6 @@ const mustVerify = async (label: string, want: Identity, before: number | null, 
   const c = await d.ops.verifyConsumer(label, want, before, d); if (!c.ok) throw new Error(`verify:${label}`);
 };
 
-/** The candidate's omp_vault_schema row (correlated by the lane run id, the txn id's prefix) said the store schema changed or was unreadable. */
-function storeRestoreMandatory(store: RunStore, run: readonly PhaseEntry[]): boolean {
-  const lane = (run[0]?.run_id ?? "").split(":")[0] ?? "";
-  return store.listUpgradeEvents("tool_check", lane).some((e) => e.payload.check === "omp_vault_schema" && e.payload.store_restore_mandatory === true);
-}
 ```
 
 `promote.ts` imports `restore` and `restore.ts` imports only the `PromoteDeps` *type* from `promote.ts`, so the cycle is
@@ -3542,7 +3881,8 @@ export async function watchTick(d: WatchDeps): Promise<WatchOutcome[]> {
     .filter((r) => !pendingWatchRestores(d.store).includes(r.tool));
   const out = due.map((r) => judge(d.store, r));
   for (const o of out) {
-    d.store.appendUpgradeEvent("tool_check", `watch:${o.tool}`, { tool: o.tool, check: "watch", verdict: o.verdict === "pass" ? "pass" : "fail", kind: "watch", why: o.why });
+    const v = d.store.getToolVersion(o.tool)!; // the version watched: a failed watch holds it (rev 3 ruling)
+    d.store.appendUpgradeEvent("tool_check", `watch:${o.tool}`, { tool: o.tool, version: v.version, sha256: v.sha256, check: "watch", verdict: o.verdict === "pass" ? "pass" : "fail", kind: "watch", why: o.why });
     if (o.verdict === "pass") releasePrevious(d, o.tool);
   }
   if (out.some((o) => o.verdict === "restore") || (d.driftDue && (await driftFound(d)))) await d.kickLane();
@@ -3566,7 +3906,7 @@ tool (identity reads only: `--version` and a hash) and returns true on any `drif
 
 **Files:**
 - Create: `src/upgrade/lane.ts`, `src/upgrade/lane-steps.ts`, `src/upgrade/stop.ts`, `src/upgrade/cards.ts`
-- Modify: `src/run/run-store.ts` (`listChangeLog(topic)`, a read for tests and `/upgrade status`), `src/llm/providers/agy-guard.ts` (`AGY_KINDS` += `"agy_held"`), `src/cli.ts` (`upgrade` subcommand beside `omp` at `cli.ts:321`), `src/config/disarm-posture.ts`
+- Modify: `src/run/run-store.ts` (`listChangeLogByTopic(topic)`, a read for tests and `/upgrade status`), `src/llm/providers/agy-guard.ts` (`AGY_KINDS` += `"agy_held"`), `src/cli.ts` (`upgrade` subcommand beside `omp` at `cli.ts:321`), `src/config/disarm-posture.ts`
   (`HOUGE_UPGRADE_ENABLED` joins `DISARM_FLAGS`, `:32`), `docs/reference/configuration.md` (`HOUGE_UPGRADE_ENABLED` row)
 - Test: `tests/upgrade/lane.test.ts`, `tests/upgrade/stop.test.ts`, `tests/upgrade/cards.test.ts`, `tests/upgrade/cli.test.ts` (there is no `tests/cli/`)
 
@@ -3580,15 +3920,17 @@ tool (identity reads only: `--version` and a hash) and returns true on any `drif
   export function resolveUpgradeEnabled(env?: NodeJS.ProcessEnv): boolean; // default on; only 0/false/no/off disable it
   export const stopped: (s: StopState) => boolean;                          // killed || parked || disarmed
   // cards.ts
-  export function changesLine(e: { tool: ToolName; from: string | null; to: string; verdict: "promoted" | "restored" | "red" | "inconclusive" | "drift_restored"; checks: string[]; schemaChanged?: boolean }): string;
-  export function recordOutcome(store: RunStore, chatId: string | null, o: ToolOutcome, now: string): void; // /changes line + streak cards
+  export function changesLine(e: { tool: ToolName; from: string | null; to: string; verdict: ChangeVerdict; checks: string[]; schemaChanged?: boolean }): string;
+  export function recordOutcome(store: RunStore, chatId: string | null, run_id: string, o: ToolOutcome, now: string): void; // /changes line + streak cards
   // lane.ts
   export interface LaneDeps { store: RunStore; env: NodeJS.ProcessEnv; exec: Exec; fetch: typeof fetch; now: () => string; projectRoot: string;
     root: string; pid: number; chatId: string | null; tools: Record<ToolName, ToolSpec>; checks: Omit<CheckDeps, "run_id" | "kind" | "plan" | "budgetMs">;
     promoteDeps: (run_id: string) => PromoteDeps; openRig: (c: Candidate) => Promise<Rig>; acquireBudgetMs: number; mode: "weekly" | "measure";
     /** The real functions in production (src/upgrade/cli.ts); fakes in tests. */
     runChecks: typeof runChecks; promote: typeof promote; restore: typeof restore;
-    keepArtifact: typeof keepArtifact; fetchOmpRelease: typeof fetchOmpRelease /* used by Task 15's adopt */ }
+    keepArtifact: typeof keepArtifact; fetchOmpRelease: typeof fetchOmpRelease /* used by Task 15's adopt */;
+    /** Acquisition poll interval; 1 s in production, short in tests. */
+    pollMs?: number }
   export type ToolOutcome = { tool: ToolName; result: "same" | "promoted" | "red" | "inconclusive" | "restored" | "restore_failed" | "skipped"; detail: string; laneFault?: boolean };
   export function fencedRestore(tool: ToolName, run_id: string, d: LaneDeps, reason: string): Promise<ToolOutcome>;
   export function recordLaneHealth(store: RunStore, run_id: string, laneFault: boolean, chatId: string | null, now: string): void;
@@ -3660,12 +4002,13 @@ describe("runLane", () => {
     expect(i("checks agy 1.5.28")).toBeLessThan(i("restore agy"));
     expect(i("restore agy")).toBeLessThan(i("fence released"));
   });
-  it("agy no restore loop: a version restored once that comes back is left installed, latched, and agy_held opened", async () => {
+  it("agy hold (ruling): a version that FAILED and comes back by drift is restored again, never re-checked, agy_held opened", async () => {
     const s = RunStore.openInMemory();
     await runLane(laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "fail", inPlaceOnly: true } }).d);
-    const f2 = laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "fail", inPlaceOnly: true, drifted: "1.5.28" } });
+    const f2 = laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "pass", inPlaceOnly: true, drifted: "1.5.28" } });
     await runLane(f2.d);
-    expect(f2.log).not.toContain("restore agy");
+    expect(f2.log).not.toContain("checks agy 1.5.28");
+    expect(f2.log.indexOf("restore agy")).toBeLessThan(f2.log.lastIndexOf("fence released"));
     expect(s.listOpenIncidents().map((i) => i.kind)).toContain("agy_held");
   });
   it("drift: the installed binary is checked at once under the fence; red → the kept artifact is restored", async () => {
@@ -3749,7 +4092,8 @@ function wrapFence(store: RunStore, log: string[], o: LaneFakeOpts, now: () => s
 }
 
 export function laneFakes(store: RunStore, tools: Partial<Record<ToolName, FakeTool>>, o: LaneFakeOpts = {}) {
-  const log: string[] = []; const dir = mkdtempSync(join(tmpdir(), "houge-lane-")); const now = () => new Date().toISOString();
+  // a pinned clock (Fable rev-2: the "same version" test compared two live clock reads); far past every fixture date
+  const log: string[] = []; const dir = mkdtempSync(join(tmpdir(), "houge-lane-")); const now = () => "2026-12-13T16:00:00.000Z";
   const env: NodeJS.ProcessEnv = { HOUGE_TOMBSTONE_PATH: join(dir, "houge.kill"), HOUGE_PARK_MARKER_PATH: join(dir, "houge.parked"), HOUGE_DISARM_PATH: join(dir, "houge.disarm"), HOUGE_OMP_ROOT: join(dir, "omp") };
   if (o.stop) writeFileSync(o.stop === "killed" ? env.HOUGE_TOMBSTONE_PATH! : o.stop === "parked" ? env.HOUGE_PARK_MARKER_PATH! : env.HOUGE_DISARM_PATH!, JSON.stringify({ at: now(), by: "test" }));
   if (!o.empty) seed(store, tools, now());
@@ -3758,14 +4102,16 @@ export function laneFakes(store: RunStore, tools: Partial<Record<ToolName, FakeT
   wrapFence(store, log, o, now);
   const fakeTool = (t: ToolName): FakeTool => tools[t] ?? { version: store.getToolVersion(t)?.version ?? "1.0.0", latest: store.getToolVersion(t)?.version ?? "1.0.0", verdict: "pass" };
   const d = {
-    store, env, now, pid: process.pid, chatId: "222", root: dir, projectRoot: "/repo", acquireBudgetMs: 50, mode: "weekly" as const,
+    store, env, now, pid: process.pid, chatId: "222", root: dir, projectRoot: "/repo", acquireBudgetMs: 50, pollMs: 5, mode: "weekly" as const,
     exec: async (f: string) => ({ code: f === "/usr/bin/pgrep" && o.claudeRunning ? 0 : 1, stdout: "", stderr: "", timedOut: false }),
     fetch: (async () => new Response(JSON.stringify({ version: o.runningOmp ?? tools.omp?.version ?? "1.0.0" }))) as typeof fetch,
     tools: Object.fromEntries(TOOL_NAMES.map((t) => [t, spec(t, fakeTool(t), log)])) as Record<ToolName, ToolSpec>,
     checks: { store, repoRoot: "/repo", exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false }), scratch: dir, now },
     openRig: async () => ({ plannerProfile: "p", gatewayProfile: "g", url: "u", dbCopy: "c", dir, spawnLog: join(dir, "rig.jsonl"), env: {}, close: async () => undefined }),
-    runChecks: async (t: ToolName, c: Candidate): Promise<CheckResult> => {
+    runChecks: async (t: ToolName, c: Candidate, cd: { run_id: string; kind: string }): Promise<CheckResult> => {
       log.push(`checks ${t} ${c.version}`); const f = fakeTool(t);
+      // the real runOne writes one tool_check row per check; heldVersion reads them (rev 3)
+      store.appendUpgradeEvent("tool_check", cd.run_id, { tool: t, version: c.version, sha256: c.sha256, check: "fake", verdict: f.verdict, kind: cd.kind });
       const run = { name: "codex_writer" as const, verdict: f.verdict, exit: 0, ms: f.checkMs ?? 1, laneFault: f.laneFault ?? false, evidence_id: null, binding: [] };
       return { verdict: f.verdict, runs: [run], attempts: [run], laneFault: f.laneFault ?? false };
     },
@@ -3789,11 +4135,11 @@ export function laneFakes(store: RunStore, tools: Partial<Record<ToolName, FakeT
     fetchOmpRelease: async (tag: string) => { log.push(`fetch omp ${tag}`); return { version: tag, file: join(dir, "omp-running"), sha256: sha(tag) }; }
   } satisfies LaneDeps;
   const scratch = join(dir, "upgrade-scratch");
-  return { d, log, changes: () => store.listChangeLog("upgrade_log").map((r) => r.text),
+  return { d, log, changes: () => store.listChangeLogByTopic("upgrade_log").map((r) => r.text),
     scratchExists: (t: ToolName) => existsSync(scratch) && readdirSync(scratch).some((run) => existsSync(join(scratch, run, t))) };
 }
 ```
-`changes()` uses a small store read added in this task, `listChangeLog(topic: string): Array<{ text: string; created_at: string }>`
+`changes()` uses a small store read added in this task, `listChangeLogByTopic(topic: string): Array<{ text: string; created_at: string }>` (not `listChangeLog`: that name exists, `run-store.ts:7648` `listChangeLog(sinceIso, limit)`, TS2554 in Fable's compile)
 (`SELECT text, created_at FROM change_log WHERE topic = ? ORDER BY created_at, change_id`; add it to `run-store.ts` with a
 one-line test in `tests/run/upgrade-lane-store.test.ts`). `scratchExists` checks the lane's scratch dir for that tool
 after the run. In `lane.test.ts` the
@@ -3843,6 +4189,170 @@ describe("/changes lines (spec §7.1: version pair, checks, verdict; code-owned,
 });
 ```
 
+- [ ] **Step 1b: The reviewers' scenarios as an in-repo regression file** (rev 3, item 9).
+
+```ts
+// tests/upgrade/review-scenarios.test.ts — the reviewers' scenarios (Fable rev 1 S1–S7, rev 2 N1, codex 2), kept as regressions.
+// Adopted verbatim from the rev-2 review run; N1 was red there and passes under the rev-3 hold rule (a failed watch holds the version).
+import { mkdirSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { RunStore } from "../../src/run/run-store.js";
+import { writePhase, runPhases, openRuns, type PhaseEntry } from "../../src/upgrade/journal.js";
+import { recover, recoveryAction } from "../../src/upgrade/recovery.js";
+import { fenceBoot, fenceStep, fenceBlocksSpawns, fenceAdmitting, type FenceDaemonDeps } from "../../src/upgrade/fence.js";
+import { promote } from "../../src/upgrade/promote.js";
+import { restore } from "../../src/upgrade/restore.js";
+import { runLane, heldVersion } from "../../src/upgrade/lane.js";
+import { txnId } from "../../src/upgrade/lane-steps.js";
+import type { ToolSpec } from "../../src/upgrade/registry.js";
+import type { Candidate } from "../../src/upgrade/types.js";
+import { CAND, OLD, fakePromoteDeps } from "./helpers/promote-fakes.js";
+import { laneFakes, sha } from "./helpers/lane-fakes.js";
+
+const T = "2026-12-13T16:00:00.000Z";
+const id = (v: string) => ({ version: v, sha256: v.padEnd(64, "0"), size: 1 });
+const e = (tool: PhaseEntry["tool"], phase: PhaseEntry["phase"], run_id: string): PhaseEntry => ({ run_id, tool, phase, old: id("1"), candidate: id("2"), at: T,
+  ...(phase === "mutating" ? { rollback: { version: "1", sha256: "1".padEnd(64, "0"), artifact: "/a/1" } } : {}) });
+const fdeps = (s: RunStore, now: () => string, over: Partial<FenceDaemonDeps> = {}) => { const log: string[] = [];
+  const d: FenceDaemonDeps = { store: s, now, chatId: "222", safePoint: () => ({ turnsInFlight: 0, pendingApprovals: 0, selfWrite: false, detachedBusy: false, loopBusy: false }),
+    pidAlive: () => true, killPid: (p) => log.push(`kill ${p}`), kickLane: async () => { log.push("kick -k lane"); }, dispatch: async () => undefined,
+    submitted: new Set(), releasedSeen: new Set(), onReleased: async () => undefined, ...over }; return { d, log }; };
+const tick = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+
+describe("S1 (B1) one run, four tools", () => {
+  it("recovery level, ids from the plan's txnId: codex released, omp open at installed → restores omp", async () => {
+    const s = RunStore.openInMemory(); const c = txnId("u1", "codex"), o = txnId("u1", "omp");
+    for (const p of ["fenced", "mutating", "installed", "verified", "released"] as const) writePhase(s, e("codex", p, c));
+    s.requestUpgradeFence({ run_id: o, lane_pid: 99, budget_ms: 1, acquire_ms: 1, now: T }); s.acquireUpgradeFence(o, T, T);
+    for (const p of ["fenced", "mutating", "installed"] as const) writePhase(s, e("omp", p, o));
+    const restores: string[] = [];
+    const r = await recover({ store: s, now: () => T, selfPid: 1, pidAlive: () => false, restore: async (run) => { restores.push(run[0]!.tool); return true; } });
+    console.log("S1", JSON.stringify({ ids: [c, o], openRuns: openRuns(s).length, r, restores, fence: s.getUpgradeFence()?.state }));
+    expect(restores).toEqual(["omp"]);
+  });
+  it("through runLane (the plan's own 'S1 through the real flow' hangs at codex, the FIRST promote): hang only omp's promote", async () => {
+    const s = RunStore.openInMemory();
+    const dying = laneFakes(s, { codex: { version: "0.169.1", latest: "0.175.0", verdict: "pass" }, omp: { version: "19.4.8", latest: "19.4.9", verdict: "pass" } });
+    const fakePromote = dying.d.promote;
+    dying.d.promote = async (t, c, pd) => { if (t !== "omp") return fakePromote(t, c, pd);
+      for (const phase of ["fenced", "mutating", "installed"] as const) writePhase(s, { run_id: pd.run_id, tool: t, phase, old: null, candidate: { version: c.version, sha256: c.sha256, size: 1 }, at: T });
+      return new Promise(() => undefined); };
+    void runLane(dying.d); await tick(400);
+    const fenceRun = s.getUpgradeFence()!.run_id; s.claimUpgradeFence(fenceRun, 999_999);
+    const next = laneFakes(s, { omp: { version: "19.4.8", latest: "19.4.8", verdict: "pass" }, codex: { version: "0.175.0", latest: "0.175.0", verdict: "pass" } });
+    await runLane(next.d);
+    const restores = next.log.filter((l) => l.startsWith("restore"));
+    console.log("S1-lane", JSON.stringify({ fenceRun, restores, ompTxnPhases: runPhases(s, fenceRun).map((p) => p.phase), fence: s.getUpgradeFence()?.state }));
+    expect(fenceRun.endsWith(":omp")).toBe(true); expect(restores).toEqual(["restore omp"]);
+    expect(runPhases(s, fenceRun).map((p) => p.phase).slice(-2)).toEqual(["restored", "released"]);
+  });
+});
+
+describe("S2 (B2 / codex 1) a step fails after the vault bootout", () => {
+  it("S2: the lane dies IN the bootout (real promote): the journal already has `mutating`; recovery restores before it releases", async () => {
+    const s = RunStore.openInMemory(); const dying = fakePromoteDeps(s, { hangAt: "bootout com.houge.omp-vault" }); dying.hold(); s.claimUpgradeFence("u1:omp", 999_999);
+    void promote("omp", CAND, dying.d); await tick();
+    const atCrash = dying.phases(); const next = fakePromoteDeps(s); const order: string[] = [];
+    const r = await recover({ store: s, now: next.d.now, selfPid: process.pid, pidAlive: (p) => p === process.pid,
+      restore: async (run, why) => { order.push(`fence=${s.getUpgradeFence()?.state}`); const x = await restore(run[0]!.tool, run, why, next.d); order.push(`restore ok=${x.ok}`); return x.ok; } });
+    console.log("S2", JSON.stringify({ atCrash, r, order, launchd: next.log.filter((l) => /bootstrap|install/.test(l)), fence: s.getUpgradeFence()?.state }));
+    expect(atCrash).toContain("mutating"); expect(r.restored).toEqual(["u1:omp"]); expect(order[0]).toBe("fence=held");
+    expect(next.log).toContain("bootstrap com.houge.omp-vault");
+  });
+  it("S2b: the store backup THROWS after the bootout: promote must bring the vault back before any release", async () => {
+    const s = RunStore.openInMemory(); const f = fakePromoteDeps(s); f.hold();
+    f.d.ops.backupVaultStore = async () => { throw new Error("ENOSPC"); };
+    const res = await promote("omp", CAND, f.d).then((x) => x, (er: Error) => `rejected:${er.message}`);
+    console.log("S2b", JSON.stringify({ res, launchd: f.log, phases: f.phases(), fence: s.getUpgradeFence()?.state }));
+    expect(f.log).toContain("bootstrap com.houge.omp-vault"); // rev-1 assertion
+    expect(f.phases().indexOf("restored")).toBeLessThan(f.phases().indexOf("released"));
+  });
+});
+
+describe("S3 (B3 / codex 5) a fence with no journal rows whose lane died waiting", () => {
+  it("is released; the next request is accepted", async () => {
+    const s = RunStore.openInMemory(); let t = Date.parse(T); const now = () => new Date(t).toISOString();
+    s.requestUpgradeFence({ run_id: "u1:omp", lane_pid: 99, budget_ms: 60_000, acquire_ms: 600_000, now: now() });
+    const { d, log } = fdeps(s, now, { pidAlive: () => false });
+    const steps = [await fenceStep(d)]; t += 61_000; steps.push(await fenceStep(d));
+    const r = await recover({ store: s, now, selfPid: 1, pidAlive: () => false, restore: async () => true });
+    const next = s.requestUpgradeFence({ run_id: "u2:omp", lane_pid: 100, budget_ms: 1, acquire_ms: 1, now: now() });
+    console.log("S3", JSON.stringify({ steps, log, r, nextRequestAccepted: next, incidents: s.listOpenIncidents().map((i) => i.kind) }));
+    expect(steps[0]).toBe("request_dropped"); expect(next).toBe(true);
+  });
+  it("S3b: HELD fence, no journal row, lane dead (died between acquisition and `fenced`), daemon alive: who releases it, and when?", async () => {
+    const s = RunStore.openInMemory(); let t = Date.parse(T); const now = () => new Date(t).toISOString();
+    s.requestUpgradeFence({ run_id: "u1:omp", lane_pid: 99, budget_ms: 25 * 60_000, acquire_ms: 600_000, now: now() });
+    const { d, log } = fdeps(s, now, { pidAlive: () => false }); d.pidAlive = () => true; await fenceStep(d); d.pidAlive = () => false;
+    const seq: string[] = []; for (const min of [1, 10, 24, 26]) { t = Date.parse(T) + min * 60_000; seq.push(`${min}m:${await fenceStep(d)}`); }
+    console.log("S3b", JSON.stringify({ seq, log, admitting: fenceAdmitting(s.getUpgradeFence()) }));
+    expect(log).toContain("kick -k lane");
+  });
+});
+
+describe("S4 (B4) the daemon boots while a RECOVERY lane is restoring", () => {
+  it("through the plan's recover(): fenceBoot inside the restore callback sees the recovery lane as owner and does not kick", async () => {
+    const s = RunStore.openInMemory(); let t = Date.parse(T); const now = () => new Date(t).toISOString();
+    s.requestUpgradeFence({ run_id: "u1:omp", lane_pid: 99, budget_ms: 60_000, acquire_ms: 1, now: now() }); s.acquireUpgradeFence("u1:omp", now(), now());
+    for (const p of ["fenced", "mutating", "installed"] as const) writePhase(s, e("omp", p, "u1:omp"));
+    s.markUpgradeFenceRecovering("u1:omp", now()); const kickedBefore = s.getUpgradeFence()!.recovery_kicked_at; t += 14 * 60_000;
+    const { d, log } = fdeps(s, now, { pidAlive: (p) => p === 500 });
+    const r = await recover({ store: s, now, selfPid: 500, pidAlive: (p) => p === 500, restore: async () => { await fenceBoot(d); log.push(`step:${await fenceStep(d)}`); return true; } });
+    console.log("S4", JSON.stringify({ log, r, kickedBefore, kickedAfter: s.getUpgradeFence()!.recovery_kicked_at }));
+    expect(log.filter((l) => l.includes("kick"))).toEqual([]);
+  });
+});
+
+describe("S6 (B5) the 24 h watch's restore, through the lane's fencedRestore and the REAL restore()", () => {
+  const setup = () => {
+    const s = RunStore.openInMemory(); const f = laneFakes(s, {}); let cur = "0.176.0";
+    const codex: ToolSpec = { name: "codex", inPlaceOnly: false, consumers: [], productionPath: "/p/codex",
+      identity: async () => ({ version: cur, sha256: sha(cur), size: 1 }), latest: async () => "0.176.0",
+      fetchCandidate: async (dir): Promise<Candidate> => { mkdirSync(dir, { recursive: true }); f.log.push("fetch codex 0.176.0"); return { tool: "codex", version: "0.176.0", path: dir, bin: dir, sha256: sha("0.176.0"), size: 1, scratch: dir }; },
+      install: async (u) => { f.log.push(`install codex ${u.includes("/a/codex/") ? u : "<candidate>"}`); cur = u.includes("0.175.0") ? "0.175.0" : "0.176.0"; }, disableSelfUpdate: async () => undefined };
+    f.d.tools = { ...f.d.tools, codex }; f.d.restore = restore; f.d.promote = promote;
+    f.d.promoteDeps = (txn: string) => ({ ...fakePromoteDeps(s, {}, txn, f.log).d, tools: f.d.tools });
+    s.upsertToolVersion({ ...s.getToolVersion("codex")!, version: "0.176.0", sha256: sha("0.176.0"), good_artifact: "/a/codex/0.176.0", changed_by: "lane", changed_at: "2026-12-01T00:00:00.000Z",
+      previous_version: "0.175.0", previous_sha256: sha("0.175.0"), previous_artifact: "/a/codex/0.175.0" });
+    s.appendUpgradeEvent("tool_check", "watch:codex", { tool: "codex", check: "watch", verdict: "fail", kind: "watch" });
+    return { s, f };
+  };
+  it("S6: installs the PREVIOUS artifact (rev-1 assertion) and swaps the row", async () => {
+    const { s, f } = setup(); const r = await runLane(f.d);
+    const installs = f.log.filter((l) => l.startsWith("install codex"));
+    console.log("S6", JSON.stringify({ installs, outcomes: r.outcomes.filter((o) => o.tool === "codex"), row: (({ version, changed_by, previous_version }) => ({ version, changed_by, previous_version }))(s.getToolVersion("codex")!) }));
+    expect(installs[0]).toBe("install codex /a/codex/0.175.0");
+  });
+  it("N1 (NEW): after the watch rolled 0.176.0 back, the SAME lane run must not promote 0.176.0 again", async () => {
+    const { s, f } = setup(); const r = await runLane(f.d);
+    console.log("N1", JSON.stringify({ log: f.log.filter((l) => /codex|fence/.test(l)), outcomes: r.outcomes.filter((o) => o.tool === "codex"), finalVersion: s.getToolVersion("codex")!.version, heldVersion: heldVersion(s, "codex", "0.176.0") }));
+    expect(s.getToolVersion("codex")!.version).toBe("0.175.0");
+  });
+});
+
+describe("S7 (I2 / codex 11) backstop while restore runs after a failed daemon verify", () => {
+  it("spawns stay blocked in restarting:com.houge.daemon and in `restoring`, held or recovering", () => {
+    const s = RunStore.openInMemory();
+    s.requestUpgradeFence({ run_id: "u1:omp", lane_pid: 99, budget_ms: 1, acquire_ms: 1, now: T }); s.acquireUpgradeFence("u1:omp", T, T);
+    const out: boolean[] = [];
+    for (const p of ["restarting:com.houge.daemon", "restoring"]) { s.setUpgradeFencePhase("u1:omp", p); out.push(fenceBlocksSpawns(s.getUpgradeFence())); }
+    s.markUpgradeFenceRecovering("u1:omp", T); s.setUpgradeFencePhase("u1:omp", "restarting:com.houge.daemon"); out.push(fenceBlocksSpawns(s.getUpgradeFence()));
+    console.log("S7", JSON.stringify({ blocks: out })); expect(out).toEqual([true, true, true]);
+  });
+});
+
+describe("codex 2: the rollback target after the commit", () => {
+  it("a lane killed in keepArtifact (after every verify, before the commit) is restored to OLD, not to the candidate", async () => {
+    const s = RunStore.openInMemory(); const dying = fakePromoteDeps(s, { hangAt: "keep omp" }); dying.hold(); s.claimUpgradeFence("u1:omp", 999_999);
+    void promote("omp", CAND, dying.d); await tick();
+    const next = fakePromoteDeps(s);
+    await recover({ store: s, now: next.d.now, selfPid: process.pid, pidAlive: (p) => p === process.pid, restore: (run, why) => restore("omp", run, why, next.d).then((x) => x.ok) });
+    console.log("C2", JSON.stringify({ installs: next.log.filter((l) => l.startsWith("install")), row: s.getToolVersion("omp")!.version, action: recoveryAction(runPhases(s, "u1:omp")) }));
+    expect(next.log).toContain(`install ${OLD.artifact}`); expect(s.getToolVersion("omp")!.version).toBe(OLD.version);
+  });
+});
+```
+
 - [ ] **Step 2: Run, expect FAIL.**
 
 - [ ] **Step 3: `stop.ts`** — `readStopState` uses `readTombstone(env)`, `readParkMarker(env)` (`src/run/tombstone.ts:57,149`) and
@@ -3852,12 +4362,45 @@ describe("/changes lines (spec §7.1: version pair, checks, verdict; code-owned,
   Add `"HOUGE_UPGRADE_ENABLED"` to `DISARM_FLAGS` with the comment
   `// Upgrade lane (ADR 0036): installs and restarts runtime binaries unattended — the STOP switch covers it; a begun restore still runs (§5.3).`
 
-- [ ] **Step 4: `cards.ts`** — `changesLine` builds the text from code-owned parts (versions pass through
-  `escapeForTelegram`, `src/capabilities/text-hygiene.ts`). `recordOutcome` enqueues `{ topic: "upgrade_log", idempotency_key:
-  "upgrade:<run_id>:<tool>", correlation_id: run_id, text, now }` and opens, through `openAlertedIncident`:
-  `upgrade_candidate_red` when this and the previous weekly `tool_check` aggregate for the tool are both `fail` (read from
-  `listUpgradeEvents("tool_check")` with `kind:"candidate"`), `upgrade_inconclusive` when `inconclusive_weeks >= 3`; it
-  resolves `upgrade_inconclusive` and `upgrade_candidate_red` for the tool on a promote (`resolveOpenIncidents`).
+- [ ] **Step 4: `cards.ts`** (rev 3: written out; Fable's run found it was prose, so four lane tests failed on a stub).
+
+```ts
+// src/upgrade/cards.ts
+import { escapeForTelegram } from "../capabilities/text-hygiene.js";
+import { openAlertedIncident, resolveOpenIncidents } from "../run/incident-alert.js";
+import type { RunStore } from "../run/run-store.js";
+import type { ToolOutcome } from "./lane.js";
+import type { ToolName } from "./types.js";
+
+export type ChangeVerdict = "promoted" | "restored" | "red" | "inconclusive" | "restore_failed" | "skipped";
+export function changesLine(e: { tool: ToolName; from: string | null; to: string; verdict: ChangeVerdict; checks: string[]; schemaChanged?: boolean }): string {
+  const pair = e.from === null ? escapeForTelegram(e.to) : `${escapeForTelegram(e.from)} → ${escapeForTelegram(e.to)}`;
+  const word = e.verdict === "restore_failed" ? "restore failed (fence held; see /upgrade status)" : e.verdict;
+  const checks = e.checks.length > 0 ? ` (checks: ${e.checks.map((c) => `\`${c}\``).join(", ")})` : "";
+  return `🔧 ${e.tool} ${pair} ${word}${checks}${e.schemaChanged ? " — vault store schema changed" : ""}`;
+}
+
+const VERDICT: Readonly<Record<ToolOutcome["result"], "pass" | "fail" | "inconclusive">> =
+  { same: "pass", promoted: "pass", restored: "pass", skipped: "pass", red: "fail", inconclusive: "inconclusive", restore_failed: "fail" };
+
+/** One `/changes` line per outcome worth a line (spec §7.1), the outcome row (no `version` key: it never feeds the hold), and the streak cards (§7.3). */
+export function recordOutcome(store: RunStore, chatId: string | null, run_id: string, o: ToolOutcome, now: string): void {
+  const prev = store.listUpgradeEvents("tool_check").filter((e) => e.payload.check === "outcome" && e.payload.tool === o.tool).at(-1);
+  store.appendUpgradeEvent("tool_check", run_id, { tool: o.tool, check: "outcome", verdict: VERDICT[o.result], kind: "lane", result: o.result, detail: o.detail });
+  if (o.result !== "same") {
+    const [from, to] = o.detail.includes("→") ? o.detail.split("→") : [null, o.detail];
+    store.enqueueNotification({ topic: "upgrade_log", idempotency_key: `upgrade:${run_id}:${o.tool}`, correlation_id: run_id, now,
+      text: changesLine({ tool: o.tool, from: from ?? null, to: to ?? o.detail, verdict: o.result as ChangeVerdict, checks: [] }) });
+  }
+  if (o.result === "red" && prev?.payload.result === "red") openAlertedIncident(store, { kind: "upgrade_candidate_red", subject: `upgrade:${o.tool}`, detail: { tool: o.tool }, chat_id: chatId });
+  if (o.result === "inconclusive" && (store.getToolVersion(o.tool)?.inconclusive_weeks ?? 0) >= 3)
+    openAlertedIncident(store, { kind: "upgrade_inconclusive", subject: `upgrade:${o.tool}`, detail: { tool: o.tool }, chat_id: chatId });
+  if (o.result === "promoted") resolveOpenIncidents(store, new Set(["upgrade_candidate_red", "upgrade_inconclusive"]), `upgrade:${o.tool}`, now);
+}
+```
+`runLane` calls `recordOutcome(d.store, d.chatId, run_id, o, d.now())`. The rev-1 `cards.test.ts` cases stand (the promoted
+line, the schema-changed suffix) plus: `restore_failed` renders "restore failed"; a `red` after a `red` for the same tool opens
+`upgrade_candidate_red` once; a `promoted` resolves it.
 
 - [ ] **Step 5: `lane.ts` and `lane-steps.ts`.** The public function is the order; each piece is its own function under
   50 lines. Rev 2: **one journal and fence id per tool transaction** (`txnId(run_id, tool)` = `<run>:<tool>`, Fable B1);
@@ -3910,14 +4453,20 @@ export async function checkCandidate(tool: ToolName, cand: Candidate, run_id: st
   } finally { await rig?.close(); }
 }
 
-/** Idempotent for this txn: true at once when it already holds the fence. Gives up (and releases) at the acquisition budget. */
+/** The fence row is THIS txn's, owned by THIS process (codex rev-2 blocker: never accept another txn's held fence). */
+const ours = (d: LaneDeps, txn: string) => { const r = d.store.getUpgradeFence(); return r !== null && r.run_id === txn && r.lane_pid === d.pid ? r : null; };
+
+/** Idempotent for this txn: true at once when it already holds the fence. Gives up (and releases its own request) at the budget. */
 export async function acquire(d: LaneDeps, txn: string, budgetMs: number): Promise<boolean> {
-  const row = d.store.getUpgradeFence();
-  if (row?.run_id === txn && row.state === "held") return true;
+  if (ours(d, txn)?.state === "held") return true;
   if (stopped(readStopState(d.env))) return false;
   if (!d.store.requestUpgradeFence({ run_id: txn, lane_pid: d.pid, budget_ms: budgetMs, acquire_ms: d.acquireBudgetMs, now: d.now() })) return false;
-  for (const end = Date.now() + d.acquireBudgetMs; Date.now() < end; await sleep(1_000)) if (d.store.getUpgradeFence()?.state === "held") return true;
-  d.store.releaseUpgradeFence(txn, d.now());
+  for (const end = Date.now() + d.acquireBudgetMs; Date.now() < end; await sleep(d.pollMs ?? 1_000)) {
+    const r = ours(d, txn);
+    if (r === null || r.state === "released") return false;   // dropped (or replaced by another txn): never proceed under it
+    if (r.state === "held") return true;
+  }
+  if (ours(d, txn) !== null) d.store.releaseUpgradeFence(txn, d.now());  // release only our own request
   return false;
 }
 
@@ -3976,7 +4525,7 @@ export async function runLane(d: LaneDeps): Promise<LaneResult> {
     out.push(await laneTool(tool, run_id, d));
   }
   const laneFault = out.some((o) => o.laneFault === true);
-  for (const o of out) recordOutcome(d.store, d.chatId, o, d.now());
+  for (const o of out) recordOutcome(d.store, d.chatId, run_id, o, d.now());
   recordLaneHealth(d.store, run_id, laneFault, d.chatId, d.now());
   return { run_id, outcomes: out, laneFault };
 }
@@ -3991,6 +4540,7 @@ async function laneTool(tool: ToolName, run_id: string, d: LaneDeps): Promise<To
   const row = d.store.getToolVersion(tool)!;
   let latest: string; try { latest = await spec.latest(); } catch (e) { return fault(tool, "latest", e); }
   if (latest === row.version) { d.store.recordToolVerdict(tool, d.now(), "pass", row.inconclusive_weeks); return { tool, result: "same", detail: latest }; }
+  if (heldVersion(d.store, tool, latest)) return { tool, result: "skipped", detail: `held:${latest}` }; // consulted BEFORE any fetch
   if (tool === "claude_code" && (await claudeRunning(d.exec))) return { tool, result: "skipped", detail: "claude_running" }; // spec §6
   return candidateFlow(tool, run_id, d, row);
 }
@@ -4030,13 +4580,14 @@ async function inPlaceFlow(tool: ToolName, run_id: string, d: LaneDeps): Promise
     return updateError ? fault(tool, "update", updateError) : { tool, result: "same", detail: row.version };
   }
   if (updateError !== null || observed === null) return restoreAndRelease(tool, txn, d, `update_${observed === null ? "unreadable" : "errored"}`);
+  if (heldVersion(d.store, tool, observed.version)) return holdVersion(tool, run_id, observed, d, true); // before any check (ruling)
   return checkInstalled(tool, run_id, d, observed, "candidate", true);
 }
 
 /** Drift (spec §3.3) and agy after its update: the installed binary is the candidate; checks under the fence; red → restore. */
 async function checkInstalled(tool: ToolName, run_id: string, d: LaneDeps, observed: Identity, kind: CheckKind, fenced: boolean): Promise<ToolOutcome> {
   const row = d.store.getToolVersion(tool)!; const txn = txnId(run_id, tool); const pd = d.promoteDeps(txn);
-  if (heldVersion(d.store, tool, observed.version)) return holdVersion(tool, txn, observed, d, fenced);   // no restore loop (§4.3)
+  if (heldVersion(d.store, tool, observed.version)) return holdVersion(tool, run_id, observed, d, fenced); // restored, never re-checked (§4.3)
   if (!fenced && !(await acquire(d, txn, budgetCheck(d.store, tool) + 2 * budgetFence(d.store, tool)))) return { tool, result: "skipped", detail: "acquisition_timeout" };
   const phase = phaser(pd, tool, idRow(row), observed);
   if (!fenced) { phase("fenced"); phase("mutating", { rollback: { version: row.version, sha256: row.sha256, artifact: row.good_artifact! } }); }
@@ -4059,24 +4610,36 @@ export async function fencedRestore(tool: ToolName, run_id: string, d: LaneDeps,
   const row = d.store.getToolVersion(tool)!; const txn = txnId(run_id, tool, ":restore"); const pd = d.promoteDeps(txn);
   if (row.previous_artifact === null || row.previous_version === null || row.previous_sha256 === null) return { tool, result: "skipped", detail: "no_previous" };
   const target = { version: row.previous_version, sha256: row.previous_sha256, artifact: row.previous_artifact };
-  if (!(await acquire(d, txn, budgetFence(d.store, tool)))) return { tool, result: "skipped", detail: "acquisition_timeout" };
-  const phase = phaser(pd, tool, idRow(row), null);
-  phase("fenced"); phase("mutating", { rollback: target });
+  if (!(await acquire(d, txn, 2 * budgetFence(d.store, tool)))) return { tool, result: "skipped", detail: "acquisition_timeout" };
+  // Fable N1: the rolled-back version is the txn's candidate and it is held, so this run's candidateFlow cannot re-promote it
+  d.store.appendUpgradeEvent("tool_check", run_id, { tool, version: row.version, sha256: row.sha256, check: "watch", verdict: "fail", kind: "watch" });
+  const phase = phaser(pd, tool, idRow({ ...row, version: target.version, sha256: target.sha256 }), idRow(row));
+  phase("fenced"); phase("mutating", { rollback: target }); phase("installed");
   const r = await d.restore(tool, runPhases(d.store, txn), reason, pd, target);
   if (!r.ok) return { tool, result: "restore_failed", detail: reason };
   phase("released"); d.store.releaseUpgradeFence(txn, d.now());
   return { tool, result: "restored", detail: `${reason}:${row.version}→${target.version}` };
 }
 
-/** A version this tool was already restored from once (a `restored` row whose candidate was that version). */
+/**
+ * The hold (orchestrator ruling on codex rev-2 + Fable N2): a version is held only after a FAIL — any check of a candidate,
+ * drift or adopt run that verdicted `fail` for that exact version — or a failed 24 h watch (watchTick and fencedRestore write
+ * a `watch` fail row with the version). An INCONCLUSIVE never holds: it restores (fail-safe) and the version is checked again
+ * next week. The measure run never holds.
+ */
 export const heldVersion = (store: RunStore, tool: ToolName, version: string): boolean =>
-  store.listUpgradeEvents("upgrade_phase").some((e) => e.payload.tool === tool && e.payload.phase === "restored" && e.payload.reason !== "unchanged"
-    && (e.payload.candidate as Identity | null)?.version === version);
+  store.listUpgradeEvents("tool_check").some((e) => e.payload.tool === tool && e.payload.version === version && e.payload.verdict === "fail" && e.payload.kind !== "measure");
 
-function holdVersion(tool: ToolName, txn: string, observed: Identity, d: LaneDeps, fenced: boolean): ToolOutcome {
-  openAlertedIncident(d.store, { kind: "agy_held", subject: `${tool}:${observed.version}`, detail: { version: observed.version }, chat_id: d.chatId });
-  if (fenced) { phaser(d.promoteDeps(txn), tool, null, null)("released"); d.store.releaseUpgradeFence(txn, d.now()); }
-  return { tool, result: "skipped", detail: `held:${observed.version}` };
+/** A held version is ON DISK (drift, or agy's updater brought it back): restore and VERIFY the journal's good target before release. */
+async function holdVersion(tool: ToolName, run_id: string, observed: Identity, d: LaneDeps, fenced: boolean): Promise<ToolOutcome> {
+  const row = d.store.getToolVersion(tool)!; const txn = txnId(run_id, tool); const pd = d.promoteDeps(txn);
+  if (tool === "agy") openAlertedIncident(d.store, { kind: "agy_held", subject: `${tool}:${observed.version}`, detail: { version: observed.version }, chat_id: d.chatId });
+  if (!fenced && !(await acquire(d, txn, 2 * budgetFence(d.store, tool)))) return { tool, result: "skipped", detail: `held:${observed.version}:acquisition_timeout` };
+  const phase = phaser(pd, tool, idRow(row), observed);
+  if (!fenced) { phase("fenced"); phase("mutating", { rollback: { version: row.version, sha256: row.sha256, artifact: row.good_artifact! } }); }
+  phase("installed");                                              // the held version is what is on disk now
+  const out = await restoreAndRelease(tool, txn, d, `held:${observed.version}`); // releases only after a verified restore
+  return { ...out, detail: `held:${observed.version}` };
 }
 
 /** Spec §7.3: two runs in a row with a lane fault page upgrade_lane_failing; a clean run resolves it. */
@@ -4089,7 +4652,7 @@ export function recordLaneHealth(store: RunStore, run_id: string, laneFault: boo
 ```
 `ToolOutcome` gains `laneFault?: boolean` and the result `"restore_failed"`; `changesLine` renders `restore_failed` as
 "🔧 <tool> restore failed (fence held; see /upgrade status)". The `restored` phase written for an unchanged agy carries
-`reason: "unchanged"`, so `heldVersion` ignores it. `agy-guard.ts`'s `AGY_KINDS` (`:16`) gains `"agy_held"`, so an open
+`reason: "unchanged"` (evidence only: the hold reads `tool_check` fail rows, rev 3). `agy-guard.ts`'s `AGY_KINDS` (`:16`) gains `"agy_held"`, so an open
 `agy_held` latches the Gemini legs off (`agyLatched`, `:29-31`) until a newer version passes (resolved in `checkInstalled`).
 `resolveOpenIncidents` is `src/run/incident-alert.ts:96` (`(store, kinds, subject?, now?)`).
 
@@ -4099,23 +4662,65 @@ Additional lane tests, Rev 2 (in `tests/upgrade/lane-rev2.test.ts`):
 // tests/upgrade/lane-rev2.test.ts
 import { describe, expect, it } from "vitest";
 import { RunStore } from "../../src/run/run-store.js";
+import { runPhases, writePhase } from "../../src/upgrade/journal.js";
 import { runLane } from "../../src/upgrade/lane.js";
 import { laneFakes, sha } from "./helpers/lane-fakes.js";
 
-const tick = () => new Promise((r) => setTimeout(r, 30));
+const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 const phasesOf = (s: RunStore, txnSuffix: string) =>
   s.listUpgradeEvents("upgrade_phase").filter((e) => String(e.payload.run_id).endsWith(txnSuffix)).map((e) => e.payload.phase);
 
 describe("Rev 2 lane flows", () => {
-  it("S1 through the real flow (Fable B1): codex released, omp died after `installed`; the next run restores omp first", async () => {
+  it("S1 through the real flow (Fable B1; rev 3: only omp's promote hangs, as Fable's scenario does)", async () => {
     const s = RunStore.openInMemory();
-    const dying = laneFakes(s, { codex: { version: "0.169.1", latest: "0.175.0", verdict: "pass" }, omp: { version: "19.4.8", latest: "19.4.9", verdict: "pass" } }, { hangPromoteAfterInstall: true });
-    void runLane(dying.d); await tick();
-    s.claimUpgradeFence(s.getUpgradeFence()!.run_id, 999_999);       // the dying lane's pid: dead from here
-    const next = laneFakes(s, { omp: { version: "19.4.8", latest: "19.4.8", verdict: "pass" } });
+    const dying = laneFakes(s, { codex: { version: "0.169.1", latest: "0.175.0", verdict: "pass" }, omp: { version: "19.4.8", latest: "19.4.9", verdict: "pass" } });
+    const fakePromote = dying.d.promote;
+    dying.d.promote = async (t, c, pd) => { if (t !== "omp") return fakePromote(t, c, pd);
+      for (const phase of ["fenced", "mutating", "installed"] as const) writePhase(s, { run_id: pd.run_id, tool: t, phase, old: null, candidate: { version: c.version, sha256: c.sha256, size: 1 }, at: dying.d.now() });
+      return new Promise(() => undefined); };
+    void runLane(dying.d); await tick(400);
+    const fenceRun = s.getUpgradeFence()!.run_id; s.claimUpgradeFence(fenceRun, 999_999);
+    const next = laneFakes(s, { omp: { version: "19.4.8", latest: "19.4.8", verdict: "pass" }, codex: { version: "0.175.0", latest: "0.175.0", verdict: "pass" } });
     await runLane(next.d);
-    expect(next.log[0]).toBe("restore omp");
-    expect(s.getUpgradeFence()?.state).toBe("released");
+    expect(fenceRun.endsWith(":omp")).toBe(true);
+    expect(next.log.filter((l) => l.startsWith("restore"))).toEqual(["restore omp"]);
+    expect(runPhases(s, fenceRun).map((p) => p.phase).slice(-2)).toEqual(["restored", "released"]);
+  });
+  it("acquire never proceeds under another txn's fence (codex rev-2 blocker: replacement during acquisition)", async () => {
+    const s = RunStore.openInMemory();
+    const f = laneFakes(s, { codex: { version: "0.169.1", latest: "0.175.0", verdict: "pass" } }, { daemonAcquires: false });
+    f.d.acquireBudgetMs = 300;
+    setTimeout(() => {
+      const mine = s.getUpgradeFence()!; s.releaseUpgradeFence(mine.run_id, f.d.now());       // the daemon dropped our request…
+      s.requestUpgradeFence({ run_id: "other:omp", lane_pid: process.pid, budget_ms: 1, acquire_ms: 600_000, now: f.d.now() });
+      s.acquireUpgradeFence("other:omp", f.d.now(), "2099-01-01T00:00:00.000Z");              // …and another txn holds the fence now
+    }, 30);
+    const r = await runLane(f.d);
+    expect(f.log).not.toContain("promote codex 0.175.0");
+    expect(r.outcomes.find((o) => o.tool === "codex")).toMatchObject({ result: "skipped", detail: "acquisition_timeout" });
+    expect(s.getUpgradeFence()).toMatchObject({ run_id: "other:omp", state: "held" });
+  });
+  it("agy updater returns a previously REJECTED version (ruling): restored and verified before release, still held, no checks", async () => {
+    const s = RunStore.openInMemory();
+    await runLane(laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "fail", inPlaceOnly: true } }).d); // week 1: 1.5.28 FAILS
+    const f = laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "pass", inPlaceOnly: true } });       // week 2: the updater brings it back
+    const r = await runLane(f.d);
+    const i = (x: string) => f.log.indexOf(x);
+    expect(f.log).not.toContain("checks agy 1.5.28");
+    expect(i("restore agy")).toBeGreaterThan(i("update agy"));
+    expect(i("restore agy")).toBeLessThan(f.log.lastIndexOf("fence released"));
+    expect(r.outcomes.find((o) => o.tool === "agy")).toMatchObject({ result: "restored", detail: "held:1.5.28" });
+    expect(s.listOpenIncidents().map((x) => x.kind)).toContain("agy_held");
+  });
+  it("an INCONCLUSIVE in-place check restores (fail-safe) but never holds: next week the same version is checked (Fable N2)", async () => {
+    const s = RunStore.openInMemory();
+    const w1 = laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "inconclusive", inPlaceOnly: true } });
+    await runLane(w1.d);
+    expect(w1.log).toContain("restore agy");
+    const w2 = laneFakes(s, { agy: { version: "1.5.27", latest: "1.5.28", verdict: "pass", inPlaceOnly: true } });
+    await runLane(w2.d);
+    expect(w2.log).toContain("checks agy 1.5.28");
+    expect(s.listOpenIncidents().map((x) => x.kind)).not.toContain("agy_held");
   });
   it.each([
     ["after_change", true, "restored"], ["before_change", false, "skipped"]
@@ -4161,7 +4766,9 @@ describe("Rev 2 lane flows", () => {
     s.appendUpgradeEvent("tool_check", "watch:agy", { tool: "agy", check: "watch", verdict: "fail", kind: "watch" });
     await runLane(f.d);
     expect(f.log.find((l) => l.startsWith("restore"))).toBe("restore agy → 1.5.27");
-    expect(phasesOf(s, ":agy:restore")).toEqual(["fenced", "mutating", "restored", "released"]);
+    expect(phasesOf(s, ":agy:restore")).toEqual(["fenced", "mutating", "installed", "restored", "released"]);
+    // Fable N1: the rolled-back 1.5.28 is now held, so this run did not fetch or check it again
+    expect(f.log.filter((l) => l === "checks agy 1.5.28")).toEqual([]);
   });
 });
 ```
@@ -4197,7 +4804,7 @@ evidence ids only).
 
 - [ ] **Step 8: Run** `npm run build && npx vitest run tests/upgrade tests/adr tests/docs` → PASS.
 - [ ] **Step 9: Commit** (two): `git add src/config/disarm-posture.ts src/upgrade/stop.ts tests/upgrade/stop.test.ts docs/reference/configuration.md && git commit -m "feat(upgrade): HOUGE_UPGRADE_ENABLED joins the disarm flags; stop switches re-read per phase"`;
-  `git add tests/upgrade/lane-rev2.test.ts src/upgrade/lane.ts src/upgrade/lane-steps.ts src/upgrade/cards.ts src/upgrade/cli.ts src/cli.ts src/llm/providers/agy-guard.ts src/run/run-store.ts tests/run/upgrade-lane-store.test.ts tests/upgrade/lane.test.ts tests/upgrade/helpers/lane-fakes.ts tests/upgrade/cards.test.ts tests/upgrade/cli.test.ts && git commit -m "feat(upgrade): the lane — per-tool flow, red and inconclusive streaks, houge upgrade"`
+  `git add tests/upgrade/lane-rev2.test.ts tests/upgrade/review-scenarios.test.ts src/upgrade/lane.ts src/upgrade/lane-steps.ts src/upgrade/cards.ts src/upgrade/cli.ts src/cli.ts src/llm/providers/agy-guard.ts src/run/run-store.ts tests/run/upgrade-lane-store.test.ts tests/upgrade/lane.test.ts tests/upgrade/helpers/lane-fakes.ts tests/upgrade/cards.test.ts tests/upgrade/cli.test.ts && git commit -m "feat(upgrade): the lane — per-tool flow, red and inconclusive streaks, houge upgrade"`
 
 ### Task 14: `/upgrade`, the `/status` Tools block, the weekly launchd job, the protected list
 
@@ -4703,7 +5310,7 @@ Header (verbatim in the file):
   branch (all three changed in Task 8).
 - [ ] **Step 7: Reviews** (AGENTS.md "Model diversity"): the parallel whole-branch wave (security, correctness, testing,
   adversarial) on the most capable non-orchestrator model, given this plan's "Spec conflicts" and "Rev 2 changes" as
-  established facts and the reviewer scenarios (`tests/upgrade/review-scenarios-*.test.ts`) as the floor; a codex whole-diff
+  established facts and the reviewer scenarios (`tests/upgrade/review-scenarios.test.ts`) as the floor; a codex whole-diff
   pass (`codex exec … < /dev/null -o <file>`, `-s workspace-write`). Verify every finding first-hand; report confirmed and
   rejected with reasons; fixes are committed and the gate's lines they touch re-run.
 - [ ] **Step 8: Merge and deploy** (Tier A per the amended AGENTS.md once every gate is green): merge to `main`, rebuild
@@ -4837,11 +5444,31 @@ locked rule; items 4, 6 and 9 need a word from the orchestrator or Paco before T
 - Conflicts 1–3, 5, 7, 8, 10–13 stand as the plan wrote them (rulings, each with its file:line above).
 
 
-## Rev 2 changes (each review finding → where it is closed)
+## Rev 3 changes (each review finding → where it is closed)
+
+Rev 2 was re-reviewed by codex (`scratchpad/codex-plan-a2.md`: 14/15 rev-1 items closed, item 7 partial, two new blockers)
+and by Fable (ran the blocks: 12/12 crash points restore; new N1, ruling N2, mechanical fixes). Rev 3 closes:
 
 | Finding | What it said | Closed by (task / step) | Test that bites |
 |---|---|---|---|
-| Fable B1 | one run id for four tools hides omp from recovery | Task 10 rules, Task 13 Step 5 (`txnId` per tool transaction) | `review-scenarios-recovery` S1; lane test "S1 through the real flow" |
+| codex r2 blocker 1 | `acquire` accepted any held fence | Task 13 Step 5 `lane-steps.ts` `ours()`: every poll requires this txn id **and** this pid; a dropped or replaced request returns false; only our own request is released | lane-rev2 "acquire never proceeds under another txn's fence" |
+| codex r2 blocker 2 + Fable N2 (orchestrator ruling) | the agy hold released a changed binary; an INCONCLUSIVE held a version | Task 13 `heldVersion` (only a `fail` tool_check row for that version, or a failed watch, holds; INCONCLUSIVE never does); hold consulted before any fetch (`laneTool`) and right after `agy update` (before any check); `holdVersion` acquires if needed, journals `mutating` + `installed`, and releases only through `restoreAndRelease` (after a verified restore) | lane-rev2 "updater returns a previously REJECTED version", "an INCONCLUSIVE … never holds"; lane "agy hold (ruling)" |
+| Fable N1 | the watch rollback was re-promoted in the same run | Task 13 `fencedRestore` writes a `watch` fail row for the rolled-back version and journals it as the txn's candidate; Task 12 `watchTick` rows carry the version; `laneTool` checks the hold before `candidateFlow` | `review-scenarios.test.ts` N1 (adopted from Fable's run, red there) |
+| Fable B3/c5 residual | a held fence of a dead lane waited for the deadline | Task 9 `fenceStep`: `!pidAlive(lane_pid)` → `kickRecovery` at once; the lane plist keeps no `KeepAlive` (Task 14) | fence "a held fence whose lane died is recovered at once"; review-scenarios S3b |
+| codex r2 warning (early omp crash) | a crash between bootout and backup demanded a backup forever | Task 11 `restoreOmp`: the store is restored iff `intent:restart:com.houge.omp-vault` exists (written before the bootstrap, carrying the backup); `storeRestoreMandatory` removed | crash points "bootout"/"backup" (no `restore store`, restore succeeds) |
+| codex r2 warning (binding) / item 7 | spawns recorded before they started; `omp_natives` unbound | Task 6 `SpawnTicket.started()` (recorded only once the child exists; the sites test counts `.started()`); Task 7 `InProcessCheck.bind/log`; Task 8 `ompNatives` records after a non-null exit code | `spawn-seam.test.ts` "nothing recorded before the child started"; `spawn-sites.test.ts` |
+| Fable mechanical | TS2554 `listChangeLog`; `kind` missing; /var vs /private/var; S1 fake hang; live clock; `getRunState` throws | `listChangeLogByTopic`; Task 2 test adds `kind`; seam test `realpathSync`; S1 rewritten to hang only omp (Fable's version); `laneFakes` pins `now`; `replayHeld` catches a missing run | the named tests |
+| item 7 ("as rev 1") | prose stand-ins | inlined: `admission.ts` and its test, the mute test (+ sweep case), the Claude integrity test, the codex-writer script test, `launchd`/`vault-store`/`verify` tests, the `vault-store.ts` body; `liveProviderCalls` has a 120 s per-call timeout | those files |
+| item 8 | daemon test seams; tier taps and `/agy clear`; restore journal progress | Task 9 Step 2 names the prototype spies; `SafePoint.gatewayBusy` via `Gateway.backgroundBusy()`; `restoreOmp` journals `intent:restore:*` between steps | fence "waits for a tier tap … /agy clear"; review-scenarios S4 |
+| item 9 | scenario files lived in the scratchpad | `tests/upgrade/review-scenarios.test.ts` (Task 13 Step 1b), Fable's file verbatim | itself |
+| item 10 | sandboxed exec from the scratch dir unprobed | Task 8 Step 0 probe; a denial becomes a protected `seatbelt.ts` change before Task 8 | the probe |
+| (rev-3 self-check) | `cards.ts` was prose: four lane tests failed on a stub | Task 13 Step 4 `changesLine`/`recordOutcome` written out (`recordOutcome` now takes `run_id`) | lane "red candidate … /changes line", "red two weeks", "inconclusive three weeks" |
+
+### Rev 2 findings (closed in rev 2, still closed)
+
+| Finding | What it said | Closed by (task / step) | Test that bites |
+|---|---|---|---|
+| Fable B1 | one run id for four tools hides omp from recovery | Task 10 rules, Task 13 Step 5 (`txnId` per tool transaction) | `review-scenarios` S1; lane test "S1 through the real flow" |
 | Fable B2 / codex 1 | mutations before their journal row; no catch in the promote loop; the two renames | Task 10 (`mutating` + `intent:restart:*`), Task 11 Step 5 (`mutating` before bootout, `runSteps` try/catch), Task 3 (`sweepInstallDebris`, injectable renames) | `crash-points.test.ts` (11 points), `artifacts.test.ts` both sides of each rename, S2 |
 | Fable B3 / codex 5 | a requested fence of a dead lane is never released | Task 2 (`acquire_deadline_at`), Task 9 (`requested()` drops it), Task 10 (`releaseEmptyFence`) | `fence.test.ts` two drop cases; recovery "fence whose txn wrote nothing"; S3 |
 | Fable B4 | daemon boot kicks the lane that is recovering | Task 2 (`claimUpgradeFence`, first `recovery_kicked_at` kept), Task 10 (`recoverOne` claims first) | `fenceBoot` claimed-recovery case; S4; store COALESCE test |
@@ -4877,10 +5504,8 @@ Claude Code's `bin` is the native `bin/claude.exe` (read from the installed `pac
 directly; a promote that fails late and then restores outran the fence (budget is now `2 × fence`, and `restore` journals
 `intent:restore` at its start); a2-prod needs the LaunchAgent installed first.
 
-Still prose, not code, in Rev 2 (named, not hidden): the Task 9 daemon test (five numbered scenarios — the only wiring test
-for codex 6 and Fable I1), the `review-scenarios-fence` / `review-scenarios-recovery` files (specified as the reviewer's
-S1–S4/S7 adapted, source in `scratchpad/planrev-evidence/review-scenarios.test.ts`), the `verify`/`launchd`/`vault-store`
-unit tests (behaviours listed), and the live-gate script body (lines specified step by step).
+Still prose, not code, in Rev 3 (named, not hidden): the Task 9 daemon wiring test (five numbered scenarios with the named
+prototype spies — the only wiring test for codex 6 and Fable I1) and the live-gate script body (lines specified step by step).
 
 Not closed by code, ruled here: the `.p7s` provenance leg of the omp release (task 0 §1a) stays open, recorded in ADR 0036's
 Consequences as in rev 1; the planner sandbox's ability to exec a candidate from `HOUGE_UPGRADE_ROOT/upgrade-scratch` is not
