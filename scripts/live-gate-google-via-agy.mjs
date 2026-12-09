@@ -453,7 +453,10 @@ function windowGoogleRows() {
 }
 async function main() {
   if (!(await setup())) return;
-  for (const n of ARGS.lines) {
+  // Line 8 (the forced tick) runs first, as on deploy: the live rows may hold retired Gemini heads (2026-12-08: agy dropped
+  // 3.8 Flash), and only a tick adopts the new ones; every other line then resolves its agy legs from the adopted heads.
+  const order = [...ARGS.lines].sort((a, b) => (a === 8 ? -1 : b === 8 ? 1 : a - b));
+  for (const n of order) {
     // only line 1's media kill latches on purpose (line 2 clears its own); any other latch found here is a FAIL naming it,
     // then cleared on the copy so it cannot skip every later agy leg
     if (G.m.agyLatched(G.store)) {
@@ -463,6 +466,7 @@ async function main() {
     }
     G.expectedLatch = null;
     try { await LINES[n](); } catch (e) { record(n, LINE_NAMES[n], "FAIL", `gate error: ${String(e?.message ?? e).slice(0, 200)}`); }
+    if (n === 8) { await G.roles.refreshCatalog(); G.cfg = G.m.resolveOmpConfig(process.env, G.roles.chains()); } // the adopted heads
   }
   const g = windowGoogleRows();
   pass(0, "the window holds zero google-antigravity llm_attempt rows", g === 0, `rows=${g}`);
