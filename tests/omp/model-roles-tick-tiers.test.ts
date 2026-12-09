@@ -275,3 +275,26 @@ describe("empty-tier cards (spec §4.4)", () => {
     expect(cards.map((c) => (c as { tier: string }).tier)).toEqual(["gemini-pro"]);
   });
 });
+
+describe("the deploy state of 2026-12-08: the live Gemini rows against agy 1.5.25's codename catalog (Fable review)", () => {
+  // Live rows on the deploy day: flash adopted the retired 3.8 Flash (previous 2.5 Flash), pro adopted the retired argon.
+  const DEC8 = (): CatalogModel[] => [...FULL().filter((m) => m.provider !== "agy-cli"),
+    ...["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"].map((id): CatalogModel => ({ provider: "agy-cli", id, thinking: ["low", "medium", "high"] }))];
+  const liveRows = () => {
+    store.writeModelTier({ tier: "gemini-flash", adopted: "gemini-3.8-flash", previous: "gemini-2.5-flash", adopted_at: day(-30), rejected_selector: null, rejected_at: null }, day(-30));
+    store.writeModelTier({ tier: "gemini-pro", adopted: "gemini-4-argon", previous: null, adopted_at: day(-30), rejected_selector: null, rejected_at: null }, day(-30));
+  };
+  it("passing probes adopt gemini-4-hydrogen (flash) and gemini-4-neon (pro); Carbon is probed by no tier", async () => {
+    liveRows(); catalog = DEC8; const calls: string[] = [];
+    await tick(roles(), probeBy(() => PASS, calls), day(0));
+    expect(calls.filter((c) => c.startsWith("agy-cli/"))).toEqual(["agy-cli/gemini-4-hydrogen", "agy-cli/gemini-4-neon"]);
+    expect(tiers()["gemini-flash"]).toEqual(["gemini-4-hydrogen", null, null]);
+    expect(tiers()["gemini-pro"]).toEqual(["gemini-4-neon", null, null]);
+  });
+  it("inconclusive probes leave both Gemini tiers empty (their heads are retired), never back on a retired id", async () => {
+    liveRows(); catalog = DEC8;
+    await tick(roles(), probeBy((sel) => (sel.startsWith("agy-cli/") ? { result: "inconclusive", kind: "quota" } : PASS)), day(0));
+    expect(tiers()["gemini-flash"]).toEqual([null, null, null]);
+    expect(tiers()["gemini-pro"]).toEqual([null, null, null]);
+  });
+});

@@ -73,9 +73,9 @@ describe("the gemini-pro tier reads renames (spec 2026-11-03 §6.1)", () => {
     expect(tierDef("gemini-flash").provider).toBe("agy-cli");
     expect(tierDef("gemini-pro").provider).toBe("agy-cli");
   });
-  it("gemini-pro over argon and hydrogen heads argon: equal version, the shorter id wins (spec §3.3)", () => {
-    const cat: CatalogModel[] = ["gemini-4-hydrogen", "gemini-4-argon"].map((id) => ({ provider: "agy-cli", id, thinking: null }));
-    expect(tierMembers(tierDef("gemini-pro"), cat)[0]).toBe("gemini-4-argon");
+  it("gemini-pro over two same-version pro codenames heads the shorter id (spec §3.3); hydrogen and carbon are never pro (Paco 2026-12-08)", () => {
+    const cat: CatalogModel[] = ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-4-neon"].map((id) => ({ provider: "agy-cli", id, thinking: null }));
+    expect(tierMembers(tierDef("gemini-pro"), cat)).toEqual(["gemini-4-neon", "gemini-4-argon"]);
   });
 });
 
