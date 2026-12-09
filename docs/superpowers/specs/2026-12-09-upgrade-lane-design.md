@@ -1,6 +1,6 @@
 # Upgrade lane: Houge keeps its own runtime current
 
-**Status:** Rev 0.4.1, 2026-12-09 (the final codex pass's two open items closed, §12); Rev 0.4: task 0 ran (results in [`2026-12-09-upgrade-lane-task0.md`](2026-12-09-upgrade-lane-task0.md));
+**Status:** Rev 0.4.1, APPROVED by Paco 2026-12-09 (the residuals R1–R6 accepted). Rev 0.4.1, 2026-12-09 (the final codex pass's two open items closed, §12); Rev 0.4: task 0 ran (results in [`2026-12-09-upgrade-lane-task0.md`](2026-12-09-upgrade-lane-task0.md));
 its findings are folded in below (§13). Rev 0.3, 2026-12-09: every finding of the Rev 0.2 re-reviews taken (Fable: ready with fixes, 1 blocker
 N1 + 5 important; codex: 3 new blockers, 3 warnings, 1 minor; §12). Task 0 (§9) runs next; its results enter this spec
 before Paco approves it. Rev 0.2, 2026-12-09. Rev 0.1 (sections approved one by one in chat) was reviewed by spec-review-senior on

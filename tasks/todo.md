@@ -12,7 +12,7 @@ ships or closes, update its line here and put the detail in the block below.
   ships it when a different model family reviewed it (spec included) and every gate passes, protected surface and ADRs
   included. Paco keeps only the two hard lines (no secret leak; Houge keeps running). Changes the AGENTS.md protected-
   surface invariant and ADR 0011/0035/0032 meaning: to be changed, spec `2026-12-09-upgrade-lane` (slice A: versions,
-  checks, promote, rollback; Rev 0.2 in review) and a slice-B spec (the autonomous fix pipeline; its prerequisites are
+  checks, promote, rollback; Rev 0.4.1 APPROVED 2026-12-09, plan next) and a slice-B spec (the autonomous fix pipeline; its prerequisites are
   in slice A's §11).
 - **Live:** mail judged by a model on the `mail_judge` seat (2026-12-04); model logins only in the omp vault behind the
   auth gateway, P4 D11 (2026-11-17); planner wedge on a quota error retries the next model (2026-11-16); omp loads no
