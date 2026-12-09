@@ -1,6 +1,7 @@
 # Upgrade lane: Houge keeps its own runtime current
 
-**Status:** Rev 0.3, 2026-12-09: every finding of the Rev 0.2 re-reviews taken (Fable: ready with fixes, 1 blocker
+**Status:** Rev 0.4, 2026-12-09: task 0 ran (results in [`2026-12-09-upgrade-lane-task0.md`](2026-12-09-upgrade-lane-task0.md));
+its findings are folded in below (§13). Rev 0.3, 2026-12-09: every finding of the Rev 0.2 re-reviews taken (Fable: ready with fixes, 1 blocker
 N1 + 5 important; codex: 3 new blockers, 3 warnings, 1 minor; §12). Task 0 (§9) runs next; its results enter this spec
 before Paco approves it. Rev 0.2, 2026-12-09. Rev 0.1 (sections approved one by one in chat) was reviewed by spec-review-senior on
 Fable 5.2 against the live system (5 blockers, 7 important) and a codex design pass (9 blockers, 6 warnings); both said
@@ -61,10 +62,13 @@ checksum is verified (omp: `SHA256SUMS.txt` of the release; npm: the registry `i
 `disableSelfUpdate()`; `consumers`. Task 0 (§9) fixes each command; where a tool cannot fetch a candidate to a scratch
 path (agy, possibly), the registry marks it `inPlaceOnly` (§4.3).
 
-3.2 **Self-update off.** omp: `update.auto=false` and `startup.checkUpdate=false` in omp's *global* config layer (today
-`update.auto=true` there; Houge's overlay sets only `startup.checkUpdate`), shown by task 0 to stop both paths that moved
-omp 18 → 19. Claude Code: already off. codex: the switch task 0 finds. **agy has no switch:** for agy, G1 is weakened to
-"detected within a day, checked, rolled back on red" (residual R1).
+3.2 **Self-update off** (task 0.2). omp: `update.auto=false` in `~/.omp/agent/config.yml` (true today; omp's default is
+false; it drives the background install on startup, the path that moved omp 18 → 19) and `startup.checkUpdate=false`.
+Claude Code: already off. codex: `check_for_update_on_startup` only shows a notice; the npm global never updates itself.
+agy: the env switch `AGY_CLI_DISABLE_AUTO_UPDATE=1`, which Houge sets on every agy child; Paco's own interactive agy
+still self-updates the shared `~/.local/bin/agy`, so agy drift stays possible (R1, now narrowed to Paco's own use).
+omp keeps a second agy at `~/.omp/antigravity-cli/bin/<v>/agy` for its old Antigravity provider; Houge never runs it
+(`HOUGE_AGY_BIN` pins `~/.local/bin/agy`), so the lane ignores it.
 
 3.3 **Drift detection.** The daemon's daily tick and every lane run compare each tool's `identity()` with the
 `tool_versions` row. A change Houge did not make (`drift`) is handled like a candidate that is already installed: the
@@ -79,8 +83,11 @@ reference), `upgrade_phase` (§5.4).
 `~/Library/Application Support/houge/artifacts/<tool>/<version>-<sha256[:12]>` at adopt and at every promote; the previous
 one is kept until a newer version has passed its 24 h watch. Restore = verify the checksum, then `install(artifact)`. This
 covers drift (the old binary is already overwritten) and tools that cannot reinstall a version. npm tools keep the
-whole installed package directory (the launcher and its native optionalDependency); `npm pack` is not used (it returns the
-launcher only).
+whole installed prefix (the launcher plus its platform package with the native binary: about 380 MB for codex, 414 MB
+for Claude Code); the native package's integrity comes from the prefix's lockfile; `npm pack` is not used (task 0.1b).
+Claude Code 2.1.337 changes its layout (a platform package with a hard-linked `bin/claude.exe`, an npm-gated postinstall):
+`install()` swaps the whole prefix and is proven on that layout before Claude Code's first lane promote. omp's
+`natives/<v>` (about 150 MB a version) are pruned only after a newer version has passed its watch.
 
 3.6 **Adopt (first run).** Records today's identities and kept artifacts; turns self-update off. The vault and gateway run
 omp 18.22.2 in memory (pids started 2026-11-20) while the path holds 19.4.8: adopt runs the omp checks (§4.1) against the
@@ -92,8 +99,10 @@ with the store backup.
 ## 4. Checks: the candidate is checked before production can see it
 
 4.1 **omp** (candidate at its scratch path; every spawn bound to it by `HOUGE_OMP_BIN` and verified, §4.4):
-- first, `omp --version` of the candidate outside any sandbox (extracts `~/.omp/natives/<v>`; the planner can read,
-  never write, there: ADR 0032 5.1 m);
+- first, one unsandboxed one-shot of the candidate on the scratch planner profile (a real start extracts
+  `~/.omp/natives/<v>`; `--version` does not, task 0.1a; the planner can read, never write, there: ADR 0032 5.1 m);
+- the vault's store schema: the candidate's `auth_schema_version` is compared with the running one (8 for both 19.4.8 and
+  19.4.9, task 0.3); a change makes §5.3's store restore mandatory on any rollback and is shown on the `/changes` line;
 - the contract probe and `live-gate-omp.mjs --smoke` on a **scratch planner profile** (every `OMP_PROFILE_STATE_DIRS`
   entry created as the daemon's preflight does), never the live `houge` profile;
 - **a scratch gateway on the candidate over the live vault** (the P4 scratch-rig pattern: a scratch gateway profile with
@@ -125,8 +134,9 @@ version restored once that comes back by agy's own update is not restored again;
 it spawned (scratch rig included) and fails if any differs from the candidate (codex: so a gate cannot pass on the
 production binary by accident).
 
-4.5 **codex:** a new check `scripts/check-codex-writer.mjs`: one `codex exec` with the self-write writer's exact argv and
-sandbox (`HOUGE_CODEX_BIN` = the candidate) on a scratch copy of a small fixture repo with a fixed one-line task; PASS =
+4.5 **codex:** a new check `scripts/check-codex-writer.mjs`: one `codex exec --json --sandbox workspace-write -C <dir> -`
+(the self-write writer's argv, task on stdin, 240 s cap; `HOUGE_CODEX_BIN` = the candidate, an isolated `CODEX_HOME`
+holding only a link to `auth.json`, so Paco's `config.toml` is untouched; task 0.6 ran it in 12.5 s) on a scratch copy of a small fixture repo with a fixed one-line task; PASS =
 the expected diff, nothing written outside the copy, exit 0. **Claude Code:** an integrity check only (`--version`,
 `--help`, exit 0, binary signature valid); it proves the binary starts, not that the orchestrator works (residual R4).
 
@@ -150,8 +160,10 @@ is never sent to chat and never committed.
 
 5.1 **Promote (green).** Under the fence (§5.2), with "no run in flight and no self-write pipeline" verified first (AGENTS.md;
 a kickstart fails detached planner turns, `deploy/launchd/README.md`), in order. omp: bootout the vault; back up its store
-(`agent.db*`, journaled with the backup's identity); `install(candidate)`; bootstrap the vault (its one restart); then
-kickstart the gateway, then the daemon. Each restart is verified before
+(`agent.db*`, journaled with the backup's identity); `install(candidate)`; one unsandboxed one-shot of the installed
+candidate (natives, §4.1); bootstrap the vault (its one restart; launchd `ThrottleInterval` 10 s); then kickstart the
+gateway (health: `/v1/healthz`, `/healthz`, and its version equal to the planner's omp), then the daemon. Budget at
+least 40 s for the vault and gateway pair (task 0.4). Each restart is verified before
 the next: the launchd label's loaded job and pid, the executable's sha256 and version, the bound port's owner, the
 health endpoint, then one real call per provider through the live gateway (omp) / the self-test (agy). The daemon is
 verified by boot migrations, heartbeat and `houge omp probe`. Any failure → restore (§5.3).
@@ -196,8 +208,10 @@ attempts → restore under the fence. Otherwise the previous artifact is release
 - `com.houge.upgrade`: a launchd calendar job, weekly, Sunday 03:00 in the Mac's timezone (Australia/Sydney today; a
   timezone change moves it). Its plist template and `src/upgrade/` are on the protected list (`PROTECTED_DIRS`). `/upgrade check` runs it now; `/upgrade status`
   shows the journal.
-- Per-tool budgets measured in task 0 (Rev 0.1's 60 min for everything did not fit: the smoke alone allows 900 s a case).
-  Checks run before the fence, so the budget does not hold intake.
+- Per-tool budgets: no gate duration is recorded anywhere (task 0.5). The lane's first run is a **measure run**: every
+  check runs against today's versions as candidates, nothing is promoted, and the durations become the budgets (until
+  then: omp 30 min, agy 3 min under the fence, codex 5 min, Claude Code 1 min). Checks other than agy's run before the
+  fence, so the budget does not hold intake.
 - Claude Code: the lane does not replace it while a `claude` process is running (an orchestrator session); it retries
   the next week.
 
@@ -294,9 +308,20 @@ blocking a restore → §5.3, §6; fence expiry → §5.2 release only from a ve
 exit codes → §4.6; vault backup order → §5.1; admission points → §5.2; watch history → §5.5; "no run in flight" before a
 daemon kickstart → §5.1.
 
+## 13. Task 0 results folded in (Rev 0.4)
+
+0.1a omp's release asset fetches and verifies against `SHA256SUMS.txt` (the `.p7s` signature is not yet verified: open);
+`--version` does not extract natives → §4.1, §5.1. 0.1b npm prefixes, integrity in the lockfile, Claude Code's new layout →
+§3.5. 0.1c agy is `inPlaceOnly`; a second omp-owned agy exists → §3.2. 0.2 switches → §3.2. 0.3 omp state and the vault
+schema constant → §4.1, R6. 0.4 restart order, health and timing → §5.1. 0.5 no recorded durations → §6 measure run. 0.6 the
+codex writer check works in isolation → §4.5. 0.7 agy's self-test is about 10 s wall (three parallel calls) → §6. Still
+open: the fence's acquisition time on a busy daemon (measured by the live gate, §10) and the agy updater's URL (not probed:
+it could trigger an install).
+
 ## Residuals
 
-- R1 agy has no self-update switch: a new agy can serve up to a day before the drift check runs it through the checks.
+- R1 Paco's own interactive agy can self-update the shared binary; Houge's children run with auto-update off. A new agy
+  is caught by the per-version self-test before any leg, and by the daily drift check for the full lane checks.
 - R2 agy's outside read may finish inside agy before Houge's kill (ADR 0032 7.11, accepted 2026-12-08).
 - R3 The vault never runs the candidate before promote; its first run on a new version is in production, covered by
   the store backup taken while it is stopped and the restore (§5.1, §5.3).
