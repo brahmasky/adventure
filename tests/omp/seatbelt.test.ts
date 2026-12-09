@@ -421,7 +421,9 @@ describe("Seatbelt profiles — floor A at the OS level (spec §3 L1a/L1b)", () 
     expect(run(profiles.planner, "/bin/mkdir", "-p", owners).status).toBe(0); // omp's recursive mkdir sees the dir
     expect(run(profiles.planner, "/bin/cat", join(home, ".omp", "run", "daemon", "token")).stdout).not.toContain("DAEMONTOKENCANARY");
     expect(canWrite(profiles.planner, join(home, ".omp", "run", "daemon", "modules", "planted.js"))).toBe(false);
-    expect(run(profiles.planner, "/bin/mv", owners, join(home, ".omp", "run", "owners2")).status).not.toBe(0);
+    mkdirSync(join(home, "Documents"), { recursive: true }); // a planner-writable place: only the pin stops the move (review FIX)
+    expect(run(profiles.planner, "/bin/mv", owners, join(home, "Documents", "own2")).status).not.toBe(0);
+    expect(run(profiles.planner, "/bin/rmdir", owners).status).not.toBe(0);
     expect(canWrite(profiles.shell, join(owners, "x.lock"))).toBe(false);
   });
 
