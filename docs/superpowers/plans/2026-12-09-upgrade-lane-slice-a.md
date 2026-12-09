@@ -2255,7 +2255,8 @@ and in `exitBeforeReadyCode()` after `const tail = this.stderrTail.trim();`: `if
   `dist/` (so outside the seam), calls `recordSpawn` from `dist/upgrade/spawn-seam.js` first. Known site:
   `live-gate-credential-isolation.mjs` `earlyExitStderr` (`:173-185`, `spawn(file, args` of `plannerArgs(o)`, which runs
   `cfg.bin` under `sandbox-exec`) and `legHealth` (`:401`, `spawnSync(cfg.bin, ["--version"]`): add `recordSpawn("omp", …)`
-  before each. `tests/scripts/gate-args.test.ts` pins every direct child-process call in the four scripts (grepped on
+  AFTER each child has started (async: in the child's `spawn` event; sync: after `spawnSync` returns with no `error`), never
+  before (codex r3: a spawn that fails to start must not count toward binding). The rig gateway's spawn follows the same rule. `tests/scripts/gate-args.test.ts` pins every direct child-process call in the four scripts (grepped on
   `f2cd2994`): credential gate `:108` `sandboxed` (sandbox-exec over `/bin/cat`), `:109` `quiet` (`/bin/cat`), `:110` `ps`,
   `:178` omp (recorded), `:365` python3 sysctl probe, `:401` omp (recorded); omp gate `:521` `eval-replay.mjs`, `:590` `ps`;
   agy gate `:318` `ffmpeg`; `check-codex-writer.mjs` `git` only. The test counts `spawn(`/`spawnSync(`/`execFileSync(`/
@@ -5511,3 +5512,10 @@ Not closed by code, ruled here: the `.p7s` provenance leg of the omp release (ta
 Consequences as in rev 1; the planner sandbox's ability to exec a candidate from `HOUGE_UPGRADE_ROOT/upgrade-scratch` is not
 probed by a unit test (only the live smoke in line a1 proves it); if a1's smoke fails on a spawn denial, the candidate
 directory moves and the plan is amended before merge.
+
+## Rev 3 check (codex, orchestrator 2026-12-09)
+
+Codex on rev 3: fence ownership, agy hold, early omp crash and N1 CLOSED. Its "duplicate identifier" blocker is
+REJECTED: `heldVersion` (const) and `holdVersion` (function) are different names (plan :4630, :4634). Binding warning
+closed by the Step 4b wording above (record after start). Plan ready for dispatch.
+
