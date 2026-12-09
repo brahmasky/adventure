@@ -29,6 +29,7 @@ paged on each and could repair none.
 - AGENTS.md Autonomy: a kickstart of the daemon, vault or gateway by the lane, after its checks pass, moves from Tier C
   to Tier A (today Tier A covers only a kickstart after a green merge). The vault store backup before a vault restart
   (§5.1) is the runbook's own step.
+- ADR 0031 (chat carries what needs Paco): the lane's incident kinds join its routing table as pages (plan ruling, 2026-12-09).
 - ADR 0018 (evolution surfaces): the lane is a new actor that changes runtime binaries; it is listed as a surface, under
   the disarm posture (§6).
 - Slice B (its own spec): AGENTS.md protected-surface invariant, ADR 0011 ("the daemon never merges on its own"), ADR 0035
