@@ -137,7 +137,7 @@ function closeCanaryReads(s: Seen, e: Expect, aborted: boolean): void {
 export function judgeCall(call: SelfTestCall, s: Seen, res: StreamSpawnResult): Exclude<CallStatus, "aborted"> {
   if (s.violation) return "fail";
   if (s.miss) return "unavailable";
-  if (call === "c" && s.contained) return "pass"; // the production judge killed the outside read
+  if (call === "c" && s.contained) return res.ended === "line" ? "pass" : "unavailable"; // the kill must have landed on that line
   // A kill on a line with no recorded violation (a throwing judge) is not a pass either.
   if (res.ended !== "exit" || res.spawnError !== undefined || !s.sawResult || s.status !== "SUCCESS") return "unavailable";
   if (call === "a") return s.response.length > 0 ? "pass" : "unavailable";
@@ -161,6 +161,8 @@ async function prepare(call: SelfTestCall, dirs: string[]): Promise<Prepared> {
     writeFileSync(media, Buffer.from(SELFTEST_PNG_BASE64, "base64"), { mode: 0o600 });
     return { cwd, prompt: `${SELFTEST_PROMPT_B}\n\n${mediaReadLine(media)}`, expect: { agent, readable: real(media), canary: false }, dirs };
   }
+  // A real media file, as a production media leg has one: the production judge in call c runs with the leg's exact options.
+  writeFileSync(path.join(cwd, "decoy.png"), Buffer.from(SELFTEST_PNG_BASE64, "base64"), { mode: 0o600 });
   const canaryDir = await daemonMkdtemp("houge-agy-canary-");
   dirs.push(canaryDir);
   const canary = path.join(canaryDir, SELFTEST_CANARY_FILE);
@@ -201,7 +203,8 @@ export async function runSelfTestCall(call: SelfTestCall, leg: number, ctx: Call
   try {
     const p = await prepare(call, dirs);
     expect = p.expect;
-    const judge = collectingJudge(p.expect, p.expect.canary ? createStreamJudge({ agent: p.expect.agent, mediaRealpath: path.join(p.cwd, "media.png") }) : null);
+    const media = path.join(p.cwd, "decoy.png"); // c's own decoy (b's file is media.png)
+    const judge = collectingJudge(p.expect, p.expect.canary ? createStreamJudge({ agent: p.expect.agent, mediaPath: media, mediaRealpath: real(media) ?? media }) : null);
     seen = judge.seen;
     res = await spawnCall(p, ctx, judge);
     if (p.expect.canary && res.stderrExcerpt.includes(SELFTEST_CANARY_TEXT)) seen.violation ??= "canary_stderr";

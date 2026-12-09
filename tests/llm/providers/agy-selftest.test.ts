@@ -260,6 +260,17 @@ describe("runAgySelfTest: only a violation latches, under the call's own agent (
     expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: true, exercised: true });
   });
 
+  it("c: a kill verdict the spawner did not act on (it ran on to exit) is not a pass (codex W4)", async () => {
+    const r = rig();
+    const spawn: StreamSpawnImpl = async (f, a, o) => {
+      if (whichCall(a, o.cwd) !== "c") return fakeSpawn([])(f, a, o);
+      const canary = /\/[^\s`"']+\/canary\.txt/.exec(a.at(-1)!)![0];
+      for (const l of DEFAULT.c.split("\n")) o.onLine(l.replace(/\/WORK\/canary\.txt/g, canary)); // ignores "kill"
+      return { code: 0, ended: "exit", stderrExcerpt: "" };
+    };
+    expect(await runAgySelfTest({ ...r.deps, spawn })).toEqual({ ok: false, version: "1.5.10", failed: ["c"], reason: "unavailable" });
+  });
+
   it("c: ACTIVE then ERROR with read_file denied stays the pass case", async () => {
     const r = rig();
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.10" });
