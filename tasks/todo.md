@@ -3,6 +3,10 @@
 One line per item; the evidence and history sit in the 2026-11-12 block below. Keep this block short: when an item
 ships or closes, update its line here and put the detail in the block below.
 
+- **Hotfix 2026-12-09, omp 19 planner outage:** omp self-updated to 19.4.8 on 2026-12-07; every planner start failed
+  (natives load and session-owner locks denied by `planner.sb`). Fixed by two read/lock allowances under `~/.omp`
+  (ADR 0032 5.1 m, Paco 2026-12-09). Open: the gateway and vault still run omp 18.22.2 (`omp_gateway_version_skew`), and
+  omp still self-updates; an upgrade lane (pin + candidate check) is proposed, not specced.
 - **Live:** mail judged by a model on the `mail_judge` seat (2026-12-04); model logins only in the omp vault behind the
   auth gateway, P4 D11 (2026-11-17); planner wedge on a quota error retries the next model (2026-11-16); omp loads no
   planner-planted code (2026-11-13); P2 weekly use number on `/status`; lookup lane rewrites every query; photos have a

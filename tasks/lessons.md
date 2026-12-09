@@ -827,3 +827,11 @@ The clean-room merge rebuilt `dist/` (new `omp/shell-wrapper.sh`) and the kickst
 - **A replay judges each item as of its arrival, never today.** The first replay told the judge it was 8 days later, so every time-bound mail read as past and the gate blamed the judge. A replay's clock is the item's own timestamp.
 - **When a gate's input changes shape, grep the gate for the old constant.** The expected set went from five ids to four and a hard-coded `5` failed a correct run; a list read from a file is sized by the file.
 - **A gate check on a paged view picks out its own row first.** Line 3 read /inbox page 1 (the oldest 30 unseen) on a copy holding hundreds of unseen rows, so the item under test never appeared.
+
+## 2026-12-09 — omp 19 planner outage
+- **A self-updating dependency is a deploy nobody reviewed.** omp 19.4.8 arrived on its own and moved two paths the
+  sandbox pinned (natives, session-owner locks); Houge paged, but every planner turn failed for two days. Detection
+  without a held-back version is not enough: pin the binary and promote a candidate only after the gates pass on it.
+- **Read the child's stderr before guessing.** The supervisor classifies and drops the planner's stderr tail; one debug
+  print in a worktree's built copy showed the second cause (EEXIST under a denied dir) after the first fix looked done.
+
