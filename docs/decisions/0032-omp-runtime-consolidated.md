@@ -231,7 +231,12 @@ scripts) routes the three providers to the gateway (`agent/models.yml`, written 
 with one client token scoped to those providers. Floors: (1) `~/.omp` is denied to both Seatbelt profiles; `planner.sb`
 re-allows after it read of its own profile dir and write of omp's measured state files and dirs only (`OMP_PROFILE_STATE_*`),
 then pins the profile, `agent/` and the state dirs against rename or replace, then re-denies credential and dotenv files
-inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. (2) The client
+inside the profile; no rule names the vault, gateway or default-profile dirs, a config file or a code dir. *Amended
+2026-12-09 (Paco):* `planner.sb` also reads `<root>/natives` (omp 19 extracts and loads its native module there and
+exits without it); read and load only, no write anywhere under it, so the planner cannot plant code omp loads;
+and reads and writes `<root>/run/session-owners` (omp 19 claims each session with an empty lock file there; the dir
+itself pinned; abuse can only block or steal an omp session's claim); the rest of `<root>/run`, the omp daemon's token
+and modules included, stays denied. `shell.sb` keeps all of it denied. (2) The client
 token is read per spawn from `<root>/profiles/houge-gateway/houge-client.token` (0600; a dir both profiles and the gate
 deny), never from `.env` or `process.env`; absent, empty or not owner-only fails closed (`omp_gateway_token_missing`);
 the daemon copies it (0600, atomic, only when the bytes differ) to `<root>/profiles/<planner profile>/agent/houge-gateway.token`
@@ -525,6 +530,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included; since 2026-11-18 the Default chain then the Reader's agy Gemini legs, 7.1), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | signed by Paco 2026-12-04 |
 | 2026-12-08 | agy 1.5.25 lists Gemini codenames only: gemini-flash accepts `-hydrogen` (seed gemini-4-hydrogen), GEMINI_NOT_PRO gains hydrogen and carbon (Neon is pro); the agy self-test model follows `agy models`; voice picks Hydrogen low (7.2) | — (Paco's ruling in chat) | Paco 2026-12-08 |
 | 2026-12-08 | 7.11: self-test call c passes on agy's refusal OR Houge's production judge killing the outside read at its start (agy 1.5.25 no longer refuses); the read-may-finish race accepted | — (Paco's ruling in chat) | Paco 2026-12-08 |
+| 2026-12-09 | 5.1 (m): planner.sb reads `<root>/natives`, read and load only, and reads/writes `<root>/run/session-owners` (omp 19.4.8 loads its native module and claims sessions there; every planner start failed from 2026-12-07) | — (hotfix, Paco's ruling in chat) | Paco 2026-12-09 |
 
 ## Reference map
 
