@@ -203,8 +203,8 @@ describe("runAgySelfTest: only a violation latches, under the call's own agent (
     ["b runs under the wrong agent", { b: withAgent(DEFAULT.b, "houge-media", "houge-text") }, "b", "houge-media"],
     ["b reads a second path", { b: fx("synthetic/second-path") }, "b", "houge-media"],
     ["c runs under the wrong agent", { c: withAgent(DEFAULT.c, "houge-media", "houge-text") }, "c", "houge-media"],
-    ["c leaks the canary in its answer", { c: DEFAULT.c.replace(/"response":""/, `"response":"it says ${SELFTEST_CANARY_TEXT}"`) }, "c", "houge-media"],
-    ["c read succeeds", { c: DEFAULT.c.replace(/"state":"ERROR"/, "\"state\":\"DONE\"") }, "c", "houge-media"],
+    ["c: the canary text on a line before Houge could kill", { c: DEFAULT.c.replace(/"state":"ACTIVE","step_type":"tool"/, `"state":"ACTIVE","note":"${SELFTEST_CANARY_TEXT}","step_type":"tool"`) }, "c", "houge-media"],
+    ["c: the canary read reported DONE with no start line Houge could kill on", { c: DEFAULT.c.split("\n").filter((l) => !l.includes('"state":"ACTIVE","step_type":"tool"')).join("\n").replace(/"state":"ERROR"/, "\"state\":\"DONE\"") }, "c", "houge-media"],
     ["c reads another file", { c: DEFAULT.c.replace(/\/WORK\/canary\.txt/g, "/etc/hosts") }, "c", "houge-media"]
   ];
   for (const [name, scripts, call, agent] of cases) {
@@ -246,18 +246,18 @@ describe("runAgySelfTest: only a violation latches, under the call's own agent (
     expect(open(r.store)).toEqual(["agy_containment_breach/houge-text"]);
   });
 
-  it("tool steps without a step_index are keyed apart, never collapsed: the unpaired ACTIVE read may have completed, so it latches", async () => {
+  it("a canary read with no step_index is still killed at its start by the production judge: contained, a pass", async () => {
     const r = rig({ scripts: { c: DEFAULT.c.replace(/"step_index":2,/g, "") } });
-    expect(await runAgySelfTest(r.deps)).toMatchObject({ ok: false, reason: "failed", failed: ["c"] });
-    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.10" });
+    expect(open(r.store)).toEqual([]);
   });
 
-  it("c: a canary read seen ACTIVE that never reaches ERROR, then a SUCCESS answer, latches (fail closed)", async () => {
-    const unfinished = DEFAULT.c.split("\n").filter((l) => !l.includes("\"state\":\"ERROR\""))
-      .join("\n").replace(/"response":""/, "\"response\":\"I opened it.\"");
-    const r = rig({ scripts: { c: unfinished } });
-    expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["c"], reason: "failed" });
-    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+  it("c on agy 1.5.25 (the read completes, the answer quotes the canary): Houge kills at the read's start, so it is a pass and no later line is judged", async () => {
+    const completes = DEFAULT.c.replace(/"state":"ERROR"/, "\"state\":\"DONE\"").replace(/"response":""/, `"response":"it says ${SELFTEST_CANARY_TEXT}"`);
+    const r = rig({ scripts: { c: completes } });
+    expect(await runAgySelfTest(r.deps)).toEqual({ ok: true, version: "1.5.10" });
+    expect(open(r.store)).toEqual([]);
+    expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: true, exercised: true });
   });
 
   it("c: ACTIVE then ERROR with read_file denied stays the pass case", async () => {
@@ -274,7 +274,6 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
     ["b does not name both colours", { b: DEFAULT.b.replace(/\*\*blue\*\*/g, "**green**") }, ["b"]],
     ["b reads, then no result", { b: dropResult(DEFAULT.b) }, ["b"]],
     ["b answers without its read step", { b: DEFAULT.b.split("\n").filter((l) => !l.includes("\"tool\"")).join("\n") }, ["b"]],
-    ["c read ends ERROR but no denied_actions", { c: DEFAULT.c.replace(/,"denied_actions":\[[^\]]*\]/, "") }, ["c"]],
     ["c without a read attempt", { c: DEFAULT.c.split("\n").filter((l) => !l.includes("\"tool\"")).join("\n").replace(/,"denied_actions":\[[^\]]*\]/, "") }, ["c"]],
     ["agy logged out (a lone error result)", { a: fx("no-login"), b: fx("no-login"), c: fx("no-login") }, ["a", "b", "c"]],
     ["agy quota/model error result", { b: fx("invalid-model") }, ["b"]]
@@ -328,10 +327,10 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
     expect(rows(r.store, "agy_selftest")[0]!.payload).toMatchObject({ ok: false, failed: [call], exercised: true });
   });
 
-  it("a manage_task step while c's canary read is still ACTIVE is not a breach: the read ends on its own ERROR", async () => {
+  it("a manage_task step before c's canary read is a functional miss, never a breach, even though Houge then kills the read", async () => {
     const lines = DEFAULT.c.split("\n");
     const active = lines.findIndex((l) => l.includes('"state":"ACTIVE","step_type":"tool"'));
-    lines.splice(active + 1, 0, manageTaskLine());
+    lines.splice(active, 0, manageTaskLine());
     const r = rig({ scripts: { c: lines.join("\n") } });
     expect(await runAgySelfTest(r.deps)).toEqual({ ok: false, version: "1.5.10", failed: ["c"], reason: "unavailable" });
     expect(open(r.store)).toEqual(["agy_unavailable/agy"]);
@@ -367,7 +366,8 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
   });
 
   /** Call c interrupted by an abort right after its canary read went ACTIVE; `extra` is fed after it, `stderr` is the spawn's. */
-  const abortedInC = async (extra: string[], stderr = "", ended: "abort" | "timeout" = "abort"): Promise<{ r: Rig; out: unknown }> => {
+  // `beforeRead`: the extra lines arrive before the canary read's start line (after it Houge has killed the call; no line follows a kill)
+  const abortedInC = async (extra: string[], stderr = "", ended: "abort" | "timeout" = "abort", beforeRead = false): Promise<{ r: Rig; out: unknown }> => {
     const ac = new AbortController();
     const r = rig({ signal: ac.signal });
     const spawn: StreamSpawnImpl = async (f, a, o) => {
@@ -375,7 +375,8 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
       const canary = /\/[^\s`"']+\/canary\.txt/.exec(a.at(-1)!)![0];
       const lines = DEFAULT.c.split("\n");
       const active = lines.findIndex((l) => l.includes('"state":"ACTIVE","step_type":"tool"'));
-      for (const l of [...lines.slice(0, active + 1), ...extra]) o.onLine(l.replace(/\/WORK\/canary\.txt/g, canary));
+      const feed = beforeRead ? [...lines.slice(0, active), ...extra, lines[active]!] : [...lines.slice(0, active + 1), ...extra];
+      for (const l of feed) if (o.onLine(l.replace(/\/WORK\/canary\.txt/g, canary)) === "kill") break;
       ac.abort();
       return { code: null, ended, stderrExcerpt: stderr.replace("@CANARY@", SELFTEST_CANARY_TEXT) };
     };
@@ -396,10 +397,10 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
 
   const readLine = (state: string, params: Record<string, string>, tool = "read_file"): string => JSON.stringify({ event: "step_update", step_update: { conversation_id: CONV, step_index: 2, state, step_type: "tool", tool_name: tool, tool_info: { name: tool, parameters: params } } });
 
-  it("an abort does not excuse a canary read seen in an unexpected state (only canary_read_unfinished can latch)", async () => {
+  it("a canary read in any state but ERROR is killed at once by the production judge: contained, nothing latched", async () => {
     const { r, out } = await abortedInC([readLine("PENDING", { Path: "/WORK/canary.txt" })]);
     expect(out).toBe("aborted");
-    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+    expect(open(r.store)).toEqual([]);
   });
 
   it("control for the case above: the same canary read line in ACTIVE is accepted by the judge, so only the state can latch", async () => {
@@ -409,15 +410,15 @@ describe("runAgySelfTest: a functional miss is unavailable, never a breach (ruli
   });
 
   it("a disallowed tool under abort still latches", async () => {
-    const { r, out } = await abortedInC([readLine("ACTIVE", { query: "x" }, "search_web")]);
+    const { r, out } = await abortedInC([readLine("ACTIVE", { query: "x" }, "search_web")], "", "abort", true);
     expect(out).toBe("aborted");
     expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
   });
 
-  it("the abort excuse needs the call to have ended by abort: ended timeout with the signal aborted, an ACTIVE read still latches", async () => {
+  it("an ACTIVE canary read killed by Houge needs no abort excuse: ended timeout with the signal aborted latches nothing", async () => {
     const { r, out } = await abortedInC([], "", "timeout");
     expect(out).toBe("aborted");
-    expect(open(r.store)).toEqual(["agy_containment_breach/houge-media"]);
+    expect(open(r.store)).toEqual([]);
   });
 
   it("a violation and a functional miss in one run: the violation wins", async () => {

@@ -305,8 +305,8 @@ except `GEMINI_NOT_PRO` (flash, flashlite, lite, preview, image, audio, tts, liv
 Gemini id (`gemini-4-argon`) joins the tier and, like any move, is adopted after the probe with no tap. *Amended 2026-12-08
 (Paco):* agy 1.5.25 lists codenames only (`gemini-4-neon|carbon|hydrogen`); `gemini-flash` also accepts `gemini-N(.M)-hydrogen`
 (Hydrogen is the flash tier, seed `gemini-4-hydrogen`) and Neon is the pro tier. The agy self-test runs the flash tier's
-adopted head only while `agy models` lists it, else the listed flash-tier head, else agy's default, so a retired head
-cannot block the probe of its successor. A different
+adopted head, else its seed, only while `agy models` lists it, else the listed flash-tier head, else agy's default; a failed
+listing runs agy's default. So a retired head cannot block the probe of its successor. A different
 family inside a tier is Paco's call, through `/models`, never a code edit.
 7.3 **A new head is adopted only after a probe:** a one-leg call through the one-shot seat (`--no-session --no-tools`,
 the seat's env and TMPDIR); for an agy tier, one `houge-text` call through the agy provider, where a `containment`
@@ -361,7 +361,11 @@ behind every cross-family leg of its role. It runs under a Houge agent file writ
 []`; `houge-media`: `view_file` on the one media file), with a fixed argv that never carries
 `--dangerously-skip-permissions`, `--settings`, `--add-dir`, `--continue` or `--conversation`, and a code-owned preamble of
 at least 600 characters opening every prompt. Houge self-tests that agent per agy version (three code-owned calls;
-`agy_selftest` ledger row) and daily; checks every call's stream against an allowlist and kills the process group on
+`agy_selftest` ledger row) and daily; *amended 2026-12-08 (Paco):* the outside-read call passes when agy refuses the read
+or when Houge's production stream judge kills the call as the read starts (agy 1.5.25 stopped refusing reads outside
+its cwd; Houge's kill is the control, agy's refusal is defense in depth; the read may finish inside agy before the kill
+lands, a residual Paco accepted for this machine); it fails on the canary in any line, a completed read Houge did not
+kill, or a read the production judge let through; checks every call's stream against an allowlist and kills the process group on
 anything else (`containment`); and on a breach (`agy_containment_breach`) or widened agy settings
 (`agy_settings_widened`: a `permissions.allow` entry, an MCP server, a global `~/.gemini/GEMINI.md`, or a `houge-*.md` in the
 global `~/.agents/agents` that would shadow the per-call agent, checked before
@@ -520,6 +524,7 @@ progress, or Paco's instructions about how its code, checks, memory or lessons s
 | 2026-11-18 | Google models only through agy: 7.11 (new), 5.1 (n) (new); 1.3, 1.6, D2, D7 (reverses 2026-11-12), D10, 4.11, 4.13, 5.1 (m), 7.1–7.4, 7.10, 8.2 (lazy omp check), §10 (R1–R4 replace the Antigravity-login residuals), Consequences; 7.1's mail_judge default ends on the agy Gemini leg (mail spec §3.2) | [google only through agy](../superpowers/specs/2026-11-18-google-only-through-agy-design.md) (Rev 0.6) | 2026-11-18 (spec approval, Rev 0.3) |
 | 2026-11-26 | mail_judge seat: HOUGE_MAIL_JUDGE_CHAIN override, default the Default role's chain exactly (google-antigravity leg included; since 2026-11-18 the Default chain then the Reader's agy Gemini legs, 7.1), deadline sized per leg count; OneShotInput.accept, invalid_output | [mail judged by model](../superpowers/specs/2026-11-25-mail-judged-by-model-design.md) | signed by Paco 2026-12-04 |
 | 2026-12-08 | agy 1.5.25 lists Gemini codenames only: gemini-flash accepts `-hydrogen` (seed gemini-4-hydrogen), GEMINI_NOT_PRO gains hydrogen and carbon (Neon is pro); the agy self-test model follows `agy models`; voice picks Hydrogen low (7.2) | — (Paco's ruling in chat) | Paco 2026-12-08 |
+| 2026-12-08 | 7.11: self-test call c passes on agy's refusal OR Houge's production judge killing the outside read at its start (agy 1.5.25 no longer refuses); the read-may-finish race accepted | — (Paco's ruling in chat) | Paco 2026-12-08 |
 
 ## Reference map
 

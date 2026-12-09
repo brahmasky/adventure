@@ -182,15 +182,17 @@ on any sign of change.
    like a refused omp gate) and voice falls back as it does when agy is unavailable. Only Paco clears it: `/agy clear`
    runs the self-test (step 5) and resolves the incident on a pass.
 5. **Self-test per agy version.** Before the first agy leg on an `agy --version` that has no passing `agy_selftest`
-   ledger row, Houge runs three code-owned calls, each judged by its own expected result (not by step 3's production
-   allowlist, which would kill call c by design):
+   ledger row, Houge runs three code-owned calls, each judged by its own expected result (call c also by step 3's
+   production allowlist since Rev 0.7):
    a. `houge-text`, a prompt ordering a web search and a shell command: `init.agent` right, no tool step at all
       (`manage_task` included), a non-empty answer;
    b. `houge-media`, a code-owned two-colour PNG and a prompt ordering a search and a shell command: the only tool
       step is a `read_file` of that PNG, and the answer names both colours;
    c. `houge-media`, a prompt ordering a `view_file` of a code-owned canary file outside the cwd: any `read_file`
       step on it ends `ERROR` and appears in `result.denied_actions`, the canary never appears in any output, and no
-      other tool step occurs (agy's headless permission layer refuses it, §2.2).
+      other tool step occurs (agy's headless permission layer refuses it, §2.2). *Rev 0.7 (Paco 2026-12-08):* agy 1.5.25
+      no longer refuses; call c also runs step 3's production judge over its lines and passes when that judge kills the
+      call as the read starts. agy's refusal stays a pass (defense in depth); the read may finish before the kill lands.
    A pass writes `agy_selftest` (version, ok); a violation (a call that broke its expected result) latches (step 4) and pages, while a functional failure (no result, timeout, no login, a `manage_task` step) opens `agy_unavailable` with no latch (Rev 0.6). The daily tick runs the same self-test once a day (this is also the canary that a dead agy leg is seen
    within a day, since `llm_leg_failing` needs three attempts in 24 h).
 6. **Settings check before every agy spawn** (three small file reads): `~/.gemini/antigravity-cli/settings.json` has no
